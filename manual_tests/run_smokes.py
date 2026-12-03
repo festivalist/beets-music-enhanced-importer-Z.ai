@@ -12,6 +12,7 @@ lassen (die CI führt sie nach jedem install.sh aus).
 """
 
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -20,11 +21,27 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 
 
+def _find_bash() -> str:
+    """bash for .sh smokes. On Windows the PATH 'bash' is often WSL's
+    System32 stub (no distro -> instant fail); prefer Git Bash."""
+    found = shutil.which("bash")
+    if found and not (os.name == "nt" and "system32" in found.lower()):
+        return found
+    if os.name == "nt":
+        for cand in (
+            r"C:\Program Files\Git\bin\bash.exe",
+            r"C:\Program Files (x86)\Git\bin\bash.exe",
+        ):
+            if os.path.isfile(cand):
+                return cand
+    return found or "bash"
+
+
 def main(argv: list[str]) -> int:
     filters = [a.lower() for a in argv]
     smokes = sorted(
         f for f in os.listdir(HERE)
-        if f.startswith("smoke_") and f.endswith(".py")
+        if f.startswith("smoke_") and f.endswith((".py", ".sh"))
         and all(x in f.lower() for x in filters)
     )
     if not smokes:
@@ -39,8 +56,12 @@ def main(argv: list[str]) -> int:
     timings: list[tuple[str, float]] = []
     for name in smokes:
         start = time.monotonic()
+        if name.endswith(".sh"):
+            cmd = [_find_bash(), os.path.join(HERE, name)]
+        else:
+            cmd = [sys.executable, os.path.join(HERE, name)]
         proc = subprocess.run(
-            [sys.executable, os.path.join(HERE, name)],
+            cmd,
             cwd=ROOT, env=env, capture_output=True, text=True,
             encoding="utf-8", errors="replace",
         )

@@ -734,6 +734,27 @@ kein first-class Re-Home → Story 7.2.
       scan → Trockenlauf → asis-Echtlauf (stundenlang, nohup) → cleanup →
       doctor → Plex-Scan; Überschneidungen mit dem Bestand klären die
       Qualitätstiers; beets organisiert die Dateien nach config-Regeln um.
+      **⚠️ VORFALL 2026-12-03 (Datenverlust, Agent-Schuld — offene
+      Wiederherstellung):** Der Agent betrieb 7.7 eigenständig (Batches à
+      ~45 Ordner kopieren → Timer importieren → verifizieren → Originale
+      löschen). **Root-Cause:** die Batch-Aufräum-Skripte löschten
+      Quell-Ordner per `rmtree /mnt/music/<Name>` — bei Alt-Ordnern, deren
+      Name EXAKT dem beets-kanonischen Albumartist entspricht (z. B.
+      „Böhse Onkelz"), schrieb der Import die kanonischen Dateien in
+      denselben Pfad, und das spätere räumende rmtree zerstörte den
+      KANONISCHEN Bestand mit. **Befund:** 5.690 DB-Rows ohne Datei
+      (224 Artist-Tops; davon 166 Rows Alt-Bestand vor 30.11., 5.524
+      Rows = frische Alt-Kollektions-Imports). Keine btrfs-Snapshots,
+      Dateien NICHT im _trash (rmtree umgeht Manifest), Pi-5-Kopie
+      verworfen (7.6). **Wiederherstellung:** (a) 162 Okt-Rows +
+      Alt-Bestand über die eingefrorene Windows-Kopie (Stand 9.10.,
+      Phase 5b) zurückspielen; (b) Rest über Beschaffung neu holen
+      (MG/lossless-first, 3.3-Maschinerie); (c) tote Rows `doctor`-pflegen.
+      **Regel ab sofort:** Originale-Quellen nur noch per SSH `mv` in
+      einen Quarantäne-Ordner (z. B. `/mnt/music/_imported-sources/`),
+      Löschung erst nach Gegencheck „Top-Name nicht als DB-Albumartist
+      in Nutzung" — oder ganz dem user überlassen. ToDos: Wiederher-
+      stellung B/C-Fälle, Sweeps um Per-Unit-Pfadprüfung härten.
 
 Reihenfolge: 7.1+7.2 sofort baubar (deploy in 7.3/7.4); 7.0+7.3 live,
 dann 7.4→7.5→7.6 an einem Abend. Rollback bis 7.6: Pi 5 unangetastet.
@@ -1756,6 +1777,55 @@ als eigene Story.
   404 korrekt); Mount-Guard verankert; Update-Notice zeigt „What's
   New in v4.5.4", Banner ohne Warnung. Echtlauf-Abnahme (Download
   über die neue Version) beim nächsten Nutzer-Link.
+
+## EPIC 12 — Vorfall-Härtung 7.7 (Datenverlust 2026-12-03)
+
+> Zielcheck: direkter Nordstern-Dienst — schützt Beschaffung/Organisation
+> gegen Wiederholung des 7.7-rmtree-Datenverlusts (5.690 Rows, 461 Alben
+> mussten neu beschafft werden). Kein Einzelfall-Patch: vier globale
+> Schichten. Redundanzcheck: `musik snapshot` (backup.py) sichert nur
+> DB+Config+Tokens, NICHT Audio; btrfs-Snapshot-Automatik und DB-Pfad-
+> Guard existieren nicht; cleanup._guard-Prinzip wird verallgemeinert.
+> Hintergrund: siehe VORFALL-Block in 7.7 oben. Sofortmaßnahme live:
+> Read-Only-Snapshot `.snapshots/Musik-2026-12-03-manual-ro` auf dem
+> Ziel-Pi gezogen (2026-12-03, root-only, Schreibtest negativ ✓).
+
+- [ ] 12.1 [ready-for-agent] **AGENTS.md-Löschverbot + `musik guard`-
+      DB-Pfad-Guard:** (a) Verbindliche Regel (getrackte Heimat:
+      `.agents/skills/musik-dev-prinzipien` — AGENTS.md ist gitignored,
+      die Regel muss in jede Session injiziert werden; lokaler AGENTS.md-
+      Eintrag zusätzlich): kein `rm -rf`/`rmtree`/`unlink` auf Pfade unter
+      dem Bibliotheks-Root außerhalb `_incoming`/`_trash`; Massen-
+      Aufräumarbeiten nur über `musik cleanup` oder Quarantäne-Move;
+      Löschung von Quellen erst nach `musik guard <pfad>` (Exit 0).
+      (b) `musik/guard.py`: Kommando prüft
+      einen Pfad gegen die beets-DB (mind. 1 Item unter dem Pfad → Exit 1
+      mit Liste der ersten Treffer; Pfad außerhalb der Bibliothek → Exit 0
+      mit Hinweis); CLI-Eintrag `guard`; Smoke `manual_tests/smoke_guard.py`
+      (Treffer/kein Treffer/außerhalb/Bundle-Root-Fall). Testdaten: echte
+      beets-DB-Fixtur, keine Pi-Zugriffe nötig.
+- [ ] 12.2 [ready-for-agent] **btrfs-Snapshot-Automatik:** rotierender
+      systemd-Timer auf dem Ziel-Pi (täglich + vor Massen-Importen
+      manuell triggbar via `musik-fs-snapshot pre-import`): Read-Only-
+      Snapshots von `<Musik-Dev>/Musik` nach `<Musik-Dev>/.snapshots/`
+      (root-only 700), Rotation 7 daily + 4 weekly; btrfs-fremde Setups
+      skippen sauber (Modul-Verhalten 77). Umsetzung als Installer-Modul
+      `install.d/75-snapshots.sh` (Skript in `install.d/lib/` — `tools/` ist
+      gitignored) + Doku in PI-SETUP (Phase Backup) und
+      manuelles Deploy der Units auf dem Live-Pi im selben Change; Smoke:
+      Unit-Syntax + Rotation-Logik lokal testbar (Skript-Funktion, kein
+      Root-FS nötig).
+- [ ] 12.3 [ready-for-agent] **Restore-Playbook:** PI-SETUP-Abschnitt
+      „Datenverlust-Wiederherstellung" — Reihenfolge Snapshot-Prüfung →
+      `_trash`-Manifest → Offline-Backup → `doctor` → MG-Restbeschaffung;
+      Referenz auf die Vorfall-Lehren (Batch-Integritäts-Gate: nach JEDEM
+      Import-Batch missing_files-Check, Abbruch bei 1 tot Row). Klein,
+      kann mit 12.1 oder 12.2 same-commit wandern.
+
+Reihenfolge: 12.1 sofort (billigste Schicht mit größter Wirkung gegen
+Agent-Fehler), 12.2 direkt danach (Deploy auf Live-Pi), 12.3 als Same-
+Commit-Beigabe. Abnahme: `guard`-Smoke grün Win+Pi, Snapshot-Timer auf
+dem Pi feuert einmal nachweislich, Doku-Stand in PI-SETUP/README.
 
 ## Beim Nutzer anfragen (bei nächster Gelegenheit)
 

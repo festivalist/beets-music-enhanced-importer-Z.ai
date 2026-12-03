@@ -123,6 +123,14 @@ def main(argv: list[str] | None = None) -> int:
     p_snap.add_argument("--keep", type=int, default=None,
                         help="keep this many snapshots (default from config)")
 
+    p_guard = sub.add_parser(
+        "guard",
+        help="veto check: exit 1 when beets DB rows live under the given path (delete nothing there)",
+    )
+    p_guard.add_argument("path", help="path about to be cleaned/deleted")
+    p_guard.add_argument("--limit", type=int, default=10,
+                         help="show at most this many sample rows (default 10)")
+
     p_doc = sub.add_parser(
         "doctor",
         help="library health check: dead rows, orphans, bitrot, art/genre (report-only by default)",
@@ -302,6 +310,11 @@ def main(argv: list[str] | None = None) -> int:
         from . import backup
 
         return backup.cmd_snapshot(list_only=args.list, keep=args.keep)
+
+    if args.cmd == "guard":
+        from . import guard
+
+        return guard.cmd_guard(path=args.path, limit=args.limit)
 
     if args.cmd == "doctor":
         from . import doctor

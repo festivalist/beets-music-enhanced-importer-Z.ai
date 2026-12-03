@@ -51,6 +51,16 @@ einzelne Fälle. Explizit NICHT auf Einzelfallentscheidungen optimieren:
   Fallklasse in README.md ("How decisions are made" / "Mixed batches"), nicht
   als Code-Zweig für einen konkreten Release.
 
+## Lösch- und Snapshot-Grenzen (Vorfall 7.7, 2026-12-03)
+
+Im Bibliotheks-Root (`/mnt/music`) ist direktes Löschen (`rm -rf`, `rmtree`,
+`unlink`) durch Agents außerhalb `_incoming/` und `_trash/` VERBOTEN. Vor
+jedem Entfernen: `musik guard <pfad>` (Exit 1 = VETO) bzw. `musik cleanup`
+oder Quarantäne-Move. Vor Massen-Eingriffen: `sudo musik-fs-snapshot
+pre-import`. Nach jedem Batch: Integritäts-Check (`doctor --quick` /
+`report --verify`), bei der ersten toten Row sofort stoppen. Details:
+PI-SETUP.md „Datenverlust-Wiederherstellung & Batch-Sicherheitsregeln".
+
 ## Scope
 
 Der gültige Scope steht in SCOPE.md. Erweiterungen werden — wie 2026-09-17,

@@ -65,6 +65,7 @@ werden beim nächsten Lauf automatisch fortgesetzt:
 | plex | nativ per apt-Repo; trixie-SHA1 automatisch erkannt → Plan B (.deb von plex.tv); danach Claim/Token/config.yaml-Assistenz | Plex installieren? |
 | musik | venv, beets/spotDL/SomeDL, Deno, Setup-Wizard, Self-Test, systemd bot+timer | Wizard (unten) |
 | musicgrabber | Compose-Deploy aus dem Repo, Staging-Anker host-seitig, HTTP-Probe | — |
+| snapshots | rotierende Read-Only-btrfs-Snapshots (daily 03:30 / 7 Stück, weekly So 04:00 / 4 Stück) nach `<Musik-Dev>/.snapshots/` (root-only 700); auf Nicht-btrfs sauber übersprungen | — |
 | verify | Report-Karte: jede Komponente real angeprobt + Liste manuell offener Schritte | — |
 
 **Robustheit:** Pflichtmodul-Fail stoppt mit Resume-Hinweis, Optionalmodul-
@@ -522,6 +523,9 @@ Nach kurzer Zeit muss das Album in **Plexamp** auftauchen.
 | apt update: Plex-Key-Fehler („not bound", SHA1) | Workaround-Block in Phase 5.1 erneut ausführen (solange Plex den Key nicht neu signiert hat) |
 | YouTube schlägt komplett fehl („n challenge solving failed" → „Requested format is not available") | Fehlende JS-Runtime auf dem PATH (die yt-dlp-Warnung „No supported JavaScript runtime" ist das sichere Zeichen): `.venv/bin/python -m pip install -U "yt-dlp[default]"` + Deno installieren (`curl -fsSL https://deno.land/install.sh \| sh -s -- -y` — spotDLs eigener Deno-Download scheitert auf arm64!) + `sudo cp ~/.deno/bin/deno /usr/local/bin/deno`; Probe: `.venv/bin/python -m yt_dlp -F "<video-url>"` darf die Runtime-Warnung NICHT mehr zeigen |
 | Backup (DB + Config + Tokens) | `.venv/bin/python musik.py snapshot` |
+| Snapshot vor Massen-Eingriff (manuell) | `sudo musik-fs-snapshot pre-import` — Read-Only-btrfs-Snapshot in Sekunden, kein Platzverbrauch (CoW); VOR Batch-Imports/Dedupe-Apply/großen Moves Pflicht (Vorfall 7.7) |
+| Snapshot-Liste | `sudo btrfs subvolume list "$(dirname "$(readlink -f /mnt/music)")"` bzw. `sudo ls -la "$(dirname "$(readlink -f /mnt/music)")/.snapshots/"` |
+| Lösch-Veto vor Aufräumarbeiten | `.venv/bin/python musik.py guard <pfad>` — Exit 1 = beets-DB hat Rows unter dem Pfad, NICHTS löschen (Vorfall 7.7-Regel, Story 12.1) |
 | Monats-Check | `.venv/bin/python musik.py doctor --quick` |
 | Download-Logs | `~/musik/reports/fetch/<job>.log` / `.errors` |
 
@@ -548,6 +552,43 @@ Bei fehlendem Genre/Cover danach: `.venv/bin/python musik.py doctor --fix`.
 **Fehlersuche:** einzelne Track-Fehler → erstes Mittel ist immer ein Re-Fetch
 des Albums (Gap-Fill ergänzt nur fehlende Tracks); Massen-Ausfall → Tools
 aktualisieren (Zeile oben); Bot antwortet nicht → `journalctl -u musik-bot -n 50`.
+
+### Datenverlust-Wiederherstellung & Batch-Sicherheitsregeln (Story 12.1–12.3)
+
+Lehre aus Vorfall 7.7 (2026-12-03: 5.690 DB-Rows ohne Datei durch `rmtree` auf
+Alt-Ordner, deren Name exakt dem kanonischen Artist entsprach):
+
+**Vorbeugung (Pflicht bei Massen-Operationen):**
+1. Vor jedem Batch-Import, Dedupe-Apply oder großflächigem Move:
+   `sudo musik-fs-snapshot pre-import` ziehen (Read-Only-btrfs-Snapshot, `< 1 s`,
+   root-only unter `<Musik-Dev>/.snapshots/`, für unprivilegierte Prozesse unlöschbar).
+2. Niemals direkt unter `/mnt/music` löschen — außerhalb `_incoming/` und `_trash/`
+   immer erst `.venv/bin/python musik.py guard <pfad>` prüfen (Exit 1 = VETO)
+   bzw. per `musik cleanup` oder Quarantäne-Move arbeiten.
+3. **Batch-Integritäts-Gate:** nach **jedem einzelnen** Batch `musik.py doctor --quick`
+   oder `musik.py report --verify` fahren; bei der ersten fehlenden Datei sofort
+   stoppen, niemals blind weiterbatchen.
+
+**Wiederherstellungs-Reihenfolge bei fehlenden Dateien:**
+1. **Sofort Schreibvorgänge bremsen / prüfen:** `sudo systemctl stop musik-ingest.timer`
+   (verhindert parallele Lock-Konflikte und weitere DB-/Dateisystem-Änderungen).
+2. **Read-Only-btrfs-Snapshot prüfen (schnellster Weg, verlustfrei):**
+   `sudo ls -la /srv/dev-disk-by-uuid-*/.snapshots/` — fehlende Artist-/Album-Ordner
+   direkt per `cp -a --reflink=auto` aus dem jüngsten intakten Snapshot nach
+   `/mnt/music/` zurückholen (bei btrfs innerhalb desselben Filesystems instantan
+   und ohne Extra-Platz!). Danach `musik.py report --verify` → `0 missing`.
+3. **`_trash`-Manifest prüfen:** falls kein Snapshot greift, enthält
+   `/mnt/music/_trash/manifest.csv` alle regulären Moves (`duplicate`, `upgrade-*`,
+   `va-redundant` …) — überlebende Kopien zurück ins Staging kopieren.
+4. **Offline-Backup (z. B. Windows-PC):** fehlende Artists/Alben gezielt (nicht
+   den gesamten Bestand blind, sonst drohen Album-Dubletten!) chargenweise über
+   `drop-here.bat` nach `_incoming/windows` einspielen; PC-Quellen erst nach
+   Verifizierung anrühren.
+5. **DB bereinigen & Rest nachbeschaffen:** verbliebene tote Rows erst NACH
+   Ausschöpfung von Schritt 2–4 mit `.venv/bin/python musik.py doctor --fix`
+   entfernen; echte Restlücken (v. a. reguläre Studioalben) über MusicGrabber
+   lossless-first nachholen. Timer danach wieder starten:
+   `sudo systemctl start musik-ingest.timer`.
 
 ## Phase 8 — Abnahme (der komplette Durchlauf)
 

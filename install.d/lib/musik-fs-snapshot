@@ -1,0 +1,73 @@
+#!/bin/bash
+# musik-fs-snapshot — rotating read-only btrfs snapshots of the music
+# subvolume (Story 12.2, hardened after the 7.7 data-loss incident).
+#
+# Usage:  musik-fs-snapshot {daily|weekly|pre-import}
+#   daily      rotating snapshot, keeps KEEP_DAILY most recent
+#   weekly     rotating snapshot, keeps KEEP_WEEKLY most recent
+#   pre-import one-off snapshot for manual mass interventions (never rotated)
+#
+# Layout: resolves the music subvolume dynamically from $MUSIK_MUSIC_LINK
+# (default /mnt/music) unless MUSIK_MUSIC_SUBVOL is set. Snapshots live in
+# a root-only (mode 700) .snapshots dir on the same btrfs filesystem (next
+# to the subvolume when its parent is on the same filesystem, otherwise
+# inside it). Unprivileged processes cannot delete them.
+#
+# Overridable for tests: MUSIK_MUSIC_LINK / MUSIK_MUSIC_SUBVOL /
+# MUSIK_SNAPDIR / MUSIK_BTRFS (command name, default "btrfs").
+set -euo pipefail
+
+BTRFS="${MUSIK_BTRFS:-btrfs}"
+KEEP_DAILY=7
+KEEP_WEEKLY=4
+
+mode="${1:-}"
+case "$mode" in
+  daily)      keep="$KEEP_DAILY" ;;
+  weekly)     keep="$KEEP_WEEKLY" ;;
+  pre-import) keep=0 ;;
+  *) echo "usage: musik-fs-snapshot {daily|weekly|pre-import}" >&2; exit 2 ;;
+esac
+
+if [ -n "${MUSIK_MUSIC_SUBVOL:-}" ]; then
+  SUBVOL="$MUSIK_MUSIC_SUBVOL"
+else
+  LINK="${MUSIK_MUSIC_LINK:-/mnt/music}"
+  SUBVOL="$(readlink -f "$LINK" 2>/dev/null || echo "$LINK")"
+fi
+
+if [ ! -e "$SUBVOL" ]; then
+  # Subvolume missing (non-btrfs setup or unmounted disk): skip cleanly.
+  echo "musik-fs-snapshot: $SUBVOL missing - skipping" >&2
+  exit 77
+fi
+
+if [ -n "${MUSIK_SNAPDIR:-}" ]; then
+  SNAPDIR="$MUSIK_SNAPDIR"
+else
+  PARENT="$(dirname "$SUBVOL")"
+  # Prefer sibling .snapshots outside the SMB share if on the same btrfs fs.
+  if [ "$(stat -c %d "$PARENT" 2>/dev/null || echo a)" = "$(stat -c %d "$SUBVOL" 2>/dev/null || echo b)" ]; then
+    SNAPDIR="$PARENT/.snapshots"
+  else
+    SNAPDIR="$SUBVOL/.snapshots"
+  fi
+fi
+
+prefix="Musik-$mode"
+dest="$SNAPDIR/$prefix-$(date +%Y%m%d-%H%M%S)"
+
+mkdir -p "$SNAPDIR"
+chmod 700 "$SNAPDIR"
+
+"$BTRFS" subvolume snapshot -r "$SUBVOL" "$dest"
+echo "snapshot: $dest"
+
+# pre-import is never rotated
+[ "$keep" -eq 0 ] && exit 0
+
+# shellcheck disable=SC2012  # deterministic sort by name = timestamp
+ls -1 "$SNAPDIR" | grep "^$prefix-" | sort | head -n -"$keep" | while read -r old; do
+  "$BTRFS" subvolume delete "$SNAPDIR/$old"
+  echo "rotated:   $SNAPDIR/$old"
+done

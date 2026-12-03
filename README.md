@@ -389,6 +389,9 @@ only with `--fix` / `--apply`.
 musik.bat snapshot                          :: zip up DB+config+state+tokens
                                             ::    into <library>\_backups (rotating,
                                             ::    last 10 by default); --list shows them
+musik.bat guard "<path>"                    :: veto check before deleting a folder:
+                                            ::    exit 1 if beets DB rows live under
+                                            ::    <path> (safe zones: _incoming/_trash)
 musik.bat doctor                            :: health check: dead DB rows, orphan files,
                                             ::    FLAC bitrot decode test, missing art/genre,
                                             ::    long paths -> reports\doctor-report.md
