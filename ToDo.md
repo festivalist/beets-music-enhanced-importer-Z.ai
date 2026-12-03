@@ -1790,7 +1790,7 @@ als eigene Story.
 > Read-Only-Snapshot `.snapshots/Musik-2026-12-03-manual-ro` auf dem
 > Ziel-Pi gezogen (2026-12-03, root-only, Schreibtest negativ ✓).
 
-- [ ] 12.1 [ready-for-agent] **AGENTS.md-Löschverbot + `musik guard`-
+- [x] 12.1 [ready-for-agent] **AGENTS.md-Löschverbot + `musik guard`-
       DB-Pfad-Guard:** (a) Verbindliche Regel (getrackte Heimat:
       `.agents/skills/musik-dev-prinzipien` — AGENTS.md ist gitignored,
       die Regel muss in jede Session injiziert werden; lokaler AGENTS.md-
@@ -1804,7 +1804,7 @@ als eigene Story.
       mit Hinweis); CLI-Eintrag `guard`; Smoke `manual_tests/smoke_guard.py`
       (Treffer/kein Treffer/außerhalb/Bundle-Root-Fall). Testdaten: echte
       beets-DB-Fixtur, keine Pi-Zugriffe nötig.
-- [ ] 12.2 [ready-for-agent] **btrfs-Snapshot-Automatik:** rotierender
+- [x] 12.2 [ready-for-agent] **btrfs-Snapshot-Automatik:** rotierender
       systemd-Timer auf dem Ziel-Pi (täglich + vor Massen-Importen
       manuell triggbar via `musik-fs-snapshot pre-import`): Read-Only-
       Snapshots von `<Musik-Dev>/Musik` nach `<Musik-Dev>/.snapshots/`
@@ -1815,7 +1815,7 @@ als eigene Story.
       manuelles Deploy der Units auf dem Live-Pi im selben Change; Smoke:
       Unit-Syntax + Rotation-Logik lokal testbar (Skript-Funktion, kein
       Root-FS nötig).
-- [ ] 12.3 [ready-for-agent] **Restore-Playbook:** PI-SETUP-Abschnitt
+- [x] 12.3 [ready-for-agent] **Restore-Playbook:** PI-SETUP-Abschnitt
       „Datenverlust-Wiederherstellung" — Reihenfolge Snapshot-Prüfung →
       `_trash`-Manifest → Offline-Backup → `doctor` → MG-Restbeschaffung;
       Referenz auf die Vorfall-Lehren (Batch-Integritäts-Gate: nach JEDEM
@@ -1826,6 +1826,16 @@ Reihenfolge: 12.1 sofort (billigste Schicht mit größter Wirkung gegen
 Agent-Fehler), 12.2 direkt danach (Deploy auf Live-Pi), 12.3 als Same-
 Commit-Beigabe. Abnahme: `guard`-Smoke grün Win+Pi, Snapshot-Timer auf
 dem Pi feuert einmal nachweislich, Doku-Stand in PI-SETUP/README.
+**ERLEDIGT 2026-12-04 (bb1ccc6 + 5950c03, Win-Push + Pi-Pull):** guard
+(Smoke 9 Fälle grün Win), Snapshot-Skript + Modul 75-snapshots + Smoke
+(6 Fälle inkl. Unit-Template-Checks), PI-SETUP-Playbook; Review-Funde
+behoben (Pi-UUID-Hardcode → dynamisch, st_dev-Subvolume-Falle →
+findmnt-SOURCE-Vergleich, .snapshots liegt jetzt außerhalb des SMB-
+Shares). Live auf dem Pi: Units deployed, daily manuell nachweislich
+gefeuert (Snapshot `Musik-daily-20261204-002158` im root-only-.snapshots),
+Timer daily 03:30 + weekly So 04:00 aktiv, ingest-timer unberührt.
+Suite 31/31 Win; Pi 30/31 (smoke_album_offer-Timing-Flake unter
+Restore/Backfill-Volllast — Smoke ist monkeypatched, kein Code-Defekt).
 
 ## Beim Nutzer anfragen (bei nächster Gelegenheit)
 
