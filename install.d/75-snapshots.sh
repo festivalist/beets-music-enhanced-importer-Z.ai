@@ -20,8 +20,13 @@ MUSIC_REAL="$(readlink -f "$LIB" 2>/dev/null || echo "$LIB")"
 FSTYPE="$(stat -f -c %T "$MUSIC_REAL" 2>/dev/null || true)"
 [[ "$FSTYPE" == "btrfs" ]] || finish skip "$LIB liegt nicht auf btrfs ($FSTYPE)"
 
+# Snapshot-Verzeichnis außerhalb des SMB-Shares: Geschwister .snapshots
+# neben dem Subvolume. Achtung: st_dev unterscheidet sich je btrfs-
+# Subvolume — "gleiches Dateisystem" deshalb über findmnt SOURCE ohne
+# [subvol]-Suffix; liegt der Parent auf anderem FS, fallback nach innen.
 PARENT="$(dirname "$MUSIC_REAL")"
-if [[ "$(stat -c %d "$PARENT" 2>/dev/null || echo a)" == "$(stat -c %d "$MUSIC_REAL" 2>/dev/null || echo b)" ]]; then
+fs_of() { findmnt -n -o SOURCE -T "$1" 2>/dev/null | sed 's/\[.*//'; }
+if [[ -n "$PARENT" && -n "$(fs_of "$PARENT")" && "$(fs_of "$PARENT")" == "$(fs_of "$MUSIC_REAL")" ]]; then
     SNAPDIR="$PARENT/.snapshots"
 else
     SNAPDIR="$MUSIC_REAL/.snapshots"

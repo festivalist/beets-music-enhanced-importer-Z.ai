@@ -45,9 +45,13 @@ fi
 if [ -n "${MUSIK_SNAPDIR:-}" ]; then
   SNAPDIR="$MUSIK_SNAPDIR"
 else
+  # Snapshot dir OUTSIDE the SMB share when possible: sibling .snapshots
+  # next to the subvolume. NOTE: st_dev differs per btrfs subvolume, so
+  # "same filesystem" is decided via findmnt SOURCE minus its [subvol]
+  # suffix; if the parent is on another filesystem, fall back inside.
   PARENT="$(dirname "$SUBVOL")"
-  # Prefer sibling .snapshots outside the SMB share if on the same btrfs fs.
-  if [ "$(stat -c %d "$PARENT" 2>/dev/null || echo a)" = "$(stat -c %d "$SUBVOL" 2>/dev/null || echo b)" ]; then
+  fs_of() { findmnt -n -o SOURCE -T "$1" 2>/dev/null | sed 's/\[.*//'; }
+  if [ -n "$PARENT" ] && [ "$(fs_of "$PARENT")" = "$(fs_of "$SUBVOL")" ] && [ -n "$(fs_of "$PARENT")" ]; then
     SNAPDIR="$PARENT/.snapshots"
   else
     SNAPDIR="$SUBVOL/.snapshots"
