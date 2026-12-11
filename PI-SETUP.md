@@ -1019,6 +1019,12 @@ Location in der UI auf den Filme-Ordner einengen.
   komfortabel. Ein Pi Zero 1/2 wäre spürbar langsam.
 - **Die Windows drag&drop-Bat-Dateien gelten hier nicht** — CLI und
   Telegram-Bot sind die Schnittstellen auf dem Pi.
+- **Discogs-Auth (seit 2026-12-11):** der beets-discogs-Plugin-Block in
+  `~/musik/config.yaml` nutzt `user_token:` (Personal Access Token aus den
+  Discogs-Settings) — **kein OAuth-Flow mehr**. Hintergrund: der
+  interaktive „Enter the code:"-OAuth-Prompt hatte im kopflosen Ingest
+  einmal 6 h blockiert (Vorkommnis 2026-12-10). `tokenfile:` bleibt
+  ungenutzt, solange `user_token` gesetzt ist.
 - **Lokal schützen:** `config.yaml`, `discogs_token.json`,
   `telegram_token.json`, `cookies.txt` sind bewusst nicht in git — bei
   Neuinstallation sichern (oder `musik snapshot`, das deckt DB+Config+Tokens
