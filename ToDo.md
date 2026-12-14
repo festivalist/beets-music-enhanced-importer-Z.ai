@@ -1895,6 +1895,21 @@ identisch):** siehe Story-Boxen oben. Abnahme-Testfall „Stream während
 Batch" steht noch aus (Nutzer-Playback-Beobachtung beim nächsten
  Import-Fenster).
 
+- [ ] 13.4 [ready-for-agent] **Batch-Zombie-`running` nach Bot-Kill:
+      Reconcile + TimeoutStopSec** — Befund 14.12. 17:09: systemd-Stop-
+      Timeout des musik-bot tötete einen laufenden b011-Job; der Batch
+      blieb in `state/upgrades.json` als `status: running` ohne lebenden
+      Job hängen. Weder `recover_interrupted` (kennt nur Fetch/Playlist-
+      Jobs) noch der Executor (setzt `running` bedingungslos, bot.py:322)
+      heilen das — Retry-Ketten bekommen endlos „running — nicht
+      anstoßbar" (Workaround per Hand: status→ingest-pending). Fix:
+      (a) beim Bot-Start Batches mit `running`+`started_ts` älter X min
+      und keiner lebenden Job-ID auf `ingest-pending` reconcilen;
+      (b) `TimeoutStopSec` im musik-bot.service erhöhen bzw. Graceful
+      Shutdown, damit der Stop-Kill gar nicht erst passiert.
+      Abnahme: Batch laufen lassen, `systemctl restart musik-bot` während
+      der Ausführung → Batch danach wieder anstoßbar ohne Handgriff.
+
 ## Beim Nutzer anfragen (bei nächster Gelegenheit)
 
 - Pi: SSH-Zugang/Host bekannt geben für Ferndeployment von Phase 9 — oder
