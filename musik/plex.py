@@ -59,6 +59,10 @@ def plex_config() -> dict | None:
         "playlists": cfg.get("playlists", True),
         "playlist_attempts": _num(cfg, "playlist_attempts", 5, int),
         "playlist_wait": _num(cfg, "playlist_wait", 10.0, float),
+        # 13.1: defer the library scan while someone is listening — the
+        # scan competes with the stream for the same disk/CPU (Pi)
+        "scan_defer_max": _num(cfg, "scan_defer_max", 600.0, float),
+        "scan_defer_poll": _num(cfg, "scan_defer_poll", 20.0, float),
     }
 
 
@@ -103,6 +107,40 @@ def _resolve_section(cfg: dict) -> tuple[str, str] | None:
     return None
 
 
+def _session_count(cfg: dict) -> int | None:
+    """Active playback sessions, or None when the API is unavailable
+    (fail-open: an unanswerable state must not block the scan forever)."""
+    try:
+        r = requests.get(
+            f"{cfg['url']}/status/sessions",
+            headers=_headers(cfg),
+            timeout=TIMEOUT,
+        )
+        if r.status_code != 200:
+            return None
+        return int(ET.fromstring(r.text).get("size", "0") or 0)
+    except (requests.RequestException, ET.ParseError, ValueError):
+        return None
+
+
+def _wait_for_playback_gap(cfg: dict) -> str:
+    """Block until no playback session is active (poll), or until
+    scan_defer_max is spent. Returns "" when a gap was found, else a
+    skip message (the next ingest run re-triggers the scan)."""
+    deadline = time.monotonic() + max(0.0, cfg["scan_defer_max"])
+    sessions = 0
+    while True:
+        n = _session_count(cfg)
+        if n is None or n == 0:
+            return ""
+        sessions = n
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(cfg["scan_defer_poll"])
+    return (f"Plex-Scan übersprungen: {sessions} aktive Playback-Session(s) — "
+            "Scan wird beim nächsten Ingest nachgeholt")
+
+
 def refresh_library() -> tuple[bool, str]:
     """Ask Plex to rescan the music library. Returns (ok, message)."""
     bootstrap()
@@ -120,6 +158,9 @@ def refresh_library() -> tuple[bool, str]:
                     parts.append(f"{s['title']} — ohne id! Attribute: {s.get('raw', '')}")
             return False, ("Plex: keine nutzbare Musik-Section gefunden "
                            f"(vorhanden: {'; '.join(parts) or 'none'})")
+        skip = _wait_for_playback_gap(cfg)
+        if skip:
+            return True, skip  # bewusster Skip, kein Fehler
         r = requests.post(
             f"{cfg['url']}/library/sections/{sec[0]}/refresh",
             headers=_headers(cfg),

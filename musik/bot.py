@@ -860,6 +860,33 @@ def _album_failed(job: dict, send, label: str, reason: str) -> None:
     print(f"bot: job {job['id']} error (album)")
 
 
+def _defer_to_heavy_window(job: dict, app, loop) -> bool:
+    """13.2: schwere Upgrade-Batches nur im konfigurierten Heavy-Fenster
+    (`musik: heavy_window`, z. B. '22:00-08:00') starten. Außerhalb legt
+    ein Daemon-Thread den Job zurück in die Queue, sobald das Fenster
+    öffnet (Queue ist memory-only, deshalb kein File-Status-Spiel — bei
+    einem Bot-Restart re-enqueued recover_interrupted den Job sowieso)."""
+    from . import upgrades as upgrades_mod
+
+    if job.get("kind") != "upgrade_batch" or upgrades_mod.heavy_window_open():
+        return False
+    bid = (job.get("batch_id") or "").strip()
+    note = (f"Upgrade-Batch {bid}: außerhalb des Heavy-Fensters "
+            f"(musik: heavy_window) — Start wird verzögert")
+    print(f"bot: job {job['id']} deferred to heavy window")
+    jobs_mod.update_job(job["id"], status="queued", summary=note[:1500])
+
+    def _requeue() -> None:
+        while not upgrades_mod.heavy_window_open():
+            time.sleep(300)
+        print(f"bot: job {job['id']} heavy window open — requeueing")
+        loop.call_soon_threadsafe(
+            lambda: app.bot_data["queue"].put_nowait(job))
+
+    threading.Thread(target=_requeue, daemon=True).start()
+    return True
+
+
 def _run_job(job: dict, app, loop) -> None:
     chat_id = job["chat_id"]
 
@@ -875,6 +902,8 @@ def _run_job(job: dict, app, loop) -> None:
         except Exception as e:  # never let a telegram hiccup kill a job
             print(f"bot: send failed: {e}")
 
+    if _defer_to_heavy_window(job, app, loop):
+        return
     _execute_job(job, send)
 
 

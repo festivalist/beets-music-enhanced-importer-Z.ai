@@ -59,6 +59,29 @@ def upgrades_config() -> dict:
     return cfg
 
 
+def heavy_window_open(now: time.struct_time | None = None) -> bool:
+    """13.2: schwere Beschaffungs-Batches (Upgrade-Nachladen) nur im
+    konfigurierten Fenster `musik: heavy_window` (z. B. '22:00-08:00')
+    starten — außerhalb bleibt der Batch queued und wird vom nächsten
+    Zyklus erneut versucht. Ohne Konfiguration oder bei kaputtem Wert
+    immer offen: das Fenster darf Arbeit nie blockieren."""
+    raw = (musik_config().get("heavy_window") or "")
+    try:
+        a, b = (x.strip() for x in raw.split("-", 1))
+        h, m = a.split(":")
+        start = int(h) * 60 + int(m)
+        h, m = b.split(":")
+        end = int(h) * 60 + int(m)
+        assert 0 <= start < 24 * 60 and 0 <= end < 24 * 60
+    except (ValueError, AssertionError):
+        return True  # nicht konfiguriert / kaputt -> fail-open
+    now = now or time.localtime()
+    cur = now.tm_hour * 60 + now.tm_min
+    if start <= end:
+        return start <= cur < end
+    return cur >= start or cur < end  # Fenster über Mitternacht
+
+
 # ---------------------------------------------------------------------------
 # Scan + Kandidaten
 # ---------------------------------------------------------------------------

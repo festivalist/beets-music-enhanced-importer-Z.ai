@@ -755,6 +755,19 @@ kein first-class Re-Home → Story 7.2.
       Löschung erst nach Gegencheck „Top-Name nicht als DB-Albumartist
       in Nutzung" — oder ganz dem user überlassen. ToDos: Wiederher-
       stellung B/C-Fälle, Sweeps um Per-Unit-Pfadprüfung härten.
+      **Stand 2026-12-07 (Wiederherstellung + Dedupe):** Trash-Rückholung
+      1.392 + Neu-Tagging/asis der Reste erledigt; Nutzer hat Offline-
+      Backup der Alt-Kollektion gefunden, kopiert chargenweise selbst
+      (Restore-Listen `_RESTORE-196-ARTISTS.txt` / `_RESTORE-461-ALBEN.md`
+      im Share; `_ALT-KOLLEKTION-nicht-in-DB.txt` veraltet, nicht nutzen).
+      MG-Neubeschaffung (Nutzer-Entscheidung, 2. Chat) erst NACH PC-Restore
+      für den echten Rest. DB ~41.8k Items, 0 tote Rows. Fingerprint-
+      Backfill 21.3k Items (custom `state/fp_backfill.py`, Batches mit
+      Lock-Retry); `dedupe --fingerprint --apply` erledigt: 200 cross-
+      album-Gruppen, 271 Dateien → _trash (reversibel). White-Album-
+      Dubletten vom 20.10. geräumt (30/30). Offen: MG-`Singles/Unknown`-
+      Stau (129 Dateien, Alt-Bestand), Snapshot-Automatisierung als
+      eigene Story, `discogs_token.json` fehlt auf dem Pi.
 
 Reihenfolge: 7.1+7.2 sofort baubar (deploy in 7.3/7.4); 7.0+7.3 live,
 dann 7.4→7.5→7.6 an einem Abend. Rollback bis 7.6: Pi 5 unangetastet.
@@ -1836,6 +1849,40 @@ gefeuert (Snapshot `Musik-daily-20261204-002158` im root-only-.snapshots),
 Timer daily 03:30 + weekly So 04:00 aktiv, ingest-timer unberührt.
 Suite 31/31 Win; Pi 30/31 (smoke_album_offer-Timing-Flake unter
 Restore/Backfill-Volllast — Smoke ist monkeypatched, kein Code-Defekt).
+
+## EPIC 13 — Plex/Ingest-Last-Entzerrung (Diagnose 2026-12-14, Streaming-Ruckler)
+
+*Befund: 14.12. gegen Mittag stockte der Plex-Stream (Simpsons S37E07, Fire TV).
+Ursache: musik-ingest lief gleichzeitig mit ~100 % CPU (windows-Restore +
+b011-Kette + Watchlist-Playlists), jeder Durchlauf stieß einen Plex-Full-Scan
+„Musik" an, dazu lief 12:20 die Plex-Deep-Analyse — alles auf demselben
+Pi-USB-Disk-Subsystem wie der Stream. Kein Netzwerkproblem. Zusätzlich:
+Plex loggt seit 14:07 im DEBUG-Modus mit ~10 MB/Min (Log-Flut), wodurch die
+Logs des Mittags-Fensters schon rausrotiert waren.*
+
+- [ ] 13.1 [ready-for-agent] **Ingest entdüsen + Plex-Scan zurückhalten
+      während Playback:** ingest-Prozess mit `nice`/`ionice -c3` starten
+      (systemd-Unit: `Nice=`/`IOSchedulingClass=`), und der Plex-Scan-Trigger
+      (nach Import) unterdrückt sich, solange eine aktive Plex-Playback-
+      Session läuft (API-Check vor dem Scan-Anstoß, danach nachholen).
+      Zielcheck: Beschaffung läuft weiter, aber Stream leidet nicht mehr.
+- [ ] 13.2 [ready-for-agent] **Große Batches nachts statt stündlich im
+      Streaming-Fenster:** die b011-Retry-Kette (und generell Batch-Loads
+      wie windows-Restore-Charges) in Zeitscheiben außerhalb typischer
+      Streaming-Zeiten legen (z. B. Retry-Timer statt hourly → Fenster
+      nachts/ früh morgens, konfigurierbar). Kleine reguläre Ingests
+      bleiben stündlich.
+- [ ] 13.3 [ready-for-agent] **Plex-Debug-Logging wieder auf Standard:** der
+      DEBUG-Modus produziert ~10 MB/Min während Full-Scans und rotiert
+      relevante Logs weg (Diagnose-Fähigkeit geht verloren). Präferenz
+      zurückstellen (Preferences.xml / Einstellung), prüfen wer/sie ihn
+      aktiviert hat und verankern, dass der Installer/Deploy ihn nicht
+      wieder einschaltet. Doku-Stand in PI-SETUP same-commit.
+
+Reihenfolge: 13.3 sofort (Minuten-Aufgabe, verhindert weiteren Logverlust),
+13.1 als Kern, 13.2 danach (hängt an der Retry-Kette). Abnahme: Stream
+während eines Import-Batches ohne Ruckler (Testfall: Playlist-Drop während
+Playback), Plex-Logs wieder kompakt.
 
 ## Beim Nutzer anfragen (bei nächster Gelegenheit)
 
