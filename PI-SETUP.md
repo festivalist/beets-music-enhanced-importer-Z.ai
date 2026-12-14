@@ -363,6 +363,33 @@ Pfade wandern mit), Playlist-m3us aus den item_ids regeneriert und
 erst mit korrekten Templates laufen — vorherige Imports wären flach
 gelanden.
 
+**5.7c EPIC 13 — Plex/Ingest-Last-Entzerrung (2026-12-14):** Plex und die
+musik-Kette teilen sich denselben Pi (USB-Disk + 4 ARM-Kerne); ein
+gleichzeitiger Ingest + Bibliotheks-Scan hat Streams ins Stocken gebracht
+(Vorfall 14.12., Simpsons-Stream). Drei Maßnahmen:
+
+1. **Scan-Defer (13.1):** `refresh_library` prüft vor dem Scan-Anstoß
+   `/status/sessions` und wartet, solange jemand gerade etwas streamt
+   (`plex: scan_defer_max` max. Wartezeit, Default 600 s; `scan_defer_poll`
+   20 s; bei API-Fehler fail-open). Läuft der Stream länger, wird der Scan
+   übersprungen — der nächste Ingest-Zyklus stößt ihn erneut an.
+2. **Ingest entdüsen (13.1):** systemd-Drop-ins
+   `/etc/systemd/system/musik-{ingest,bot}.service.d/10-resources.conf`
+   (`Nice=10`, `IOSchedulingClass=idle`, `IOSchedulingPriority=7`,
+   `CPUQuota=50%`) — Import/Downloads bekommen nur die Hälfte der Kerne
+   und Idle-I/O-Priorität; Stream und DB-Versorgung haben Vorrang.
+3. **Heavy-Fenster (13.2):** Upgrade-Nachladen-Batches starten nur im
+   konfigurierten Fenster `musik: heavy_window` (Pi: `"22:00-08:00"`).
+   Außerhalb bleibt der Batch queued (Job-Summary merkt den Aufschub) und
+   ein Daemon-Thread legt ihn bei Fenster-Öffnung zurück in die Queue;
+   nach einem Bot-Restart re-enqueued `recover_interrupted` ihn sowieso.
+   Kleine Ingests (Timer, Watchlists) laufen weiterhin im 15-Min-Takt.
+
+Zur Diagnose 14.12. gehört außerdem: Plex schreibt DEBUG-Zeilen immer in
+das Server-Log — kein umstellbarer „Debug-Modus". Die ~10 MB/Min während
+Voll-Scans sind reine Scan-Dauer-Flut; relevante Log-Zeitraume können dabei
+rausrotiert werden.
+
 ## Phase 5b — Bestand vom Windows-PC übernehmen (Migration)
 
 > **AUSGEFÜHRT 2026-10-09 (per Agent/SSH, Protokoll im ToDo):** SMB+rsync

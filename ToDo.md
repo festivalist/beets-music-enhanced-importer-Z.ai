@@ -1860,29 +1860,40 @@ Pi-USB-Disk-Subsystem wie der Stream. Kein Netzwerkproblem. Zusätzlich:
 Plex loggt seit 14:07 im DEBUG-Modus mit ~10 MB/Min (Log-Flut), wodurch die
 Logs des Mittags-Fensters schon rausrotiert waren.*
 
-- [ ] 13.1 [ready-for-agent] **Ingest entdüsen + Plex-Scan zurückhalten
-      während Playback:** ingest-Prozess mit `nice`/`ionice -c3` starten
-      (systemd-Unit: `Nice=`/`IOSchedulingClass=`), und der Plex-Scan-Trigger
-      (nach Import) unterdrückt sich, solange eine aktive Plex-Playback-
-      Session läuft (API-Check vor dem Scan-Anstoß, danach nachholen).
-      Zielcheck: Beschaffung läuft weiter, aber Stream leidet nicht mehr.
-- [ ] 13.2 [ready-for-agent] **Große Batches nachts statt stündlich im
-      Streaming-Fenster:** die b011-Retry-Kette (und generell Batch-Loads
-      wie windows-Restore-Charges) in Zeitscheiben außerhalb typischer
-      Streaming-Zeiten legen (z. B. Retry-Timer statt hourly → Fenster
-      nachts/ früh morgens, konfigurierbar). Kleine reguläre Ingests
-      bleiben stündlich.
-- [ ] 13.3 [ready-for-agent] **Plex-Debug-Logging wieder auf Standard:** der
-      DEBUG-Modus produziert ~10 MB/Min während Full-Scans und rotiert
-      relevante Logs weg (Diagnose-Fähigkeit geht verloren). Präferenz
-      zurückstellen (Preferences.xml / Einstellung), prüfen wer/sie ihn
-      aktiviert hat und verankern, dass der Installer/Deploy ihn nicht
-      wieder einschaltet. Doku-Stand in PI-SETUP same-commit.
+- [x] 13.1 [ready-for-agent] **Ingest entdüsen + Plex-Scan zurückhalten
+      während Playback** — **ERLEDIGT 2026-12-14 (0c6eddf, Pi-pull +
+      Drop-ins live):** `refresh_library` pollt `/status/sessions` vor dem
+      Scan-Anstoß (`scan_defer_max` 600 s / `scan_defer_poll` 20 s,
+      fail-open bei API-Fehler; läuft der Stream länger, Skip mit
+      „beim nächsten Ingest nachgeholt"). systemd-Drop-ins
+      `musik-{ingest,bot}.service.d/10-resources.conf` auf dem Pi:
+      Nice=10, IOSchedulingClass=idle, CPUQuota=50%. Smoke
+      smoke_plex_defer 4 Fälle (sofort/defer-then-scan/skip/fail-open).
+- [x] 13.2 [ready-for-agent] **Große Batches nachts statt stündlich im
+      Streaming-Fenster** — **ERLEDIGT 2026-12-14 (0c6eddf, Pi-pull):
+      ** `musik: heavy_window` (Pi: "22:00-08:00") —
+      Upgrade-Nachladen-Batches außerhalb des Fensters bleiben queued
+      (Job-Summary vermerkt Aufschub), Daemon-Thread legt sie bei
+      Fenster-Öffnung zurück in die Bot-Queue; Bot-Restart heilt über
+      recover_interrupted. smoke_heavy_window 16 Fälle (wrap-around,
+      fail-open bei kaputtem Wert).
+- [x] 13.3 [ready-for-agent] **Plex-Debug-Logging wieder auf Standard** —
+      **BEFUND KORRIGIERT, keine Umsetzung nötig (2026-12-14):**
+      Preferences.xml enthält keinen Debug-Schalter — Plex schreibt
+      DEBUG-Zeilen immer ins Server-Log; die ~10 MB/Min waren reine
+      Scan-Dauer-Flut des Voll-Scans. Dokumentiert in PI-SETUP 5.7c.
+      (Logverlust des Vorfalls-Fensters ist damit ungeklärt-akzeptiert:
+      Scan flutet, Rotation zieht ältere Logs weg.)
 
 Reihenfolge: 13.3 sofort (Minuten-Aufgabe, verhindert weiteren Logverlust),
 13.1 als Kern, 13.2 danach (hängt an der Retry-Kette). Abnahme: Stream
 während eines Import-Batches ohne Ruckler (Testfall: Playlist-Drop während
 Playback), Plex-Logs wieder kompakt.
+**ERLEDIGT 2026-12-14 (0c6eddf, Win-Push + Pi-Pull, Suite Pi 32/33 — nur
+der bekannte album_offer-Timing-Flake unter Ingest-Volllast, HEAD~1
+identisch):** siehe Story-Boxen oben. Abnahme-Testfall „Stream während
+Batch" steht noch aus (Nutzer-Playback-Beobachtung beim nächsten
+ Import-Fenster).
 
 ## Beim Nutzer anfragen (bei nächster Gelegenheit)
 
