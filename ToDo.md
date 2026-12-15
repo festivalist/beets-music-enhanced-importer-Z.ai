@@ -658,6 +658,45 @@ drin sein.*
       `musik cleanup` entfernen oder als Bonus-Track importieren —
       Entscheidung des Nutzers (s. „Beim Nutzer anfragen"); Löschen nur
       über `musik guard`/Quarantäne.
+- [ ] 5.4 [ready-for-agent] **Plex zeigt `_trash/` und `_incoming/`**
+      (Befund 15.12., Plex-DB gegen beets-DB): die Musik-Section steht
+      auf `/mnt/music`; Quarantäne- und Staging-Ordner liegen darin und
+      werden mit indiziert — 69.074 Plex-Tracks gegen 46.629 beets-Items,
+      die Differenz ist exakt 22.219 Teile unter `_trash/` (duplicate,
+      va-redundant, source-cleanup …) plus 226 unter `_incoming/`, davon
+      0 in der beets-DB. Ein Drittel von Plexamp ist aussortiertes
+      Material, und jeder Musik-Scan (70 s) walkt es mit. Fix:
+      `.plexignore` im Bibliotheks-Root (`_trash/*`, `_incoming/*`,
+      `_backups/*` — Syntax nach Plex-Support „Special Keyword File/
+      Folder Exclusion"), angelegt von `musik` beim Layout-Anlegen
+      (idempotent; nur musik schreibt die Bibliothek); `musik doctor`
+      meldet eine fehlende oder unvollständige Datei. Abnahme live:
+      Plex-Teile unter `_trash` und `_incoming` = 0, Alben und Playlists
+      unverändert, Musik-Scan kürzer. Braucht Owner-Freigabe — Plexamp
+      verliert sichtbar rund 22.400 Tracks (s. „Beim Nutzer anfragen").
+- [x] 5.5 [wontfix] **Musik-Section ohne Echtzeit-Erkennung** — Probe
+      15.12.: eine neue sichtbare Datei unter `/mnt/music/_incoming/`
+      löste in 108 s keinen Scan aus; dieselbe Probe in `Filme`,
+      `Serien` und `Serien2` jeweils in derselben Sekunde (versteckte
+      Dateien löst Plex nirgends aus). Vermutung (nicht belegt): Events
+      tragen den echten Pfad `/srv/dev-disk-by-uuid-…/Musik/…`, die
+      Location ist der Symlink `/mnt/music`. **VERWORFEN:** für musik
+      folgenlos, weil `musik` den Scan selbst anstößt (5.6); ein Wechsel
+      der Location auf den echten Pfad würde 69.000 gespeicherte
+      Plex-Pfade umschreiben (m3u-Fallstrick).
+- [ ] 5.6 [ready-for-agent] **musik benachrichtigt Plex nach jedem
+      ändernden Befehl:** `refresh_library()` rufen heute nur der
+      Ingest (und nur bei neu hinzugekommenen Item-Ids —
+      `_should_plex_refresh` prüft `after - before`), asis, der Bot und
+      `musik plex`. `musik cleanup` (Verschieben nach `_trash`) und die
+      Upgrade-/Monitor-Batches (Dateien ersetzt) sagen Plex nichts —
+      dort räumt bisher allein der Plan-Scan auf. Das Plan-Scan-
+      Intervall ist damit die Obergrenze dafür, wie lange Plexamp
+      gelöschte oder ersetzte Tracks noch zeigt. Fix: Refresh nach jedem
+      Befehl, der Dateien unter der Bibliothek geändert hat (ein
+      zentraler Abschluss im CLI-Dispatch statt einer Aufrufstelle pro
+      Befehl), bei Entfernungen genügt der pfadbezogene Refresh. Danach
+      kann das Intervall hochgesetzt werden (14.3).
 - [ ] Offene Testfälle aus PI-SETUP Phase 8 (mobiler Netz-Test, 256-kbps-
       ffprobe-Check)
 - [ ] SCOPE §8 unverändert: retag --apply, Deezer-Plugin, slskd/Soulseek,
@@ -2179,6 +2218,14 @@ eines Kerns. Bei echten Imports blieb der Walk (11:45–11:48: 5 Trigger
 
 ## Beim Nutzer anfragen (bei nächster Gelegenheit)
 
+- **Story 5.4 — `_trash` und `_incoming` aus Plex ausblenden** (`.plexignore`
+  im Bibliotheks-Root, von musik angelegt): Plexamp verliert rund 22.400
+  Tracks, die nicht in der beets-DB stehen. Freigabe?
+- **Plan-Scan-Intervall in Plex** (heute 15 min, effektiv alle ~20 min;
+  gilt für alle Sections): stündlich oder täglich — oder der Nutzer
+  stellt es selbst ein (Settings → Library → „Scan my library
+  automatically"; „Update my library automatically" bleibt an). Vor
+  „täglich" Story 5.6 umsetzen.
 - **Story 5.3 — Stray-Datei** `The Fratellis/2008 - Here We Stand/18 Look
   Out Sunshine!.m4a` (kein DB-Row, Plex zeigt sie als Zusatz-Track): per
   `musik cleanup` entfernen oder als Bonus-Track importieren?

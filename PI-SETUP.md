@@ -410,8 +410,9 @@ vermuteten Symptome „Plex-Analyse" und „PMS zu langsam":
    (inotify) durch den kompletten Musikbaum: ~80 % eines Kerns
    Dauerlast, 10 MB Log/min, ein Lauf kam nie fertig. **Regel:** jede
    nicht-Musik-Section bekommt genau ihren eigenen Ordner (`…/Filme`,
-   `…/Serien2`); die Musik-Section genau `…/Musik`, nie höher (sonst
-   indiziert sie `_incoming` und `_trash` mit). `musik doctor` prüft das
+   `…/Serien2`); die Musik-Section genau `…/Musik`. (`_incoming` und
+   `_trash` liegen darin und werden bis ToDo 5.4 mit indiziert.) `musik
+   doctor` prüft das
    (Zeile „plex sections enclosing the library"). Die Korrektur ist ein
    Eingriff in eine fremde Bibliothek und braucht die Freigabe des
    Owners (Einzelfall, keine Regel — s. SCOPE 14.8): in Plex Web
@@ -432,6 +433,20 @@ vermuteten Symptome „Plex-Analyse" und „PMS zu langsam":
    `fs.inotify.max_user_watches` erschöpft (hier 30580; die Section auf
    dem Datenträger-Root hielt zusätzlich rund 12.000 Watches im
    Musikbaum).
+   **Echtzeit-Erkennung (15.12. per Probe gemessen):** eine neue
+   sichtbare Datei in `Filme/`, `Serien/` oder `Serien2/` löst den Scan
+   derselben Section in derselben Sekunde aus; versteckte Dateien
+   (Punkt-Präfix) lösen nirgends etwas aus; die Musik-Section reagiert
+   nicht auf Dateiänderungen (ToDo 5.5) — ihre Updates kommen von
+   `musik` (`refresh_library` nach Import) und vom Plan-Scan.
+   **Plan-Scan-Intervall** (`ScheduledLibraryUpdateInterval`, 900 =
+   15 min, gilt für alle Sections): Plex Web → Settings → Library →
+   „Scan my library automatically" (Intervall-Liste); „Update my library
+   automatically" muss an bleiben (Echtzeit-Erkennung). Per API wie der
+   Web-Client: `PUT /:/prefs?ScheduledLibraryUpdateInterval=<Sekunden>`
+   (Query-String; `GET /:/prefs/get?id=…` liest, braucht die
+   Web-Client-Header `Accept: application/xml` und `X-Plex-Product`,
+   sonst 404). Vor dem Hochsetzen ToDo 5.6 umsetzen.
 2. **Ingest: die Playlist-/Watchlist-Kette läuft einmal pro Lauf**, nicht
    pro Staging-Root (musicgrabber + windows = vorher 2×), der
    Plex-Refresh ebenfalls. Der Watchlist-Steady-State (13.5) entscheidet
