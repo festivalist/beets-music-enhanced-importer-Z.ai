@@ -310,6 +310,11 @@ def _watchlist_playlist_plans(root: str) -> list[dict]:
     singles_root = os.path.join(
         os.path.normpath(root), "musicgrabber", "Singles")
     plans = []
+    # 13.5: Bibliothek-Snapshot EINMAL pro Zyklus (46k Items — der Aufruf
+    # pro Playlist kostete ~2 min × 6 = 12 min Planing pro Zyklus, auch
+    # beim Steady-Skip)
+    cur_items = playlists_mod.snapshot_ids()
+    cur_lib = len(cur_items) if cur_items is not None else None
     for pl in (data.get("playlists") or []):
         if not pl.get("enabled"):
             continue
@@ -339,8 +344,6 @@ def _watchlist_playlist_plans(root: str) -> list[dict]:
         if prev is not None:
             ts = prev.get("tracks") or []
             unmatched = sum(1 for t in ts if not t.get("dest"))
-            cur_items = playlists_mod.snapshot_ids()
-            cur_lib = len(cur_items) if cur_items is not None else None
             if len(ts) >= len(entries) and not unmatched:
                 continue  # steady state: complete and fully matched
             # 13.5: permanently-unmatched entries made the old guard fire
