@@ -1910,6 +1910,31 @@ Batch" steht noch aus (Nutzer-Playback-Beobachtung beim nächsten
       Abnahme: Batch laufen lassen, `systemctl restart musik-bot` während
       der Ausführung → Batch danach wieder anstoßbar ohne Handgriff.
 
+- [ ] 13.5 [ready-for-agent] **Watchlist-Re-Match nur bei Änderung** —
+      Befund 15.12. (Nutzer: „wieso hängt der ingest"): der Ingest wirkt
+      „permanent beschäftigt", weil jeder 15-Min-Zyklus ALLE
+      Watchlist-Playlists (~970 Tracks in 6 Playlists) komplett neu gegen
+      die Bibliothek matcht, obwohl der eigentliche Import längst durch
+      ist („nothing to import"). Mit der 13.1-CPUQuota von 50 % dauert
+      ein Zyklus ~50 min → der nächste Timer-Tick queut hinter flock.
+      Fix: Playlist-Re-Match nur, wenn sich der Zustand geändert hat
+      (neue Watchlist-Einträge oder neue Bibliotheks-Items; Hash/
+      Vergleich in state), sonst Skip. Senkt die Zykluszeit auf Minuten,
+      ohne die Entdüfung rückzubauen. Zielcheck: direkt am Nordstern —
+      weniger Dauerlast, schnellere Verfügbarkeit neuer Tracks.
+
+- [x] 13.6 [ready-for-agent] **CPUQuota nur tagsüber, nachts volle CPU**
+      — **ERLEDIGT 2026-12-15 (Pi-live + PI-SETUP 5.7c):** Nutzer-Vorgabe:
+      Drosselung relevant tagsüber (So–Do 07:00–23:30; am Wochenende
+      läuft das Streaming später → Fr/Sa-Nächte bis 01:00 gedrosselt),
+      nachts volle CPU. Umsetzung: Drop-ins mit CPUQuota sind jetzt
+      NICHT mehr statisch, sondern werden von
+      `/usr/local/sbin/musik-cpu-throttle on|off` gesetzt/entfernt +
+      daemon-reload (wirkt live auf laufende Units). Timer:
+      on täglich 07:00, off So–Do 23:30 + Sa/So 01:00. Nachts arbeiten
+      Ingest/Bot mit voller CPU (dort läuft auch das Heavy-Fenster
+      22:00–08:00 — überlappend gut).
+
 ## Beim Nutzer anfragen (bei nächster Gelegenheit)
 
 - Pi: SSH-Zugang/Host bekannt geben für Ferndeployment von Phase 9 — oder

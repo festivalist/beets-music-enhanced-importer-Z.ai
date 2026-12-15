@@ -373,11 +373,19 @@ gleichzeitiger Ingest + Bibliotheks-Scan hat Streams ins Stocken gebracht
    (`plex: scan_defer_max` max. Wartezeit, Default 600 s; `scan_defer_poll`
    20 s; bei API-Fehler fail-open). Läuft der Stream länger, wird der Scan
    übersprungen — der nächste Ingest-Zyklus stößt ihn erneut an.
-2. **Ingest entdüsen (13.1):** systemd-Drop-ins
+2. **Ingest entdüsen (13.1 + 13.6):** systemd-Drop-ins
    `/etc/systemd/system/musik-{ingest,bot}.service.d/10-resources.conf`
-   (`Nice=10`, `IOSchedulingClass=idle`, `IOSchedulingPriority=7`,
-   `CPUQuota=50%`) — Import/Downloads bekommen nur die Hälfte der Kerne
-   und Idle-I/O-Priorität; Stream und DB-Versorgung haben Vorrang.
+   (`Nice=10`, `IOSchedulingClass=idle`, `IOSchedulingPriority=7`) —
+   Import/Downloads bekommen Idle-I/O-Priorität; Stream und DB-Versorgung
+   haben Vorrang. Die **CPU-Drossel ist zeitgesteuert (13.6)**:
+   `/usr/local/sbin/musik-cpu-throttle on|off` setzt/entfernt
+   `20-cpuquota-day.conf` (CPUQuota=50%) in denselben Drop-in-Ordnern;
+   daemon-reload wirkt live auf laufende Units. Timer: **on täglich
+   07:00**, **off So–Do 23:30** und **Sa/So 01:00** (Fr/Sa-Nächte werden
+   länger gestreamt). Nachts volle CPU — dort läuft auch das
+   Heavy-Fenster 13.2 (22:00–08:00), die Überschneidung ist gewollt.
+   Fallback, falls die Timer fehlen: `10-resources.conf` statisch mit
+   `CPUQuota=50%` ergänzen.
 3. **Heavy-Fenster (13.2):** Upgrade-Nachladen-Batches starten nur im
    konfigurierten Fenster `musik: heavy_window` (Pi: `"22:00-08:00"`).
    Außerhalb bleibt der Batch queued (Job-Summary merkt den Aufschub) und
