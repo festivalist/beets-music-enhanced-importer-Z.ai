@@ -465,7 +465,7 @@ def fake_api(method, path, json_body=None, timeout=None):
 
 
 MG._api = fake_api
-P.snapshot_ids = lambda: set()
+P.library_token = lambda: "t1"       # 14.5: the gate asks the DB-file token
 wplans = ing._watchlist_playlist_plans(incoming)
 assert [p["job"].job_id for p in wplans] == \
     ["mg-Techno Beats Mix", "mg-KK"], wplans

@@ -402,17 +402,66 @@ def _score(entry: dict, item: dict) -> int:
     return score
 
 
-def _match_entries(entries: list[dict], items: list[dict]) -> None:
+_PREFIX_LEN = 4
+
+
+class _ItemIndex:
+    """Candidate index for _match_entries (EPIC 14.6). _score can only reach
+    the match threshold through (a) a shared title PREFIX — exact, prefix,
+    common-prefix and feat rules all need the same first characters — or
+    (b) an EXACT artist match — the substring/ratio rules score 1 and need
+    the +2 artist bonus. Items by first title characters plus items by
+    normalized artist therefore cover every item that could match: the
+    greedy result is identical to the full scan (smoke_playlist_index
+    differential test), at a fraction of its cost — 42k items cost ~10 s
+    per permanently-unmatched entry on the Pi, every cycle."""
+
+    def __init__(self, items: list[dict]):
+        self.prefix: dict[str, list[int]] = {}
+        self.artist: dict[str, list[int]] = {}
+        for i, it in enumerate(items):
+            tit = _norm(it.get("title"))
+            if not tit:
+                continue
+            self.prefix.setdefault(tit[:_PREFIX_LEN], []).append(i)
+            art = _norm(it.get("artist")) or _norm(it.get("albumartist"))
+            if art:
+                self.artist.setdefault(art, []).append(i)
+
+    def candidates(self, entry: dict) -> list[int] | None:
+        """Ascending item positions that can score >= 3 for entry; None
+        means "nothing indexed can be excluded" (short title: scan all)."""
+        tit = _norm(entry.get("title"))
+        if not tit:
+            return []
+        if len(tit) < _PREFIX_LEN:
+            return None
+        hits = set(self.prefix.get(tit[:_PREFIX_LEN], ()))
+        art = _norm(entry.get("artist"))
+        if art:
+            hits.update(self.artist.get(art, ()))
+        return sorted(hits)
+
+
+def _match_entries(entries: list[dict], items: list[dict],
+                   index: _ItemIndex | None = None) -> None:
     """Fill entry['dest'] greedily in playlist order; each item is used at
     most once. Unmatched entries keep dest=None (still parked in review,
-    failed download, ...)."""
+    failed download, ...). `index` reuses a _ItemIndex built for the same
+    `items` list across calls (build() matches several playlists against
+    the library); without one it is built here."""
     used: set[int] = set()
+    if index is None:
+        index = _ItemIndex(items)
     for entry in entries:
+        cands = index.candidates(entry)
+        if cands is None:
+            cands = range(len(items))
         best_idx, best_score = -1, 0
-        for i, item in enumerate(items):
+        for i in cands:
             if i in used:
                 continue
-            s = _score(entry, item)
+            s = _score(entry, items[i])
             if s > best_score:
                 best_idx, best_score = i, s
         if best_idx >= 0 and best_score >= 3:
@@ -434,14 +483,83 @@ def _lib():
     return open_library()
 
 
-def snapshot_ids() -> set[int] | None:
-    """Item ids currently in the beets DB (None when beets is unusable)."""
+def _file_token(path: str) -> str:
+    """mtime_ns:size of one file ("-" when it does not exist)."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return "-"
+    return f"{st.st_mtime_ns}:{st.st_size}"
+
+
+def library_token() -> str | None:
+    """State fingerprint of the beets DB FILE: "<mtime:size>|<wal>" — it
+    changes with every committed write (importing an item is a write) and
+    with nothing else, so callers can decide "library unchanged" WITHOUT
+    loading it (the ingest planner paid a 12 s item load per watchlist for
+    that answer, EPIC 14). A STRING on purpose: the token travels through
+    the playlist-state JSON, and a tuple would come back as a list that
+    never compares equal (bench finding 15.12.). None when the DB path is
+    unknown; callers must read that as "unknown", never as "unchanged"."""
     try:
         bootstrap()
-        from .engine import setup_beets
+        from beets import config as beets_config
 
-        setup_beets()
-        return {i.id for i in _lib().items()}
+        path = beets_config["library"].as_filename()
+        return f"{_file_token(path)}|{_file_token(path + '-wal')}"
+    except Exception:
+        return None
+
+
+# item ids / library rows, each loaded once per DB state (key: the token)
+_IDS: dict = {"token": None, "ids": None}
+_ITEMS: dict = {"token": None, "items": None}
+
+
+def _all_ids(lib) -> set[int]:
+    """Item ids from ONE SQL statement (0.1 s for 42k rows). The ORM path
+    `lib.items()` builds a full Item object per row — 12 s on the Pi for a
+    single integer column; it stays as the fallback should the connection
+    helper ever disappear from beets."""
+    connect = getattr(lib, "_connection", None)
+    if connect is not None:
+        try:
+            return {row[0] for row in connect().execute("select id from items")}
+        except Exception as e:
+            print(f"playlists: raw id query failed ({type(e).__name__}: "
+                  f"{str(e)[:80]}) — ORM fallback")
+    return {it.id for it in lib.items()}
+
+
+def _library_items() -> list[dict]:
+    """Every library row as a plain dict (id, path, title, artist,
+    albumartist) — cached for the process until the DB file changes. The
+    beets ORM load is the expensive part (42k Item objects = 12 s on the
+    Pi), so it is shared by every caller in a run and only paid when
+    something is actually matched; the per-file existence check stays
+    with _items_since (a file can vanish at any time)."""
+    tok = library_token()
+    if (tok is not None and _ITEMS["token"] == tok
+            and _ITEMS["items"] is not None):
+        return _ITEMS["items"]
+    items = [{"id": it.id, "path": os.fsdecode(it.path),
+              "title": it.title or "", "artist": it.artist or "",
+              "albumartist": it.albumartist or ""} for it in _lib().items()]
+    _ITEMS["items"], _ITEMS["token"] = items, tok
+    return items
+
+
+def snapshot_ids() -> set[int] | None:
+    """Item ids currently in the beets DB (None when beets is unusable).
+    A fresh copy per call — cached per DB state like _library_items, but
+    without ever loading the rows (EPIC 14: the ingest run takes this
+    snapshot even when it imports nothing)."""
+    try:
+        bootstrap()
+        tok = library_token()
+        if tok is None or _IDS["token"] != tok or _IDS["ids"] is None:
+            _IDS["ids"], _IDS["token"] = _all_ids(_lib()), tok
+        return set(_IDS["ids"])
     except Exception as e:
         print(f"playlists: beets snapshot failed: {type(e).__name__}: {e}")
         return None
@@ -453,22 +571,15 @@ def _items_since(ids_before: set[int] | None) -> list[dict]:
     by rebuild to fill gaps after a later /asis). Items whose file is gone
     (stale rows with dead staging paths) never match: an m3u entry pointing
     at a missing file is worthless in Plex (KK-GOTCHA 16.11. — Titel-
-    Fallback-Matches landeten auf toten Rows)."""
-    lib = _lib()
+    Fallback-Matches landeten auf toten Rows). The existence check runs
+    per call on the cached rows, not once at load time."""
     out = []
-    for it in lib.items():
-        if ids_before is not None and it.id in ids_before:
+    for it in _library_items():
+        if ids_before is not None and it["id"] in ids_before:
             continue
-        path = os.fsdecode(it.path)
-        if not os.path.isfile(path):
+        if not os.path.isfile(it["path"]):
             continue
-        out.append({
-            "id": it.id,
-            "path": path,
-            "title": it.title or "",
-            "artist": it.artist or "",
-            "albumartist": it.albumartist or "",
-        })
+        out.append(it)
     return out
 
 
@@ -561,6 +672,14 @@ def build(job, specs: list[dict] | None, ids_before: set[int] | None) -> list[di
     states: list[dict] = []
     try:
         new_items = _items_since(ids_before) if ids_before is not None else []
+        # 1) freshly imported items (exact-ish), 2) the rest of the
+        # library — a playlist track that was discarded as a duplicate
+        # of an existing copy should reference that copy. Loaded + indexed
+        # once for ALL specs (EPIC 14.6: per spec cost two full library
+        # loads + an unindexed match per spec)
+        lib_items = _items_since(None)
+        new_index = _ItemIndex(new_items)
+        lib_index = _ItemIndex(lib_items)
         for spec in specs:
             # one job usually yields one playlist; several sidecars get
             # one state file each (plain job_id would overwrite)
@@ -584,14 +703,10 @@ def build(job, specs: list[dict] | None, ids_before: set[int] | None) -> list[di
                     t["dest"] = prev[e["file"]]["dest"]
                     t["item_id"] = prev[e["file"]].get("item_id")
                 tracks.append(t)
-            # 1) freshly imported items (exact-ish), 2) the rest of the
-            # library — a playlist track that was discarded as a duplicate
-            # of an existing copy should reference that copy
-            lib_items = _items_since(None)
             _match_entries([t for t in tracks if not t.get("dest")],
-                           new_items)
+                           new_items, new_index)
             _match_entries([t for t in tracks if not t.get("dest")],
-                           lib_items)
+                           lib_items, lib_index)
             pl = {
                 "job_id": job.job_id,
                 "job_dir": job.job_dir,
@@ -600,11 +715,11 @@ def build(job, specs: list[dict] | None, ids_before: set[int] | None) -> list[di
                 "query": job.query,
                 "created": time.time(),
                 "tracks": tracks,
-                # 13.5: steady-state markers — the watchlist planner skips
-                # the rebuild when both the match count AND the library
-                # size are unchanged since this build
+                # steady-state markers (13.5, token since 14.5) — the
+                # watchlist planner skips the rebuild when the match count
+                # AND the library state this build saw are unchanged
                 "matched": sum(1 for t in tracks if t.get("dest")),
-                "lib_items": len(lib_items) if lib_items is not None else None,
+                "lib_token": library_token(),
             }
             write_m3u(pl, prev_m3u)
             _save_state(pl)

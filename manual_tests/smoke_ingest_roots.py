@@ -66,9 +66,9 @@ set_roots(None)
 seen = []
 
 
-def fake_ingest_one(root: str) -> int:
+def fake_ingest_one(root: str, ids_before=None):
     seen.append(root)
-    return 0
+    return []                 # 14.5: the root's playlist plans
 
 
 def fake_layout() -> None:
@@ -76,6 +76,15 @@ def fake_layout() -> None:
 
 
 ingest_mod._ingest_one = fake_ingest_one
+# 14.5: the playlist/watchlist phase moved out of _ingest_one into
+# cmd_ingest — isolate it exactly like the import chain (no library, no
+# Plex, no MusicGrabber in this smoke)
+from musik import playlists as pl_mod   # noqa: E402
+
+ingest_mod._watchlist_playlist_plans = lambda root, ids=None: []
+pl_mod.snapshot_ids = lambda: set()
+pl_mod.repath = lambda: []
+pl_mod.upload = lambda states: []
 from musik import musicgrabber as mg_mod   # noqa: E402
 
 mg_mod.ensure_staging_layout = fake_layout

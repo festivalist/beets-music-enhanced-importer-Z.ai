@@ -7,13 +7,15 @@ over one or more staging roots (config `musik: ingest: roots`; default:
 the MusicGrabber staging only; typical addition: the Windows dropzone
 `_incoming/windows`, see README "Musik vom Windows-PC"):
 
-    scan -> gap-aware pre-pass -> MusicBrainz import -> asis fallback
-         -> cleanup -> art/genre backfill -> Plex refresh
+    per staging root: scan -> gap-aware pre-pass -> MusicBrainz import
+         -> asis fallback -> cleanup -> art/genre backfill
+    once per run:    playlist/watchlist build -> Plex refresh -> uploads
 
 Invoked periodically by musik-ingest.timer (every 15 min) so the staging
 areas stay transient and nothing enters the library unprocessed. MG's own
-Playlists/*.m3u are not yet consumed (ToDo 2.2); cleanup archives them
-with the emptied folders.
+Playlists/<Name>/ staging dirs are consumed too (Story 2.2, planned per
+root like interrupted fetch jobs); stray .m3u files are scene packaging
+and get archived by the sweep.
 """
 
 import os
@@ -137,7 +139,13 @@ def cmd_ingest(root: str | None = None) -> int:
     # einzige schreibende Instanz und liefert die echten Ergebnisse in die
     # Job-Records, statt dass Aktionen an Dauerbetrieb abprallen.
     from . import spool as spool_mod
+    from .playlists import snapshot_ids
 
+    # 14.5: ONE library snapshot for the whole run, taken before anything
+    # in this run touches the DB (the spool drains first and may import).
+    # It is the "new items" diff for every playlist plan, and against the
+    # end snapshot it is the 13.7 Plex-refresh gate.
+    ids_before = snapshot_ids()
     spool_mod.drain_and_execute(log=print)
     _activity("start")
     if root:
@@ -150,9 +158,20 @@ def cmd_ingest(root: str | None = None) -> int:
         # dropzone materializes with the first timer run)
         for r in roots:
             os.makedirs(r, exist_ok=True)
-    rc = 0
+
+    plans: list[dict] = []
+    failed: list[tuple[str, BaseException]] = []
     for r in roots:
-        rc = _ingest_one(r) or rc
+        try:
+            plans += _ingest_one(r, ids_before)
+        except Exception as e:
+            # 14.5: the per-run tail below (playlist build, Plex refresh,
+            # uploads) belongs to the roots that SUCCEEDED too — their
+            # staging specs are consumed. Remember the failure, run the
+            # tail, then fail the run exactly as loudly as before.
+            import traceback
+            traceback.print_exc()
+            failed.append((r, e))
     # Imported units MOVE their files away — empty husk dirs would pile
     # up in the dropzone forever (keep_root protects them as MG layout
     # anchors). Prune empty CHILD dirs everywhere; the roots themselves
@@ -166,16 +185,95 @@ def cmd_ingest(root: str | None = None) -> int:
     # incident 2026-10-09); no-op for roots that are not MG staging
     from .musicgrabber import ensure_staging_layout
     ensure_staging_layout()
+
+    # Story 2.2 + 2.7 + 2.9: match the playlist tracks, write the m3u.
+    # 14.5: ONCE per run. The watchlists are root-independent (the MG API
+    # lists every enabled watchlist regardless of where the files landed),
+    # yet this chain used to run per staging root — two roots rebuilt all
+    # playlists twice per cycle.
+    _activity("playlists")
+    watchlist_plans = _watchlist_playlist_plans(_mg_root(roots), ids_before)
+    wl_names = {p["specs"][0]["name"] for p in watchlist_plans}
+    pl_states = _build_plans(
+        [p for p in plans if p["specs"][0]["name"] not in wl_names])
+    pl_states += _build_plans(watchlist_plans, drop_empty=True)
+
+    from . import plex as plex_mod
+    from . import playlists as playlists_mod
+
+    ids_after = snapshot_ids()
+    if _should_plex_refresh(ids_before, ids_after):
+        ok, msg = plex_mod.refresh_library()
+        if ok and msg:
+            print("ingest:", msg)
+    else:
+        print("ingest: nichts importiert — Plex-Scan übersprungen (13.7)")
+    if pl_states:
+        for line in playlists_mod.upload(pl_states):
+            print("ingest:", line)
+    # Story 2.8: quality replacements age playlist m3u paths (the old
+    # library file is trashed when a better copy wins). Re-resolve aged
+    # entries and re-upload the touched playlists — upload replaces by
+    # file path, so this is idempotent.
+    for line in playlists_mod.upload(playlists_mod.repath()):
+        print("ingest:", line)
     _activity("idle")
-    return rc
+    if failed:
+        raise failed[0][1]
+    return 0
 
 
-def _mg_playlist_plans(root: str) -> list[dict]:
+def _has_mg_layout(root: str) -> bool:
+    return (os.path.basename(os.path.normpath(root)).lower() == "musicgrabber"
+            or os.path.isdir(os.path.join(root, "musicgrabber")))
+
+
+def _mg_root(roots: list[str]) -> str:
+    """The staging root that carries MusicGrabber's layout (a `musicgrabber`
+    root, or a parent with a `musicgrabber/` child); without one among the
+    roots (ad-hoc `musik ingest --root`) the default MG staging root. The
+    watchlist playlists are planned against it once per run; its path is
+    also their states' job_dir, which lets rebuild() heal them when a
+    review unit from this staging gets as-is'd (rebuild keys on "unit
+    paths live under job_dir")."""
+    for r in roots:
+        if _has_mg_layout(r):
+            return r
+    from .paths import incoming_dir
+
+    default = os.path.join(incoming_dir(), "musicgrabber")
+    return default if os.path.isdir(default) else roots[0]
+
+
+def _build_plans(plans: list[dict], drop_empty: bool = False) -> list[dict]:
+    """Story 2.2 + 2.7 + 2.9: map the planned entries to library paths,
+    write state + m3u, print one summary per playlist. Returns the
+    playlist states for the upload. drop_empty: a brand-new watchlist with
+    nothing imported yet gets no empty playlist upload — its state stays
+    and heals as tracks arrive."""
+    from . import playlists as playlists_mod
+
+    states: list[dict] = []
+    for plan in plans:
+        got = playlists_mod.build(plan["job"], plan["specs"], plan["ids"])
+        if drop_empty:
+            got = [s for s in got
+                   if any(t.get("dest") for t in s.get("tracks", []))]
+        for s in got:
+            print("ingest: " + playlists_mod.summarize(s))
+        if not got:
+            print("ingest: playlist build leer")
+        states += got
+    return states
+
+
+def _mg_playlist_plans(root: str, ids=None) -> list[dict]:
     """Story 2.2: MusicGrabber playlist staging (Playlists/<Name>/) —
     the scanned units force singleton split (playlist tracks belong on
     their real albums / Singles, not as one VA album) and the playlist
     specs get prepared for the post-import build. [] on roots without a
-    musicgrabber/Playlists subtree."""
+    musicgrabber/Playlists subtree. `ids`: the run's pre-import item-id
+    snapshot (14.5 — one library load per run instead of one per plan)."""
     from types import SimpleNamespace
 
     from . import playlists as playlists_mod
@@ -218,8 +316,8 @@ def _mg_playlist_plans(root: str) -> list[dict]:
                 job_dir=pl_dir,
                 query="",
             ),
-            "spec": spec,
-            "ids": playlists_mod.snapshot_ids(),
+            "specs": [spec],
+            "ids": ids,
         })
         print(f"ingest: MG playlist „{name}“ "
               f"({len(spec['entries'])} Einträge) vorgemerkt")
@@ -256,7 +354,7 @@ def _fetch_playlist_dirs(root: str) -> list[str]:
     return out
 
 
-def _fetch_playlist_plans(root: str) -> list[dict]:
+def _fetch_playlist_plans(root: str, ids=None) -> list[dict]:
     """Story 2.7: playlist specs for fetch staging dirs under root —
     the recovery path for a bot job the restart killed mid-chain (11.6):
     the timer imports the audio anyway, and with these plans it also
@@ -275,7 +373,7 @@ def _fetch_playlist_plans(root: str) -> list[dict]:
         plans.append({
             "job": job,
             "specs": specs,
-            "ids": playlists_mod.snapshot_ids(),
+            "ids": ids,
         })
         print(f"ingest: fetch playlist „{specs[-1]['name']}“ "
               f"({len(specs[-1]['entries'])} Einträge) vorgemerkt "
@@ -283,7 +381,7 @@ def _fetch_playlist_plans(root: str) -> list[dict]:
     return plans
 
 
-def _watchlist_playlist_plans(root: str) -> list[dict]:
+def _watchlist_playlist_plans(root: str, ids=None) -> list[dict]:
     """Story 2.9: playlist specs straight from MG's watchlist DB — the
     API provides name + the full tracked order for EVERY enabled
     watchlist, regardless of where the files landed (use_playlists_dir=0
@@ -292,8 +390,12 @@ def _watchlist_playlist_plans(root: str) -> list[dict]:
     regeneration timing. The watchlist spec therefore SUPERSEDES the 2.2
     plan for the same name (caller skips it). Steady-state cheap: a
     watchlist is only planned when its state is missing, incomplete
-    (fewer tracks than the API lists — new downloads arrived) or has
-    unmatched entries (heal). [] when MG is unreachable."""
+    (fewer tracks than the API lists — new downloads arrived), has
+    unmatched entries that were not yet checked against the current
+    library, or when the library changed since the last build (heal).
+    [] when MG is unreachable. `root` is the MusicGrabber staging root
+    (doubles as the states' job_dir), `ids` the run's pre-import
+    snapshot."""
     from types import SimpleNamespace
 
     from . import musicgrabber as mg
@@ -307,14 +409,7 @@ def _watchlist_playlist_plans(root: str) -> list[dict]:
     except Exception as e:
         print(f"ingest: watchlist specs nicht lesbar ({str(e)[:100]})")
         return []
-    singles_root = os.path.join(
-        os.path.normpath(root), "musicgrabber", "Singles")
     plans = []
-    # 13.5: Bibliothek-Snapshot EINMAL pro Zyklus (46k Items — der Aufruf
-    # pro Playlist kostete ~2 min × 6 = 12 min Planing pro Zyklus, auch
-    # beim Steady-Skip)
-    cur_items = playlists_mod.snapshot_ids()
-    cur_lib = len(cur_items) if cur_items is not None else None
     for pl in (data.get("playlists") or []):
         if not pl.get("enabled"):
             continue
@@ -347,24 +442,29 @@ def _watchlist_playlist_plans(root: str) -> list[dict]:
             if len(ts) >= len(entries) and not unmatched:
                 continue  # steady state: complete and fully matched
             # 13.5: permanently-unmatched entries made the old guard fire
-            # every cycle (~970 re-matched tracks/15 min). Steady now also
-            # when NOTHING changed: same entry files, same match count,
-            # same library size. The heal path stays intact — any new
-            # import bumps lib_items and re-arms the rebuild.
-            if (len(ts) >= len(entries)
+            # every cycle (~970 re-matched tracks/15 min). Steady also when
+            # NOTHING changed. 14.5: "unchanged" is decided on the DB FILE
+            # (library_token: mtime+size) — the 13.5 variant compared two
+            # item counts, each paid for with a full 12 s library load per
+            # watchlist, and never agreed when one side skipped dead rows.
+            # The heal path stays intact: every import writes the DB file
+            # and thereby re-arms the rebuild.
+            tok = playlists_mod.library_token()
+            if (tok is not None
+                    and len(ts) >= len(entries)
                     and prev.get("matched") == len(ts) - unmatched
-                    and prev.get("lib_items") == cur_lib
+                    and prev.get("lib_token") == tok
                     and [t.get("file") for t in ts]
                     == [e["file"] for e in entries]):
                 continue
         plans.append({
             "job": SimpleNamespace(
                 job_id=f"mg-{_safe_filename(name)}",
-                job_dir=singles_root,
+                job_dir=os.path.normpath(root),
                 query="",
             ),
             "specs": [{"name": name, "entries": entries}],
-            "ids": playlists_mod.snapshot_ids(),
+            "ids": ids,
         })
         print(f"ingest: watchlist playlist „{name}“ "
               f"({len(entries)} Einträge) vorgemerkt")
@@ -380,18 +480,21 @@ def _should_plex_refresh(before, after) -> bool:
     return bool(after - before)
 
 
-def _ingest_one(root: str) -> int:
+def _ingest_one(root: str, ids_before=None) -> list[dict]:
+    """Import chain over ONE staging root. Returns the root's playlist
+    plans (Stories 2.2 + 2.7) — prepared before the import (staging files
+    still exist) and built by the caller once per run with the run's
+    shared pre-import snapshot `ids_before`."""
     from . import asis as asis_mod
     from . import cleanup as cleanup_mod
     from . import engine
     from . import fetch as fetch_mod
-    from . import plex as plex_mod
     from . import scan as scan_mod
     from .scan import collect_audio_tree
 
     if not os.path.isdir(root) or not collect_audio_tree(root):
         print(f"ingest: staging empty — nothing to do ({root})")
-        return 0
+        return []
 
     print(f"ingest: processing {root}")
     _activity("scan", root)
@@ -445,24 +548,14 @@ def _ingest_one(root: str) -> int:
     }
 
     # Story 2.2: MusicGrabber playlist dirs — singleton split + specs
-    mg_plans = _mg_playlist_plans(root)
+    mg_plans = _mg_playlist_plans(root, ids_before)
     # Story 2.7: fetch staging dirs (interrupted bot jobs) — same contract
-    fetch_plans = _fetch_playlist_plans(root)
-    # Story 2.9: watchlist specs from MG's API supersede the 2.2 plans of
-    # the same name (full tracked order, heals unmatched entries); the 2.2
-    # plans stay for the singleton split and any non-watchlist dirs
-    watchlist_plans = _watchlist_playlist_plans(root)
-    wl_names = {p["specs"][0]["name"] for p in watchlist_plans}
-    mg_plans = [p for p in mg_plans
-                if p["spec"]["name"] not in wl_names]
+    # (Story 2.9's watchlist specs are root-independent and planned by
+    # the caller once per run; they supersede 2.2 plans of the same name)
+    fetch_plans = _fetch_playlist_plans(root, ids_before)
 
     print("ingest: running import (musicbrainz chain)")
     _activity("import", root)
-    # 13.7: Item-Id-Snapshot um den Import — der Plex-Scan am Ende läuft
-    # nur, wenn wirklich etwas importiert wurde (der Refresh walkt sonst
-    # die ganze Bibliothek, ohne dass ein File neu ist)
-    from .playlists import snapshot_ids as _snapshot_ids
-    ids_before = _snapshot_ids()
     engine.cmd_import(only=root)
 
     # include_pending: staging must never linger — everything decidable
@@ -470,32 +563,6 @@ def _ingest_one(root: str) -> int:
     print("ingest: asis fallback for review/unmatched/pending units")
     _activity("asis", root)
     asis_mod.cmd_asis(only=root, include_pending=True)
-
-    # Story 2.2 + 2.7 + 2.9: match the imported playlist tracks, write the m3u
-    pl_states = []
-    if mg_plans or fetch_plans or watchlist_plans:
-        from . import playlists as playlists_mod
-
-        for plan in mg_plans:
-            pl_states.extend(playlists_mod.build(
-                plan["job"], [plan["spec"]], plan["ids"]))
-            print(f"ingest: {playlists_mod.summarize(pl_states[-1])}"
-                  if pl_states else "ingest: playlist build leer")
-        for plan in fetch_plans:
-            pl_states.extend(playlists_mod.build(
-                plan["job"], plan["specs"], plan["ids"]))
-            print(f"ingest: {playlists_mod.summarize(pl_states[-1])}"
-                  if pl_states else "ingest: playlist build leer")
-        for plan in watchlist_plans:
-            states = playlists_mod.build(
-                plan["job"], plan["specs"], plan["ids"])
-            # brand-new watchlist, nothing imported yet: no empty playlist
-            # upload — the state stays and heals as tracks arrive
-            states = [s for s in states
-                      if any(t.get("dest") for t in s.get("tracks", []))]
-            pl_states.extend(states)
-            print(f"ingest: {playlists_mod.summarize(pl_states[-1])}"
-                  if pl_states else "ingest: playlist build leer")
 
     if os.path.isdir(root):
         # keep_root: the staging root is a docker bind-mount source —
@@ -524,24 +591,5 @@ def _ingest_one(root: str) -> int:
         fetch_mod.enrich_albums(albums)
 
     print("ingest outcome:", ", ".join(f"{k}={v}" for k, v in sorted(counts.items())))
-    ids_after = _snapshot_ids()
-    if _should_plex_refresh(ids_before, ids_after):
-        ok, msg = plex_mod.refresh_library()
-        if ok and msg:
-            print("ingest:", msg)
-    else:
-        print("ingest: nichts importiert — Plex-Scan übersprungen (13.7)")
-    if pl_states:
-        from . import playlists as playlists_mod
-
-        for line in playlists_mod.upload(pl_states):
-            print("ingest:", line)
-    # Story 2.8: quality replacements age playlist m3u paths (the old
-    # library file is trashed when a better copy wins). Re-resolve aged
-    # entries and re-upload the touched playlists — upload replaces by
-    # file path, so this is idempotent.
-    from . import playlists as playlists_mod
-
-    for line in playlists_mod.upload(playlists_mod.repath()):
-        print("ingest:", line)
-    return 0
+    # Plex refresh + playlist build/upload: once per run, in cmd_ingest
+    return mg_plans + fetch_plans

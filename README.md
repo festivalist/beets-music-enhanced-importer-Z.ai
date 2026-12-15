@@ -103,8 +103,9 @@ follow). It writes **only** into the staging area
 the real library. Deployment and configuration live on the Pi:
 **PI-SETUP.md Phase 9** (`musicgrabber/docker-compose.yml` in this repo).
 `musik ingest` (systemd timer, every 15 min) runs the staged output through
-the normal chain: scan → MusicBrainz import → asis → art/genre → Plex
-refresh. The Telegram bot routes **free-text searches** through
+the normal chain — per staging root: scan → MusicBrainz import → asis →
+art/genre; once per run: playlist/watchlist build → Plex refresh →
+playlist upload. The Telegram bot routes **free-text searches** through
 MusicGrabber first (config `musik: musicgrabber:`; multi-source quality
 pick with an artist-token guard against cover/namesake rank-1 results) and
 falls back to the spotDL/SomeDL chain when MG cannot deliver; Spotify/

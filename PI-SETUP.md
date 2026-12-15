@@ -398,6 +398,64 @@ das Server-Log — kein umstellbarer „Debug-Modus". Die ~10 MB/Min während
 Voll-Scans sind reine Scan-Dauer-Flut; relevante Log-Zeitraume können dabei
 rausrotiert werden.
 
+**5.7d EPIC 14 — Performance-Audit (2026-12-15):** die Messrunde nach
+EPIC 13 (Rezepte unten) fand drei strukturelle Ursachen statt der
+vermuteten Symptome „Plex-Analyse" und „PMS zu langsam":
+
+1. **Plex-Sections dürfen die Musikbibliothek nicht umschließen.** Live
+   hatte die Section „Filme" den ganzen Datenträger als Ordner
+   (`/srv/dev-disk-by-uuid-…/` statt `…/Filme`). Ihr Scanner lief bei
+   jedem Plan-Scan (alle 15 min, alle Sections) und bei jedem
+   Schreibzugriff auf `beets-library.db` oder `_playlists/*.m3u`
+   (inotify) durch den kompletten Musikbaum: ~80 % eines Kerns
+   Dauerlast, 10 MB Log/min, ein Lauf kam nie fertig. **Regel:** jede
+   nicht-Musik-Section bekommt genau ihren eigenen Ordner (`…/Filme`,
+   `…/Serien2`); die Musik-Section genau `…/Musik`, nie höher (sonst
+   indiziert sie `_incoming` und `_trash` mit). `musik doctor` prüft das
+   (Zeile „plex sections enclosing the library"); korrigiert wird
+   manuell in Plex Web (Settings → Libraries → Bibliothek → Edit →
+   Folders: eigenen Ordner hinzufügen, dann den übergeordneten
+   entfernen — in dieser Reihenfolge bleiben die Filme zugeordnet).
+2. **Ingest: die Playlist-/Watchlist-Kette läuft einmal pro Lauf**, nicht
+   pro Staging-Root (musicgrabber + windows = vorher 2×), der
+   Plex-Refresh ebenfalls. Der Watchlist-Steady-State (13.5) entscheidet
+   am DB-Datei-Token (`mtime`+`size` der `beets-library.db`), ohne die
+   Bibliothek zu laden — jeder beets-Schreibzugriff re-armt den Rebuild
+   (Heil-Pfad unverändert). Erwartung im Steady State: ein Timer-Lauf
+   dauert Sekunden bis wenige Minuten statt 66–85 min.
+3. **Playlist-Matching ist indiziert** (Titel-Anfang + exakter Artist,
+   Ergebnis identisch zum Vollscan), die Bibliothek wird pro DB-Zustand
+   einmal geladen, Item-Ids kommen per `SELECT id`. Ein Rebuild aller
+   Watchlists kostet Sekunden statt ~26 min.
+
+*Das CPU-Drosseln von 13.6 bleibt wie es ist* — es greift nur noch bei
+echten Importen. Ein `Nice` auf die Plex-Unit wurde bewusst NICHT
+gesetzt: PMS transcodiert Video (HEVC/PGS), ein Nice bremste genau die
+Streams (ToDo 14.2).
+
+**Mess-Rezepte (der Pi hat kein atop/sysstat):**
+
+- Timer-Läufe: `journalctl -u musik-ingest.service -o short-iso |
+  grep -E "Starting|Finished|Consumed"` — „Consumed" ist die CPU-Zeit
+  des Laufs; folgt „Starting" sofort auf „Finished", läuft der Timer
+  back-to-back und das 15-min-Intervall ist wirkungslos.
+- PMS im Mittel: `systemctl show plexmediaserver -p CPUUsageNSec
+  -p ActiveEnterTimestamp` (CPU-s seit Start des Service).
+- PMS-Threads: 10-s-Delta von `utime+stime` aus
+  `/proc/<PMS-PID>/task/*/stat`; dominiert `PMS LibUpdater`, läuft
+  gerade ein Scan.
+- Scan-Auslöser: `sudo grep "will be updated because of a change"
+  "/var/lib/plexmediaserver/Library/Application Support/Plex Media
+  Server/Logs/Plex Media Server.log"` (Pfad dahinter = was inotify
+  gesehen hat). Die Logs rotieren bei 10 MB — während eines
+  Scan-Sturms bleiben nur Minuten History.
+- Sections + Locations: `musik doctor` oder (mit Token)
+  `curl -s -H "X-Plex-Token: …"
+  http://127.0.0.1:32400/library/sections`.
+- Kosten einzelner Schritte nie an der Live-DB messen (Lock-Risiko,
+  Befund b002): `beets-library.db` nach `/dev/shm` kopieren und den
+  Bench auf der Kopie laufen lassen (so entstanden die EPIC-14-Zahlen).
+
 ## Phase 5b — Bestand vom Windows-PC übernehmen (Migration)
 
 > **AUSGEFÜHRT 2026-10-09 (per Agent/SSH, Protokoll im ToDo):** SMB+rsync

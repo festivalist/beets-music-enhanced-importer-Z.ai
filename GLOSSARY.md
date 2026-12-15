@@ -93,6 +93,27 @@ Der Zustands-JSON eines Spotify/YouTube-Playlist-Downloads
 m3u-Pfad. Der m3u-Pfad bleibt über Umbenennungen stabil — Plex ersetzt
 die Playlist beim Re-Upload per Dateipfad.
 
+**Watchlist**:
+Eine in MusicGrabber beobachtete Playlist; jeder Ingest-Lauf plant ihre
+Plex-Playlist aus der MG-API (volle Track-Reihenfolge, unabhängig vom
+Landeort der Dateien) und heilt fehlende Zuordnungen nach.
+_Avoid_: Watchlist-Playlist (als eigener Begriff), Abo
+
+**DB-Token**:
+Der Zustandsfingerabdruck der beets-DB-Datei (mtime+size, ein String im
+Playlist-State). Ob sich die beets-DB geändert hat, wird daran erkannt,
+ohne sie zu laden; geladen wird nur der Snapshot (Item-Ids, Zeilen).
+_Avoid_: Hash, Snapshot (das ist der geladene Ist-Zustand)
+
+### Bereitstellung
+
+**Plex-Section**:
+Eine Bibliothek im Plex Media Server mit eigenem Wurzelordner. Keine
+Section darf die Bibliothek umschließen (nicht-Musik-Section auf oder
+über dem Bibliotheks-Root, Musik-Section oberhalb davon) — sonst walkt
+ihr Scanner den ganzen Musikbaum; `musik doctor` meldet so eine Section.
+_Avoid_: Plex-Bibliothek, Plex-Ordner
+
 ### Überwachung
 
 **Import-Monitor**:
