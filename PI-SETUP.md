@@ -421,8 +421,13 @@ vermuteten Symptome „Plex-Analyse" und „PMS zu langsam":
    Plex-Refresh ebenfalls. Der Watchlist-Steady-State (13.5) entscheidet
    am DB-Datei-Token (`mtime`+`size` der `beets-library.db`), ohne die
    Bibliothek zu laden — jeder beets-Schreibzugriff re-armt den Rebuild
-   (Heil-Pfad unverändert). Erwartung im Steady State: ein Timer-Lauf
-   dauert Sekunden bis wenige Minuten statt 66–85 min.
+   (Heil-Pfad unverändert). Gemessen 15.12.: ein Timer-Lauf im Steady
+   State dauert **55 s / 27 s CPU** (vorher 66–85 min / 32–43 CPU-min,
+   back-to-back); nach einem Import oder anderen DB-Schreibzugriff baut
+   der nächste Lauf die Watchlists neu (rund 2 min).
+   **Nach einem Pull `musik-bot` neu starten**, wenn keine Job läuft —
+   der Bot ruft den Ingest prozessintern auf und läuft sonst mit dem
+   alten Code weiter.
 3. **Playlist-Matching ist indiziert** (Titel-Anfang + exakter Artist,
    Ergebnis identisch zum Vollscan), die Bibliothek wird pro DB-Zustand
    einmal geladen, Item-Ids kommen per `SELECT id`. Ein Rebuild aller

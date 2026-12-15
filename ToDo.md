@@ -2018,9 +2018,10 @@ DB-Stichproben):**
       0 in 48 h. Plex-seitig feuert `ScheduledLibraryUpdateInterval=900`
       einen Scan ALLER Sections alle 15 min — Dauer der Serien- und
       Musik-Scans erst nach 14.8 belastbar messbar; dann entscheiden, ob
-      das Intervall hochgesetzt wird. Offen: 24-h-Nachmessung (Laufzeit
-      der Timer-Läufe aus dem Journal, PMS-CPU aus der cgroup) nach dem
-      Deploy von 14.5/14.6 und nach 14.8.
+      das Intervall hochgesetzt wird. Laufzeit der Timer-Läufe: gemessen
+      (s. Abnahme 14.5/14.6 — 55 s im Steady State). Offen: 24-h-Nach-
+      messung nach 14.8 (PMS-CPU aus der cgroup, Scan-Dauer der Serien-
+      Section).
 - [ ] 14.4 [needs-info] **Hardware-Scope-Change:** Pi 5 / Musik-Storage-
       Entkopplung — kostet Geld; zurückgestellt, bis die Software-Hebel
       (14.5–14.8) nachgemessen sind, dann Entscheidung des Nutzers
@@ -2031,9 +2032,9 @@ DB-Stichproben):**
 
 **Stories aus dem Audit (strukturell statt Symptom):**
 
-- [ ] 14.5 [ready-for-agent] **Ingest: Playlist-Kette + Plex-Refresh
+- [x] 14.5 [ready-for-agent] **Ingest: Playlist-Kette + Plex-Refresh
       einmal pro Lauf statt pro Staging-Root, Gate vor der Arbeit** —
-      **IMPLEMENTIERT 2026-12-15, Live-Abnahme auf dem Pi läuft:**
+      **ERLEDIGT 2026-12-15 (630e472, Pi-live):**
       `cmd_ingest` nimmt EINEN Item-Id-Snapshot vor dem Spool und der
       Kette (13.7-Gate und „neue Items" für alle Playlist-Pläne),
       `_ingest_one` liefert seine root-spezifischen Pläne (2.2/2.7)
@@ -2053,9 +2054,9 @@ DB-Stichproben):**
       13 Fälle — der State läuft dort durch den echten JSON-Roundtrip
       (Bench-Befund: ein Tuple-Token kam als Liste zurück und wäre nie
       gleich gewesen).
-- [ ] 14.6 [ready-for-agent] **Playlist-Matching verlustlos indizieren,
-      Bibliotheks-Snapshot pro DB-Zustand** — **IMPLEMENTIERT 2026-12-15,
-      Live-Abnahme auf dem Pi läuft:** `_ItemIndex` (Items nach Titel-
+- [x] 14.6 [ready-for-agent] **Playlist-Matching verlustlos indizieren,
+      Bibliotheks-Snapshot pro DB-Zustand** — **ERLEDIGT 2026-12-15
+      (630e472, Pi-live):** `_ItemIndex` (Items nach Titel-
       Anfang + nach exaktem Artist — jede Menge, die in `_score` die
       Schwelle 3 erreichen kann): Ergebnis identisch zum Vollscan
       (Differenztest, 600 Seed-Fälle), 383 statt 792.693 `_score`-Aufrufe
@@ -2065,7 +2066,9 @@ DB-Stichproben):**
       Hinweis bleibt), die Datei-Existenzprüfung läuft weiter pro Aufruf.
       smoke_playlist_index 6 Teile.
 - [x] 14.7 [ready-for-agent] **Plex-Section-Audit als Dauerregel** —
-      **ERLEDIGT 2026-12-15:** `musik doctor` meldet Sections, die die
+      **ERLEDIGT 2026-12-15 (4bf97dd + Fix 5624c47 — der erste Wurf
+      vergaß das Symlink-Auflösen und meldete live 0):** `musik doctor`
+      meldet Sections, die die
       Bibliothek umschließen (nicht-Musik-Section auf oder über dem
       Bibliotheks-Root; Musik-Section oberhalb davon — sie indizierte
       `_incoming`/`_trash`), report-only, mit Fix-Hinweis. Umschließung
@@ -2094,9 +2097,20 @@ mit den sechs realen Watchlists abgedeckt. Vollständiges Album, Single,
 EP, Compilation und 0-day laufen durch unveränderten Import-/Tagging-/
 asis-Code und wurden nicht erneut getestet.
 
-Abnahme 14.5/14.6: Laufzeit der Timer-Läufe auf dem Pi (Journal
-`Finished`/`Consumed`) — vorher 66–85 min wallclock / 32–43 CPU-min pro
-Lauf back-to-back; im Steady State keine „vorgemerkt"-Zeilen mehr.
+**Abnahme 14.5/14.6 (2026-12-15, Pi, Journal):** der Timer-Lauf im
+Steady State dauert **55 s wallclock / 27 s CPU** (12:00-Tick: keine
+„vorgemerkt"-Zeilen, Plex-Scan übersprungen, beide Roots in 54 s) —
+vorher 66–85 min / 32–43 CPU-min, back-to-back. Der erste Lauf nach dem
+Deploy (Alt-States → einmaliger Rebuild aller 6 Watchlists + Uploads)
+brauchte 2 min 40 s / 1 min 19 s CPU, Zuordnungen und Uploads identisch.
+Der Timer startet wieder im 15-min-Takt (11:45 → 12:00). `musik-bot`
+(läuft seit 14.12. mit altem Code im Speicher) wurde bei leerer
+Job-Queue neu gestartet, damit auch bot-getriebene Läufe den neuen Code
+nutzen. Plex-Log danach 0 Zeilen/min (vorher ~10 MB/min Dauerlast): jeder
+musik-Schreibzugriff (beets-DB öffnen, m3u schreiben) löste einen Walk
+der Film-Section aus — mit dem Ingest in Ruhelage steht PMS bei 0,2 %
+eines Kerns. Bei echten Imports bleibt der Walk (11:45–11:48: 5 Trigger
+→ ~3 min Scan-Sturm, 60 MB Log) — dafür 14.8.
 
 ## Beim Nutzer anfragen (bei nächster Gelegenheit)
 
