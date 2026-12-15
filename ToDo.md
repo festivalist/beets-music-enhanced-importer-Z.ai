@@ -646,16 +646,18 @@ drin sein.*
       `unsorted/` als Drop-Zone; die echten Staging-Roots
       (`_incoming/windows`, `_incoming/musicgrabber`) laufen als „orphan
       audio files" — 246 der 247 gemeldeten Orphans sind Staging-Dateien
-      (MG-`Singles/Unknown`, s. a.), die Überschrift „999 issue(s)" ist
-      damit aufgebläht. Fix: Drop-Zone aus der konfigurierten
-      `incoming_dir()` ableiten; Smoke mit Datei unter
+      (MG-`Singles/Unknown`, offener Posten im EPIC-2-Block), die
+      Überschrift „999 issue(s)" ist damit aufgebläht. Fix: Drop-Zone aus
+      der konfigurierten `incoming_dir()` ableiten; Smoke mit Datei unter
       `_incoming/<root>/…` gegen eine direkt im Bibliotheks-Root.
-- [ ] 5.3 [needs-triage] **Eine Stray-Datei im Bibliotheksbestand:**
+- [ ] 5.3 [needs-info] **Eine Stray-Datei im Bibliotheksbestand:**
       `The Fratellis/2008 - Here We Stand/18 Look Out Sunshine!.m4a`
       (10.10., 9,9 MB) hat keinen DB-Row (Album-Track 4 ist als FLAC in
-      der DB), Plex zeigt sie als zusätzlichen Track. Per `musik cleanup`
-      entfernen oder als Bonus-Track importieren — Entscheidung des
-      Nutzers; Löschen nur über `musik guard`/Quarantäne.
+      der DB), Plex zeigt sie als zusätzlichen Track — dasselbe Album
+      wie der 2.3-Befund (Look Out Sunshine #4+#18, s. EPIC 2). Per
+      `musik cleanup` entfernen oder als Bonus-Track importieren —
+      Entscheidung des Nutzers (s. „Beim Nutzer anfragen"); Löschen nur
+      über `musik guard`/Quarantäne.
 - [ ] Offene Testfälle aus PI-SETUP Phase 8 (mobiler Netz-Test, 256-kbps-
       ffprobe-Check)
 - [ ] SCOPE §8 unverändert: retag --apply, Deezer-Plugin, slskd/Soulseek,
@@ -2033,9 +2035,12 @@ DB-Stichproben):**
       0 in 48 h. Plex-seitig scannt `ScheduledLibraryUpdateInterval=900`
       **jede Section zeitgesteuert, unabhängig von Änderungen** — alle
       ~18 min (Log: „It's been 1100 seconds, so we're starting scheduled
-      library update for section N"). **Erste Lappe nach 14.8 (15.12.):**
-      Musik 70 s + Serien 66 s + Filme 1 min pro Runde, ~26 MB Log; die
-      Ingest-Läufe selbst (12:45, 13:00) lösen nichts mehr aus.
+      library update for section N"). **Erste Messwerte nach 14.8
+      (15.12., ohne Stream, cgroup):** Musik 70 s + Serien 66 s + Filme
+      1 min pro Runde, ~26 MB Log; eine volle Runde kostet ~90 s CPU,
+      im 21,5-min-Mittel 10,7 % eines Kerns, Leerlauf 0,4 %. Die
+      Ingest-Läufe im Steady State (12:45, 13:00, 13:15) lösen keinen
+      Plex-Scan mehr aus.
       Laufzeit der Timer-Läufe: gemessen (s. Abnahme 14.5/14.6 — 55 s im
       Steady State). Offen: 24-h-Messung der PMS-CPU aus der cgroup ohne
       Stream, dann Entscheidung, ob das Intervall hochgesetzt wird (seit
@@ -2100,42 +2105,61 @@ DB-Stichproben):**
 - [x] 14.8 [ready-for-human] **Plex-Section „Filme" auf `…/Filme`
       begrenzen** (Ursache der PMS-Dauerlast, braucht Owner-Freigabe —
       es ist die Film-Bibliothek) — **ERLEDIGT 2026-12-15, 12:33 (Owner-
-      Freigabe „Agent per API"; kein Code, kein Commit):** gesendet wurde
-      der Request, den der ausgelieferte Plex-Web-Client (4.162.1) beim
-      Speichern selbst abschickt:
+      Freigabe „Agent per API"; kein Code-Change, Doku 7aa3f77):**
+      **Abweichung vom freigegebenen Ablauf** („erst `…/Filme` hinzu-
+      fügen, dann den Root entfernen, Scan anstoßen"): PMS 1.43.6 hat
+      keinen Endpunkt zum Hinzufügen/Entfernen einzelner Ordner; die
+      Ordnerliste wird in einem Request ersetzt — mit dem Request, den
+      der ausgelieferte Plex-Web-Client (4.162.1) beim Speichern selbst
+      abschickt:
       `PUT /library/sections/1?name=…&type=movie&agent=…&scanner=…&language=…&location[]=<Datenträger>/Filme`.
       Parameter im **Query-String** (Form-Body → 400 „Missing required
       query parameter agent"), Ordnerliste als `location[]` —
       `location[0]` wird stillschweigend ignoriert (200, Ordner unver-
-      ändert), `POST …/locations` gibt es auf PMS 1.43.6 nicht (404).
-      Gesendet nur im Idle-Zustand (keine Activity, keine Section
-      `refreshing` — der alte Vermerk „DELETE im laufenden Scan = Absturz"
-      gilt sinngemäß; der Guard ist einmal an gegriffen), vorher
-      konsistentes Backup der Plex-DB. Ergebnis: Location-ID 7 =
-      `…/Filme`, Root entfernt, Agent/Scanner/Sprache unverändert;
-      **823 Medien-Teile / 799 Filme mit unveränderten IDs** (nicht neu
-      angelegt), **241 Junk-Einträge entfernt** (1.040 → 799 Metadata-
-      Items); `musik doctor` 0 Befunde; PMS dieselbe PID, 0 Neustarts,
-      laufender Stream unberührt. **Nebenbefund:** PMS saß mit seinen
-      inotify-Watches exakt am Kernel-Limit
-      (`fs.inotify.max_user_watches=30580`, ENOSPC-Fehler im Log), weil
-      die Root-Section den Musikbaum ein zweites Mal belegte — jetzt
-      18.592, 0 Fehler. Der 12:45-Ingest-Lauf löste keinen Filme-Scan
-      mehr aus (10–106 Log-Zeilen/min statt 2× 10 MB). Rollback:
-      derselbe PUT mit `location[]=<Datenträger-Root>`. DB-Backup
-      `/home/pi/plex-backup/pre-14.8-2026-12-15/` (695 MB) bis ca.
-      22.12. aufheben, dann löschen.
+      ändert), `POST …/locations` gibt es nicht (404). Der Server startet
+      nach dem Request selbst den Scan der Section. Gesendet nur im
+      Idle-Zustand (keine Activity, keine Section `refreshing` — der alte
+      Vermerk „DELETE im laufenden Scan = Absturz" gilt sinngemäß; der
+      Guard ist einmal angegriffen), vorher konsistentes Backup der
+      Plex-DB. **Ergebnis:** Location-ID 7 = `…/Filme`, Root entfernt,
+      Agent/Scanner/Sprache unverändert; **823 Medien-Teile / 799 Filme
+      mit identischen IDs** (Id-Mengen-Abgleich gegen das Backup: 0
+      verloren, 0 neu), **241 Junk-Einträge aus der Plex-Bibliothek
+      entfernt** (1.040 → 799 Metadata-Items, Dateien unberührt); `musik
+      doctor`: 0 Befunde beim Plex-Section-Check (die 999 Issues des
+      Reports sind vorbestehend → 5.2/5.3); PMS dieselbe PID, 0
+      Neustarts, der parallel laufende Stream unberührt. **CPU
+      (Abnahmekriterium):** PMS im Leerlauf 0,4 % eines Kerns, im
+      21,5-min-Mittel über eine volle Plan-Scan-Runde 10,7 % — vorher
+      ~80 % Dauerlast; der Rest ist Plex' eigener Plan-Scan (→ 14.3).
+      **Nebenbefund:** PMS saß mit seinen inotify-Watches exakt am
+      Kernel-Limit (`fs.inotify.max_user_watches=30580`, ENOSPC-Fehler im
+      Log); die Root-Section hielt zusätzlich rund 12.000 Watches im
+      Musikbaum — jetzt 18.592, seit der Umstellung (12:33–13:05) 0
+      Fehler. Die Ingest-Läufe im Steady State (12:45, 13:00, 13:15)
+      lösen keinen Plex-Scan mehr aus (zwischen den Läufen 10–106 Log-
+      Zeilen/min statt rund 20 MB pro Lauf). Rollback: derselbe PUT mit
+      `location[]=<Datenträger-Root>`.
+- [ ] 14.9 [ready-for-agent] **Plex-DB-Backup wieder löschen:**
+      `/home/pi/plex-backup/pre-14.8-2026-12-15/` (695 MB, konsistentes
+      Backup vom 15.12. 12:13, Rollback-Pfad für 14.8 = PMS stoppen, DB
+      zurückkopieren, starten) nach ca. 22.12. entfernen, wenn 14.8
+      unauffällig blieb. Liegt außerhalb des Bibliotheks-Roots.
 
 Testmatrix 14.5/14.6 (begründete Teilmenge): geändert ist ausschließlich
 die Playlist-Kette — „Spotify-Playlist-Link" (Watchlist-Specs, 2.9) und
 „YouTube-Playlist-Link"/unterbrochene Fetch-Jobs (2.7) sind durch den
-Differenztest, die netzfreien Smokes (Pi-Suite 35/36) und die Live-Abnahme
+Differenztest, die netzfreien Smokes (Pi-Suite 36/36; `smoke_fs_snapshot`
+lief erst im Live-Checkout) und die Live-Abnahme
 mit den sechs realen Watchlists abgedeckt. Vollständiges Album, Single,
 EP, Compilation und 0-day laufen durch unveränderten Import-/Tagging-/
 asis-Code und wurden nicht erneut getestet. Testmatrix 14.8: kein Code
-geändert — Abnahme live am Server (Bestandszahlen vor/nach aus der
-Plex-DB, doctor-Audit, Trigger- und Log-Volumen, die laufende Stream-
-Session als Störfall-Indikator).
+geändert — Abnahme live am Server (Id-Mengen-Abgleich der Filme gegen
+das Plex-DB-Backup, Section-Audit des Doctors, Trigger- und Log-Volumen,
+cgroup-CPU ohne Stream, die laufende Stream-Session als Störfall-
+Indikator). Ein echter Import nach der Umstellung ist noch nicht
+beprobt; die 14.3-Nachmessung prüft beim nächsten Import, dass nur noch
+die Musik-Section scannt und die neuen Titel in Plex landen.
 
 **Abnahme 14.5/14.6 (2026-12-15, Pi, Journal):** der Timer-Lauf im
 Steady State dauert **55 s wallclock / 27 s CPU** (12:00-Tick: keine
@@ -2155,6 +2179,9 @@ eines Kerns. Bei echten Imports blieb der Walk (11:45–11:48: 5 Trigger
 
 ## Beim Nutzer anfragen (bei nächster Gelegenheit)
 
+- **Story 5.3 — Stray-Datei** `The Fratellis/2008 - Here We Stand/18 Look
+  Out Sunshine!.m4a` (kein DB-Row, Plex zeigt sie als Zusatz-Track): per
+  `musik cleanup` entfernen oder als Bonus-Track importieren?
 - Pi: SSH-Zugang/Host bekannt geben für Ferndeployment von Phase 9 — oder
   Bestätigung, dass die Phase selbst ausgeführt wird
 - Testdaten für Story 1.3, falls nicht present: Spotify-Playlist-Link,

@@ -115,11 +115,13 @@ ihr Scanner den ganzen Musikbaum; `musik doctor` meldet so eine Section.
 _Avoid_: Plex-Bibliothek, Plex-Ordner
 
 **Plan-Scan**:
-Der zeitgesteuerte Scan je Plex-Section durch den PMS — alle ~18 min,
-unabhängig von Änderungen (`ScheduledLibraryUpdateInterval=900`); nicht
-zu verwechseln mit dem Sofort-Scan nach einem Schreibzugriff (inotify).
-Kosten je Runde = Summe der Section-Läufe.
-_Avoid_: Dauer-Scan, Hintergrund-Scan
+Der zeitgesteuerte Scan je Plex-Section durch den PMS — in einem festen
+Intervall (`ScheduledLibraryUpdateInterval`), unabhängig von Änderungen;
+nicht zu verwechseln mit dem inotify-ausgelösten Scan nach einem
+Schreibzugriff unterhalb des Section-Ordners. Kosten je Runde = Summe
+der Section-Läufe.
+_Avoid_: Hintergrund-Scan, Dauer-Scan (das war das Symptom, nicht der
+Begriff)
 
 ### Überwachung
 

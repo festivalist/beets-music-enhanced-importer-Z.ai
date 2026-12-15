@@ -412,22 +412,26 @@ vermuteten Symptome „Plex-Analyse" und „PMS zu langsam":
    nicht-Musik-Section bekommt genau ihren eigenen Ordner (`…/Filme`,
    `…/Serien2`); die Musik-Section genau `…/Musik`, nie höher (sonst
    indiziert sie `_incoming` und `_trash` mit). `musik doctor` prüft das
-   (Zeile „plex sections enclosing the library"). Korrigiert wird in
-   Plex Web (Settings → Libraries → Bibliothek → Edit → Folders) oder
-   per API — auf PMS 1.43.6 **nur** so (15.12. verifiziert; das ist der
-   Request, den der ausgelieferte Web-Client 4.162.1 selbst sendet):
+   (Zeile „plex sections enclosing the library"). Die Korrektur ist ein
+   Eingriff in eine fremde Bibliothek und braucht die Freigabe des
+   Owners (Einzelfall, keine Regel — s. SCOPE 14.8): in Plex Web
+   (Settings → Libraries → Bibliothek → Edit → Folders) oder per API —
+   dort **nur** so (PMS 1.43.6, 15.12. verifiziert; das ist der Request,
+   den der ausgelieferte Web-Client 4.162.1 selbst sendet):
    `PUT /library/sections/<id>?name=…&type=…&agent=…&scanner=…&language=…&location[]=<Ordner>`
    — Parameter im **Query-String** (Form-Body → 400), Ordnerliste als
    `location[]` (`location[0]` wird ignoriert: 200 ohne Wirkung;
    `POST …/locations` → 404). Nur senden, wenn keine Section scannt
    (`/activities` leer, `refreshing=0`), vorher die Plex-DB sichern.
    Die Ordnerliste wird komplett ersetzt: Items unter dem neuen Ordner
-   behalten ihre ID, alles außerhalb wird entfernt. **Live korrigiert
-   15.12. (ToDo 14.8):** 823 Filmenteile unverändert, 241 Fehl-Einträge
-   weg. Im selben Zug baut PMS alle inotify-Watches neu — steht das Log
-   voll `Failed to add watch … (28: No space left on device)`, ist
+   behalten ihre ID, alles außerhalb wird aus der Bibliothek entfernt
+   (Dateien bleiben), der Server scannt die Section danach selbst.
+   **Live korrigiert 15.12.** (Zahlen: ToDo 14.8). Im selben Zug baut
+   PMS alle inotify-Watches neu — steht das Log voll `Failed to add
+   watch … (28: No space left on device)`, ist
    `fs.inotify.max_user_watches` erschöpft (hier 30580; die Section auf
-   dem Datenträger-Root belegte den Musikbaum doppelt).
+   dem Datenträger-Root hielt zusätzlich rund 12.000 Watches im
+   Musikbaum).
 2. **Ingest: die Playlist-/Watchlist-Kette läuft einmal pro Lauf**, nicht
    pro Staging-Root (musicgrabber + windows = vorher 2×), der
    Plex-Refresh ebenfalls. Der Watchlist-Steady-State (13.5) entscheidet
@@ -475,8 +479,10 @@ Streams (ToDo 14.2).
   heißt: Änderungen in unüberwachten Ordnern fallen erst im Plan-Scan auf.
 - Kosten des Plan-Scans (je Section, zeitgesteuert alle ~18 min):
   Startzeiten mit `sudo grep -a "Scanning .* using"
-  …/Logs/"Plex Media Server"*.log` (eine Zeile je Section), Dauer =
-  Abstand zum nächsten Start.
+  …/Logs/"Plex Media Server"*.log` (eine Zeile je Section), das Ende
+  der Runde markiert die danach folgende Zeile `Refreshing section <N>
+  of type`; CPU-Kosten aus dem Delta der cgroup (`cpu.stat`) über den
+  Abschnitt.
 - Kosten einzelner Schritte nie an der Live-DB messen (Lock-Risiko,
   Befund b002): `beets-library.db` nach `/dev/shm` kopieren und den
   Bench auf der Kopie laufen lassen (so entstanden die EPIC-14-Zahlen).
@@ -1076,10 +1082,15 @@ Bot starten, `systemctl start musik-ingest.service` einmal anstoßen
 schlägt fehl — `location[0]` wird als „missing or invalid" abgelehnt (in
 Query UND Body); richtig wären Scanner „Plex Music" (nicht „Plex Music
 Scanner"), Agent `tv.plex.agents.music`, Sprache `de-DE`. → Musik-Section
-über die Web-UI anlegen (Ordner `/mnt/music`). **NIEMALS eine Section per
+über die Web-UI anlegen (Ordner `/mnt/music`). **(15.12. geklärt, s.
+5.7d:** der Array-Schlüssel heißt `location[]` und die Parameter gehören
+in den Query-String — verifiziert am Speichern einer bestehenden
+Section; die Anlage mit `location[]` ist selbst noch nicht erprobt, die
+Web-UI bleibt dafür der sichere Weg.) **NIEMALS eine Section per
 API löschen, während sie scannt** — das brachte den PMS am 2026-10-10 zum
 Absturz (Neustart unauffällig, TV/Film-Sections unversehrt). Location-Edit
-per PUT wird mit HTTP 200 quittiert, wirkt aber nicht.
+per PUT mit `location[0]` wird mit HTTP 200 quittiert, wirkt aber nicht
+— richtig ist `location[]`.
 
 **Playlists nach einem Umzug (2026-10-10 live durchgearbeitet):**
 `state/playlists/` gehört zum Repo-Zustand, NICHT zur Bibliothek — beim
