@@ -2296,6 +2296,15 @@ eines Kerns. Bei echten Imports blieb der Walk (11:45–11:48: 5 Trigger
 
 ## Beim Nutzer anfragen (bei nächster Gelegenheit)
 
+- **CI-Status:** Der `smokes`-Job war seit Story 12.1 (04.12.) bei jedem
+  Push rot — `smoke_guard.py` lief gegen den Setup-Gate der CLI (frischer
+  Checkout ohne `config.yaml`); behoben 15.12. (Helfer
+  `manual_tests/_smoke_support.py` leiht sich eine). Der `install`-Job
+  scheitert weiter an „Run install.sh" (laut Workflow-Kommentar known:
+  offen gehaltene Module plex/musicgrabber) — damit bleibt jeder Run
+  insgesamt rot und ein echter Fehler im Smoke-Job fällt nicht auf.
+  Bewusst so? Sonst `continue-on-error` für den Install-Job oder den
+  Fix; und Push-Gate: nach jedem Push den Run lesen (Agenten-Pflicht).
 - Pi: SSH-Zugang/Host bekannt geben für Ferndeployment von Phase 9 — oder
   Bestätigung, dass die Phase selbst ausgeführt wird
 - Testdaten für Story 1.3, falls nicht present: Spotify-Playlist-Link,

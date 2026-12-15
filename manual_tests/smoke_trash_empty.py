@@ -167,17 +167,21 @@ CFG["musik"]["trash_dir"] = TRASH
 print("7) quarantine outside the library / the root itself -> refuse OK")
 
 # 8) CLI wiring: `musik trash` lists, --empty acts, the command counts as
-#    mutating for the Plex hook
+#    mutating for the Plex hook (a fresh checkout has no config.yaml — the
+#    CLI's setup gate wants one, so this call borrows it)
+from _smoke_support import lent_config_yaml   # noqa: E402
+
 assert "trash" in C._MUTATING
 CALLS = []
 real = T.empty_trash
 T.empty_trash = lambda snapshot=None, dry_run=False: (CALLS.append((snapshot, dry_run)), 0)[1]
 try:
-    assert C.main(["trash"]) == 0 and CALLS[-1] == (None, True), CALLS
-    assert C.main(["trash", "--empty", "--snapshot", "snap-1"]) == 0
-    assert CALLS[-1] == ("snap-1", False), CALLS
-    assert C.main(["trash", "--empty", "--dry-run", "--snapshot", "snap-2"]) == 0
-    assert CALLS[-1] == ("snap-2", True), CALLS
+    with lent_config_yaml(LIB):
+        assert C.main(["trash"]) == 0 and CALLS[-1] == (None, True), CALLS
+        assert C.main(["trash", "--empty", "--snapshot", "snap-1"]) == 0
+        assert CALLS[-1] == ("snap-1", False), CALLS
+        assert C.main(["trash", "--empty", "--dry-run", "--snapshot", "snap-2"]) == 0
+        assert CALLS[-1] == ("snap-2", True), CALLS
 finally:
     T.empty_trash = real
 print("8) CLI: trash lists, --empty acts, hook-relevant OK")

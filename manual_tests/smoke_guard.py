@@ -106,17 +106,25 @@ try:
     assert code == 1 and len(hits) == 12, (code, len(hits))
     print("8) limit > 10 honored (12 hits) OK")
 
-    # 9) CLI wiring: real argparse dispatches to guard.cmd_guard
+    # 9) CLI wiring: real argparse dispatches to guard.cmd_guard. The CLI
+    #    refuses to run without a config.yaml (setup gate) — a fresh
+    #    checkout (CI, isolated copy) has none, so this call borrows one
+    #    (CI was red on exactly this from 12.1 until 15.12.2026).
     from musik import cli   # noqa: E402
+    from _smoke_support import lent_config_yaml   # noqa: E402
 
     seen = {}
     orig = guard.cmd_guard
     guard.cmd_guard = lambda path, limit=10: (seen.update(path=path, limit=limit), 1)[1]
     try:
-        rc = cli.main(["guard", artist, "--limit", "1"])
+        with lent_config_yaml(libdir) as lent:
+            rc = cli.main(["guard", artist, "--limit", "1"])
     finally:
         guard.cmd_guard = orig
     assert rc == 1 and seen == {"path": artist, "limit": 1}, (rc, seen)
+    from musik.paths import CONFIG_FILE   # noqa: E402
+
+    assert not lent or not os.path.exists(CONFIG_FILE), "lent config.yaml must be gone"
     print("9) CLI wiring guard --limit OK")
 
     print("\nsmoke_guard: all checks passed")
