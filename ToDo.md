@@ -684,9 +684,8 @@ drin sein.*
       folgenlos, weil `musik` den Scan selbst anstößt (5.6); ein Wechsel
       der Location auf den echten Pfad würde 69.000 gespeicherte
       Plex-Pfade umschreiben (m3u-Fallstrick).
-- [ ] 5.6 [ready-for-agent] **musik benachrichtigt Plex nach jedem
-      ändernden Befehl** — **UMGESETZT 2026-12-15** (Smokes grün; die
-      Live-Abnahme auf dem Pi steht aus — erst dann abhaken): vorher
+- [x] 5.6 [ready-for-agent] **musik benachrichtigt Plex nach jedem
+      ändernden Befehl** — **ERLEDIGT 2026-12-15 (64ea75b):** vorher
       fragte nur der Ingest nach (und nur bei neu hinzugekommenen
       Item-Ids), asis, der Bot und `musik plex`; Löschungen, der
       Review-Apply des Import-Monitors (läuft im Bot-Prozess, ohne CLI)
@@ -720,8 +719,17 @@ drin sein.*
       die Meldung an den Nutzer. Der Plan-Scan bleibt nur für Änderungen
       außerhalb von `musik` die Obergrenze. Smokes: smoke_plex_sync
       (11 Teile), smoke_ingest_perf_gates 9/13/14, smoke_plex_defer
-      3b/4, smoke_ingest_roots (Haken abgekoppelt). Damit ist der Weg
-      frei, das Plan-Scan-Intervall hochzusetzen (14.3).
+      3b/4, smoke_ingest_roots (Haken abgekoppelt). **Live-Abnahme
+      15.12. auf dem Pi:** Suite 37/37 aus isolierter Kopie (ohne
+      `config.yaml` scheitert `smoke_guard` am Setup-Gate der CLI —
+      Artefakt der Kopie, nicht des Codes); echter Haken: genau ein
+      `POST /library/sections/4/refresh` → 200 → „Scanning Musik",
+      Wiederholung und unveränderte DB stumm, kein Vermerk liegen
+      geblieben; `musik cleanup --dry-run` stumm, Exit 0; erster
+      Timer-Lauf mit neuem Code (16:15) still — 53 s / 26 s CPU, kein
+      Scan im Plex-Log; Bot neu gestartet (16:09:57, Queue leer), Monitor
+      200. Damit ist der Weg frei, das Plan-Scan-Intervall hochzusetzen
+      (14.3).
 - [ ] Offene Testfälle aus PI-SETUP Phase 8 (mobiler Netz-Test, 256-kbps-
       ffprobe-Check)
 - [ ] SCOPE §8 unverändert: retag --apply, Deezer-Plugin, slskd/Soulseek,
