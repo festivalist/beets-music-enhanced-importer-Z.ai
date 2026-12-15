@@ -15,7 +15,9 @@ import zipfile
 import yaml
 
 from . import state as state_mod
-from .paths import CONFIG_FILE, DISCOGS_TOKEN_FILE, PROJECT_DIR, musik_config
+from .paths import (
+    CONFIG_FILE, DISCOGS_TOKEN_FILE, PROJECT_DIR, library_root, musik_config,
+)
 
 SNAPSHOT_RE = re.compile(r"^musik-snapshot-\d{8}-\d{6}\.zip$")
 
@@ -29,8 +31,14 @@ def _beets_paths() -> tuple[str, str]:
     return db, directory
 
 
+def backup_path() -> str:
+    """Where tool backups go — looked up, never created here
+    (`backup_dir()` creates it)."""
+    return musik_config().get("backup_dir") or os.path.join(library_root(), "_backups")
+
+
 def backup_dir() -> str:
-    d = musik_config().get("backup_dir") or os.path.join(_beets_paths()[1], "_backups")
+    d = backup_path()
     os.makedirs(d, exist_ok=True)
     return d
 

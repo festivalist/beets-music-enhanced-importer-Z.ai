@@ -204,6 +204,11 @@ def _ingest_run(root: str | None, tok_before: str | None) -> int:
     # incident 2026-10-09); no-op for roots that are not MG staging
     from .musicgrabber import ensure_staging_layout
     ensure_staging_layout()
+    # story 5.4: the music section must not index the staging/quarantine
+    # folders inside the library root — self-healing like the layout
+    # anchors above, a file read once the .plexignore carries every pattern
+    from .plex import ensure_plexignore
+    ensure_plexignore()
 
     # Story 2.2 + 2.7 + 2.9: match the playlist tracks, write the m3u.
     # 14.5: ONCE per run. The watchlists are root-independent (the MG API

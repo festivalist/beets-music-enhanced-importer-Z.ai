@@ -33,7 +33,7 @@ import xml.etree.ElementTree as ET
 
 import requests
 
-from .paths import bootstrap, musik_config, state_dir
+from .paths import bootstrap, library_root, musik_config, state_dir
 
 TIMEOUT = 20
 _CLIENT_ID = "musik-bot-import"
@@ -417,6 +417,112 @@ def run_with_sync(fn, *args, skip_wait=None, **kwargs):
     if note:
         print(note)
     return result
+
+
+# --------------------------------------------------------------------------
+# .plexignore (story 5.4): the library root is not all library
+# --------------------------------------------------------------------------
+
+PLEXIGNORE_FILE = ".plexignore"
+PLEXIGNORE_HEADER = (
+    "# Angelegt von musik (Story 5.4): Ordner unter dem Bibliotheks-Root,\n"
+    "# die keine Bibliothek sind - Staging, Quarantane, Tool-Backups.\n"
+    "# Eigene Zeilen bleiben erhalten; musik ergaenzt nur fehlende Muster.\n"
+)
+
+
+def _inside_library(folder: str) -> str | None:
+    """`folder` relative to the library root (slash style) when it lies
+    inside it — else None: a staging or quarantine folder on another
+    disk is nothing the music section ever sees, and the root itself
+    must never become a pattern (it would ignore the whole library).
+    Compared as configured first (a quarantine folder that is a link to
+    another disk still sits in the tree Plex walks), then resolved —
+    the library root is commonly a link to the disk path."""
+    for base, target in ((library_root(), folder),
+                         (os.path.realpath(library_root()), os.path.realpath(folder))):
+        try:
+            rel = os.path.relpath(target, base)
+        except ValueError:
+            continue  # Windows: another drive has no relative path at all
+        if rel not in (".", "..") and not rel.startswith(".." + os.sep):
+            return rel.replace(os.sep, "/")
+    return None
+
+
+def plexignore_patterns() -> list[str]:
+    """`<folder>/*` for every system folder inside the library root.
+    Plex reads a pattern with a slash relative to the folder holding the
+    file, so `_trash/*` is the CONTENT of the top-level `_trash` — it can
+    never hit an artist folder of that name deeper in the tree."""
+    from .backup import backup_path
+    from .paths import incoming_path, trash_path
+
+    out: list[str] = []
+    for folder in (trash_path(), incoming_path(), backup_path()):
+        rel = _inside_library(folder)
+        if rel and f"{rel}/*" not in out:
+            out.append(f"{rel}/*")
+    return out
+
+
+def plexignore_path() -> str:
+    return os.path.join(library_root(), PLEXIGNORE_FILE)
+
+
+def plexignore_exists() -> bool:
+    return os.path.isfile(plexignore_path())
+
+
+def _read_ignore() -> str | None:
+    """The library's .plexignore as text, None when there is none.
+    Unknown bytes and line endings survive: the file is the owner's as
+    much as ours and is written back byte for byte where we only add."""
+    try:
+        with open(plexignore_path(), encoding="utf-8", errors="surrogateescape",
+                  newline="") as fh:
+            return fh.read()
+    except OSError:
+        return None
+
+
+def plexignore_missing() -> list[str]:
+    """Patterns the library's .plexignore does not carry yet — all of
+    them when there is no file. Empty when Plex is not configured:
+    nothing reads the file then."""
+    if plex_config() is None:
+        return []
+    have = {ln.strip() for ln in (_read_ignore() or "").splitlines()}
+    return [p for p in plexignore_patterns() if p not in have]
+
+
+def ensure_plexignore() -> list[str]:
+    """Layout step (ingest run, `doctor --fix`): add the patterns that
+    are missing to `<library>/.plexignore`. Idempotent, and a line the
+    owner wrote stays. Returns the patterns it wrote."""
+    missing = plexignore_missing()
+    if not missing:
+        return []
+    text = _read_ignore()
+    if text and text.strip():
+        nl = "\r\n" if "\r\n" in text else "\n"   # the owner's line ending
+        text = text.rstrip("\r\n") + nl
+    else:
+        text, nl = PLEXIGNORE_HEADER, "\n"          # no file, or an empty one
+    tmp = plexignore_path() + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8", errors="surrogateescape",
+                  newline="") as fh:
+            fh.write(text + nl.join(missing) + nl)
+        os.replace(tmp, plexignore_path())
+    except OSError as e:
+        print(f"Plex: .plexignore konnte nicht geschrieben werden ({e})")
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        return []
+    return missing
 
 
 # --------------------------------------------------------------------------

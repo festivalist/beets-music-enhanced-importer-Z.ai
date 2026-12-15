@@ -674,6 +674,24 @@ drin sein.*
       Plex-Teile unter `_trash` und `_incoming` = 0, Alben und Playlists
       unverändert, Musik-Scan kürzer. Braucht Owner-Freigabe — Plexamp
       verliert sichtbar rund 22.400 Tracks (s. „Beim Nutzer anfragen").
+      **Freigabe 15.12. („ja, _trash/ und _incoming/ ausblenden") —
+      UMGESETZT 2026-12-15, Live-Abnahme folgt, dann abhaken:** Muster
+      werden aus den konfigurierten Ordnern abgeleitet
+      (`trash_path()`, `incoming_path()`, `backup_path()` — reine
+      Abfragen ohne `makedirs`; ein Ordner außerhalb des Bibliotheks-Roots
+      braucht kein Muster, der Root selbst kann nie eins werden);
+      `plex.ensure_plexignore()` läuft als Layout-Schritt in jedem Ingest
+      und in `doctor --fix`, nur bei konfiguriertem `musik: plex:`;
+      `doctor` meldet fehlende Muster (Zeile „plex ignore file
+      (.plexignore)"). Ohne Plex-Zusicherung vorher geprüft: keine
+      Playlist-Zuordnung zeigt unter `_incoming`. Smokes:
+      smoke_plex_ignore (9 Teile), smoke_ingest_roots 4/5 (Layout-Schritt
+      ruft den Ensure). Review: Selbstreview in zwei Achsen (Standards +
+      Story-Text) — die unabhängigen Review-Agenten scheiterten am
+      Nutzungslimit; dabei gefunden und behoben: eine in ANSI
+      abgespeicherte Owner-Datei hätte jeden Ingest-Lauf crashen lassen
+      (jetzt byteweise erhalten), verlinkte Systemordner bekamen kein
+      Muster, `trash_dir: null` hätte einen Ordner „None" angelegt.
 - [x] 5.5 [wontfix] **Musik-Section ohne Echtzeit-Erkennung** — Probe
       15.12.: eine neue sichtbare Datei unter `/mnt/music/_incoming/`
       löste in 108 s keinen Scan aus; dieselbe Probe in `Filme`,
@@ -2251,17 +2269,6 @@ eines Kerns. Bei echten Imports blieb der Walk (11:45–11:48: 5 Trigger
 
 ## Beim Nutzer anfragen (bei nächster Gelegenheit)
 
-- **Story 5.4 — `_trash` und `_incoming` aus Plex ausblenden** (`.plexignore`
-  im Bibliotheks-Root, von musik angelegt): Plexamp verliert rund 22.400
-  Tracks, die nicht in der beets-DB stehen. Freigabe?
-- **Plan-Scan-Intervall in Plex** (heute 15 min, effektiv alle ~20 min;
-  gilt für alle Sections): stündlich oder täglich — oder der Nutzer
-  stellt es selbst ein (Settings → Library → „Scan my library
-  automatically"; „Update my library automatically" bleibt an). Story
-  5.6 ist umgesetzt, „täglich" ist damit machbar.
-- **Story 5.3 — Stray-Datei** `The Fratellis/2008 - Here We Stand/18 Look
-  Out Sunshine!.m4a` (kein DB-Row, Plex zeigt sie als Zusatz-Track): per
-  `musik cleanup` entfernen oder als Bonus-Track importieren?
 - Pi: SSH-Zugang/Host bekannt geben für Ferndeployment von Phase 9 — oder
   Bestätigung, dass die Phase selbst ausgeführt wird
 - Testdaten für Story 1.3, falls nicht present: Spotify-Playlist-Link,

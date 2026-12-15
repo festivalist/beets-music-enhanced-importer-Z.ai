@@ -110,8 +110,14 @@ def reports_dir() -> str:
     return d
 
 
+def trash_path() -> str:
+    """The configured quarantine folder — looked up, never created here
+    (`trash_dir()` creates it)."""
+    return musik_config()["trash_dir"]
+
+
 def trash_dir() -> str:
-    d = musik_config()["trash_dir"]
+    d = trash_path()
     os.makedirs(d, exist_ok=True)
     return d
 
@@ -122,8 +128,13 @@ def library_root() -> str:
         os.path.expanduser("~"), "Music")
 
 
+def incoming_path() -> str:
+    """Staging root for remote downloads (`musik fetch`) — looked up,
+    never created here (`incoming_dir()` creates it)."""
+    return musik_config().get("incoming_dir") or os.path.join(library_root(), "_incoming")
+
+
 def incoming_dir() -> str:
-    """Staging root for remote downloads (`musik fetch`)."""
-    d = musik_config().get("incoming_dir") or os.path.join(library_root(), "_incoming")
+    d = incoming_path()
     os.makedirs(d, exist_ok=True)
     return d

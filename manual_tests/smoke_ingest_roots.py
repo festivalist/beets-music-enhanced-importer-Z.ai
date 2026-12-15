@@ -94,19 +94,28 @@ from musik import musicgrabber as mg_mod   # noqa: E402
 
 mg_mod.ensure_staging_layout = fake_layout
 
+
+def fake_ignore() -> list[str]:
+    # 5.4: the layout step also keeps <library>/.plexignore complete
+    seen.append("<plexignore>")
+    return []
+
+
+plex_mod.ensure_plexignore = fake_ignore
+
 drop_a = os.path.join(tmp, "drop-a")
 drop_b = os.path.join(tmp, "drop-b")
 set_roots([drop_a, drop_b])
 seen.clear()
 assert ingest_mod.cmd_ingest() == 0
-assert seen[:2] == [drop_a, drop_b] and seen[2] == "<layout>", seen
+assert seen[:3] == [drop_a, drop_b, "<layout>"] and seen[3] == "<plexignore>", seen
 assert os.path.isdir(drop_a) and os.path.isdir(drop_b), "dropzones not created"
 print("4) cmd_ingest iterates configured roots, creates dropzones OK")
 
 adhoc = os.path.join(tmp, "ad-hoc", "sub")
 seen.clear()
 assert ingest_mod.cmd_ingest(root=adhoc) == 0
-assert seen == [adhoc, "<layout>"], seen
+assert seen == [adhoc, "<layout>", "<plexignore>"], seen
 assert not os.path.exists(os.path.join(tmp, "ad-hoc")), "ad-hoc root must not be auto-created"
 print("5) ad-hoc --root: exactly one root, never auto-created OK")
 

@@ -416,7 +416,8 @@ vermuteten Symptome „Plex-Analyse" und „PMS zu langsam":
    Dauerlast, 10 MB Log/min, ein Lauf kam nie fertig. **Regel:** jede
    nicht-Musik-Section bekommt genau ihren eigenen Ordner (`…/Filme`,
    `…/Serien2`); die Musik-Section genau `…/Musik`. (`_incoming` und
-   `_trash` liegen darin und werden bis ToDo 5.4 mit indiziert.) `musik
+   `_trash` liegen darin; seit Story 5.4 blendet `.plexignore` sie aus,
+   s. 5.7d Punkt 4.) `musik
    doctor` prüft das
    (Zeile „plex sections enclosing the library"). Die Korrektur ist ein
    Eingriff in eine fremde Bibliothek und braucht die Freigabe des
@@ -478,6 +479,24 @@ vermuteten Symptome „Plex-Analyse" und „PMS zu langsam":
    Ergebnis identisch zum Vollscan), die Bibliothek wird pro DB-Zustand
    einmal geladen, Item-Ids kommen per `SELECT id`. Ein Rebuild aller
    Watchlists kostet Sekunden statt ~26 min.
+4. **`.plexignore`: Systemordner unter dem Bibliotheks-Root sind keine
+   Bibliothek** (Story 5.4, 15.12.). Die Musik-Section steht auf dem
+   Bibliotheks-Root, und darin liegen `_incoming` (Staging), `_trash`
+   (Quarantäne) und `_backups` (Tool-Backups) — ohne Ausnahme listete
+   Plex sie mit (15.12.: 22.219 Teile unter `_trash`, 226 unter
+   `_incoming`, davon 0 in der beets-DB; jeder Musik-Scan walkte sie
+   ab). `musik` schreibt dafür `<Bibliothek>/.plexignore` mit einem
+   Muster je konfiguriertem Systemordner (`_trash/*`, `_incoming/*`,
+   `_backups/*`): der erste `musik ingest` nach einem Pull und
+   `musik doctor --fix`; idempotent, eigene Zeilen in der Datei bleiben.
+   `musik doctor` meldet fehlende Muster (Zeile „plex ignore file
+   (.plexignore)"). Ein Muster mit Schrägstrich gilt relativ zum Ordner
+   der Datei (`_trash/*` = der Inhalt von `_trash`, nie ein Artist
+   dieses Namens tiefer im Baum); `#` ist Kommentar, `*` der einzige
+   Wildcard. Plex wendet die Datei beim nächsten Scan der Section an —
+   erst dann verschwinden die Trash-/Staging-Einträge aus Plexamp; ein
+   `musik plex` stößt ihn an. Ohne konfiguriertes `musik: plex:` schreibt
+   `musik` nichts.
 
 *Das CPU-Drosseln von 13.6 bleibt wie es ist* — es greift nur noch bei
 echten Importen. Ein `Nice` auf die Plex-Unit wurde bewusst NICHT

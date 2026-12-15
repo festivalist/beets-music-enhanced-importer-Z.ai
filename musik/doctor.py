@@ -10,6 +10,9 @@ Report-only by default; writing happens only with --fix:
 - items whose paths are near the Windows MAXPATH limit
 - Plex sections that enclose the library root (report only — the
   enclosing section's scanner walks the whole music tree; EPIC 14.7)
+- `.plexignore` patterns missing for the system folders inside the
+  library root (story 5.4 — without them Plex indexes staging, quarantine
+  and backups as library; written by the next ingest, or with --fix)
 """
 
 import os
@@ -191,6 +194,56 @@ def plex_section_lines(findings: list[dict] | None,
     return row, listing
 
 
+def plex_ignore_findings() -> list[str] | None:
+    """Patterns missing from the library's .plexignore (story 5.4): the
+    music section stands on the library root and, without the file,
+    indexes the staging, quarantine and backup folders inside it. None
+    when Plex is not configured. A file read — nothing that can make
+    `doctor --quick` wait."""
+    from . import plex as plex_mod
+
+    if plex_mod.plex_config() is None:
+        return None
+    return plex_mod.plexignore_missing()
+
+
+def plex_ignore_lines(missing: list[str] | None) -> tuple[str, list[str]]:
+    """Report parts for the .plexignore check: the summary table row and
+    the listing with the fix (empty when nothing is missing)."""
+    if missing is None:
+        return ("| plex ignore file (.plexignore) | n/a (plex not configured) |", [])
+    row = f"| plex ignore file (.plexignore) | {len(missing)} pattern(s) missing |"
+    if not missing:
+        return row, []
+    from . import plex as plex_mod
+
+    state = (f"`.plexignore` in the library root does not carry: "
+             + ", ".join(f"`{p}`" for p in missing)
+             if plex_mod.plexignore_exists() else
+             "there is no `.plexignore` in the library root (missing: "
+             + ", ".join(f"`{p}`" for p in missing) + ")")
+    listing = ["", f"## Plex indexes the library's system folders "
+               f"({len(missing)} pattern(s) missing)", "",
+               state + ". Without them the music section lists the staging, "
+               "quarantine and backup folders as if they were library "
+               "(live 15.12.2026: about a third of what Plexamp listed was "
+               "trashed or staged).", "",
+               "Fix: the next `musik ingest` run writes the missing "
+               "patterns; `musik doctor --fix` does it now."]
+    return row, listing
+
+
+def _fix_plexignore() -> list[str]:
+    """--fix: write the missing .plexignore patterns (story 5.4)."""
+    from . import plex as plex_mod
+
+    try:
+        return plex_mod.ensure_plexignore()
+    except Exception as e:  # a repair must never stop the report
+        print(f"Plex: .plexignore could not be written ({e})")
+        return []
+
+
 def cmd_doctor(fix: bool = False, quick: bool = False, limit: int | None = None) -> int:
     from .fetch import tool_versions
 
@@ -229,6 +282,9 @@ def cmd_doctor(fix: bool = False, quick: bool = False, limit: int | None = None)
     # EPIC 14.7: config finding on the Plex side — a section over the
     # library root makes its scanner walk the music tree constantly
     plex_findings = plex_section_findings(os.fsdecode(lib.directory))
+    # story 5.4: without .plexignore the music section indexes the
+    # staging/quarantine/backup folders inside the library root
+    plex_ignore = plex_ignore_findings()
 
     missing_art = [a for a in albums
                    if not a.artpath or not os.path.isfile(openable(os.fsdecode(a.artpath)))]
@@ -264,12 +320,17 @@ def cmd_doctor(fix: bool = False, quick: bool = False, limit: int | None = None)
             fixed.append(err)
         elif missing_genre:
             fixed.append(f"lastgenre backfill run for {len(missing_genre)} album(s)")
+        wrote = _fix_plexignore()
+        if wrote:
+            fixed.append(f".plexignore: added {', '.join(wrote)}")
+            plex_ignore = []
 
     plex_row, plex_listing = plex_section_lines(
         plex_findings, os.fsdecode(lib.directory))
+    ignore_row, ignore_listing = plex_ignore_lines(plex_ignore)
     problems = (len(dead) + len(orphans) + len(corrupt)
                 + len(missing_art) + len(missing_genre)
-                + len(plex_findings or []))
+                + len(plex_findings or []) + len(plex_ignore or []))
     lines = [
         "# Doctor report",
         "",
@@ -279,6 +340,7 @@ def cmd_doctor(fix: bool = False, quick: bool = False, limit: int | None = None)
         "| check | result |", "|---|---|",
         f"| items / albums | {len(items)} / {len(albums)} |",
         plex_row,
+        ignore_row,
         f"| dead DB rows (file gone) | {len(dead)} |",
         f"| orphan audio files (no DB row) | {len(orphans)} |",
         f"| incoming files in unsorted\\ (not yet imported) | {len(incoming)} |",
@@ -318,6 +380,7 @@ def cmd_doctor(fix: bool = False, quick: bool = False, limit: int | None = None)
     listing("Albums missing genre", [f"{a.albumartist} - {a.album}" for a in missing_genre])
     listing(f"Paths over {LONG_PATH_LIMIT} chars", long_paths)
     lines += plex_listing
+    lines += ignore_listing
 
     path = os.path.join(reports_dir(), "doctor-report.md")
     with open(path, "w", encoding="utf-8") as fh:

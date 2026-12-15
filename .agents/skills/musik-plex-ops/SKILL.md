@@ -74,11 +74,18 @@ ToDo.md EPIC 5 (5.2–5.4) und EPIC 14.
 
 ## Staging-Ordner & .plexignore
 
-- Die Musik-Section steht auf `/mnt/music` und indiziert `_trash/` +
-  `_incoming/` mit (Befund 15.12.: ~22.4k Plex-Teile außerhalb der
-  beets-DB; jeder Musik-Scan walkt sie mit). Fix = Story 5.4:
-  `.plexignore` im Bibliotheks-Root (`_trash/*`, `_incoming/*`,
-  `_backups/*`), angelegt vom Layout-Code; braucht Owner-Freigabe.
+- Die Musik-Section steht auf `/mnt/music`; ohne `.plexignore` indiziert
+  sie `_trash/`, `_incoming/` und `_backups/` mit (Befund 15.12.: ~22,4k
+  Plex-Teile außerhalb der beets-DB; jeder Musik-Scan walkte sie mit).
+  Seit Story 5.4 (15.12., Owner-Freigabe) schreibt
+  `plex.ensure_plexignore()` die Datei: als Layout-Schritt in jedem
+  Ingest und in `doctor --fix`, nur bei konfiguriertem `musik: plex:`.
+  Muster `<ordner>/*` je konfiguriertem Systemordner im Root (abgeleitet
+  aus `paths.trash_path()`/`incoming_path()` und `backup.backup_path()` —
+  reine Abfragen ohne `makedirs`), nie für einen Ordner außerhalb des
+  Roots und nie für den Root selbst. Idempotent, eigene Zeilen bleiben;
+  `musik doctor` meldet fehlende Muster. Plex wendet die Datei erst beim
+  nächsten Scan der Section an (Abnahme: `musik plex`).
 - Syntax: Datei liegt im Section-Root. Muster ohne `/` matchen den
   Namen überall, Muster mit `/` sind relativ zu diesem Ordner
   (`_trash/*` = der Inhalt, nicht der Ordner selbst); `#` Kommentar,

@@ -396,11 +396,13 @@ musik.bat guard "<path>"                    :: veto check before deleting a fold
                                             ::    <path> (safe zones: _incoming/_trash)
 musik.bat doctor                            :: health check: dead DB rows, orphan files,
                                             ::    FLAC bitrot decode test, missing art/genre,
-                                            ::    long paths, Plex sections enclosing the library
+                                            ::    long paths, Plex sections enclosing the library,
+                                            ::    .plexignore patterns for _incoming/_trash/_backups
                                             ::    -> reports\doctor-report.md
 musik.bat doctor --quick                    :: skip files already decode-tested
 musik.bat doctor --limit 100                :: decode-test only ~100 files (spot check)
-musik.bat doctor --fix                      :: remove dead rows, backfill art/genre
+musik.bat doctor --fix                      :: remove dead rows, backfill art/genre,
+                                            ::    complete .plexignore
 musik.bat stats                             :: totals, formats, decades, top artists,
                                             ::    monthly additions -> library-stats.md
 musik.bat similar                           :: artists you don't have yet, based on
@@ -428,7 +430,11 @@ Notes:
   library (imports as well as removals — the Import-Monitor's review
   apply included) asks Plex to rescan at its end, and a scan it could
   not request (playback active, server down) is retried by the next run
-  (Story 5.6); no manual "scan library" needed.
+  (Story 5.6); no manual "scan library" needed. `musik` also keeps a
+  `.plexignore` in the library root so Plex does not index the staging,
+  quarantine and tool-backup folders that live there (Story 5.4) — the
+  first `musik ingest` writes it, `musik doctor` reports missing
+  patterns, your own lines in the file stay.
 - ReplayGain (`replaygain` plugin, bundled `bin\ffmpeg.exe`) is applied
   automatically to future imports and was backfilled once over the whole
   library; VLC and Plexamp both pick the tags up. `embedart` embeds the
