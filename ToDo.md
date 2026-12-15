@@ -1935,6 +1935,48 @@ Batch" steht noch aus (Nutzer-Playback-Beobachtung beim nächsten
       Ingest/Bot mit voller CPU (dort läuft auch das Heavy-Fenster
       22:00–08:00 — überlappend gut).
 
+- [x] 13.5 [ready-for-agent] **Watchlist-Re-Match nur bei Änderung** —
+      **ERLEDIGT 2026-12-15:** der Steady-State-Skip existierte schon,
+      scheiterte aber an dauerhaft unmatchbaren Einträgen („fehlend:
+      White Wedding …" jedes Mal neu). Jetzt zählt zusätzlich der
+      13.5-Steady-Check in `_watchlist_playlist_plans`: gleiche Entry-
+      Files + gleicher `matched`-Zähler + gleiche Bibliotheksgröße
+      (beide Marker schreibt `playlists.build()` in den State) → Skip.
+      Jeder neue Import erhöht `lib_items` und re-armed den Rebuild
+      (Heil-Pfad bleibt intakt). smoke_ingest_perf_gates 8 Fälle.
+- [x] 13.7 [ready-for-agent] **Plex-Refresh nur bei Import** —
+      **ERLEDIGT 2026-12-15:** `_ingest_one` snapshottet die beets-Item-
+      IDs um den Import herum; `refresh_library()` läuft nur bei
+      Id-Delta (neue Items), sonst Skip-Log. Fail-open bei kaputtem
+      Snapshot. Befund: der Refresh walkt sonst jede 15 min den ganzen
+      Baum („Updating/Skipping directory"-Flut), ohne dass ein File neu
+      wäre. smoke_ingest_perf_gates Fall 5.
+
+## EPIC 14 — Performance-Audit Pi (nach 13.5–13.7, Baseline messen)
+
+*Diagnose-Runde nach dem Lastentzug; Reihenfolge nach vermutetem
+Hebel, jeder Punkt erst messen (was kostet er wirklich), dann fixen.*
+
+- [ ] 14.1 [ready-for-agent] **Plex-Analyse drosseln/planen:** die
+      „Plex Media Scanner Analysis"-Prozesse (Loudness + Sonic-Features,
+      `GenerateVADBehavior=asap`) laufen als plex-User mit voller Priorität
+      und sind von den 13.1/13.6-Drosseln NICHT abgedeckt. Optionen:
+      Sonic-Analyse für die Musik-Section abstellen, `backgroundAnalysis-
+      MaxJobs` begrenzen, oder Plex-Prozessen per systemd-Slice/renice
+      Idle-Priorität geben. Erst messen: wie viel CPU/IO zieht Analyse
+      im Betrieb wirklich (wichtig für Sonic-Adventure-Qualität vs. Last).
+- [ ] 14.2 [ready-for-agent] **Plex-Server selbst nice-n:** PMS zieht
+      dauerhaft ~50 % CPU (ps-Befund 14.12.) — gleiches Drop-in-Muster
+      wie bei musik (Nice/IO-prio), damit Streaming-Interaktivität bleibt.
+- [ ] 14.3 [ready-for-agent] **Zyklus-Rauschen auditieren:** was feuert
+      sonst noch im 15-Min-Takt bzw. dauerhaft auf dem Pi (journalctl +
+      atop/iostat über 24 h); Database-Lock-Kollisionen beets-Audit-Lesen
+      ↔ Ingest (Klassiker aus b002) messen.
+- [ ] 14.4 [wontfix-Kandidat, nur wenn 14.1–14.3 nicht reichen]
+      **Hardware-Scope-Change:** Pi 5 / Musik-Storage-Entkopplung —
+      kostet Geld, erst wenn Software-Hebel erschöpft sind (SCOPE.md-
+      Eintrag Pflicht).
+
 ## Beim Nutzer anfragen (bei nächster Gelegenheit)
 
 - Pi: SSH-Zugang/Host bekannt geben für Ferndeployment von Phase 9 — oder

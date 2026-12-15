@@ -339,8 +339,21 @@ def _watchlist_playlist_plans(root: str) -> list[dict]:
         if prev is not None:
             ts = prev.get("tracks") or []
             unmatched = sum(1 for t in ts if not t.get("dest"))
+            cur_items = playlists_mod.snapshot_ids()
+            cur_lib = len(cur_items) if cur_items is not None else None
             if len(ts) >= len(entries) and not unmatched:
                 continue  # steady state: complete and fully matched
+            # 13.5: permanently-unmatched entries made the old guard fire
+            # every cycle (~970 re-matched tracks/15 min). Steady now also
+            # when NOTHING changed: same entry files, same match count,
+            # same library size. The heal path stays intact — any new
+            # import bumps lib_items and re-arms the rebuild.
+            if (len(ts) >= len(entries)
+                    and prev.get("matched") == len(ts) - unmatched
+                    and prev.get("lib_items") == cur_lib
+                    and [t.get("file") for t in ts]
+                    == [e["file"] for e in entries]):
+                continue
         plans.append({
             "job": SimpleNamespace(
                 job_id=f"mg-{_safe_filename(name)}",
@@ -353,6 +366,15 @@ def _watchlist_playlist_plans(root: str) -> list[dict]:
         print(f"ingest: watchlist playlist „{name}“ "
               f"({len(entries)} Einträge) vorgemerkt")
     return plans
+
+
+def _should_plex_refresh(before, after) -> bool:
+    """13.7: Plex-Scan nur, wenn der Lauf Items zugelegt hat (Id-Diff).
+    Fail-open: unbeantwortbare Snapshots (beets-Probleme) scannen lieber
+    einmal zu viel als gar nicht."""
+    if before is None or after is None:
+        return True
+    return bool(after - before)
 
 
 def _ingest_one(root: str) -> int:
@@ -433,6 +455,11 @@ def _ingest_one(root: str) -> int:
 
     print("ingest: running import (musicbrainz chain)")
     _activity("import", root)
+    # 13.7: Item-Id-Snapshot um den Import — der Plex-Scan am Ende läuft
+    # nur, wenn wirklich etwas importiert wurde (der Refresh walkt sonst
+    # die ganze Bibliothek, ohne dass ein File neu ist)
+    from .playlists import snapshot_ids as _snapshot_ids
+    ids_before = _snapshot_ids()
     engine.cmd_import(only=root)
 
     # include_pending: staging must never linger — everything decidable
@@ -494,9 +521,13 @@ def _ingest_one(root: str) -> int:
         fetch_mod.enrich_albums(albums)
 
     print("ingest outcome:", ", ".join(f"{k}={v}" for k, v in sorted(counts.items())))
-    ok, msg = plex_mod.refresh_library()
-    if ok and msg:
-        print("ingest:", msg)
+    ids_after = _snapshot_ids()
+    if _should_plex_refresh(ids_before, ids_after):
+        ok, msg = plex_mod.refresh_library()
+        if ok and msg:
+            print("ingest:", msg)
+    else:
+        print("ingest: nichts importiert — Plex-Scan übersprungen (13.7)")
     if pl_states:
         from . import playlists as playlists_mod
 

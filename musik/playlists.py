@@ -587,10 +587,11 @@ def build(job, specs: list[dict] | None, ids_before: set[int] | None) -> list[di
             # 1) freshly imported items (exact-ish), 2) the rest of the
             # library — a playlist track that was discarded as a duplicate
             # of an existing copy should reference that copy
+            lib_items = _items_since(None)
             _match_entries([t for t in tracks if not t.get("dest")],
                            new_items)
             _match_entries([t for t in tracks if not t.get("dest")],
-                           _items_since(None))
+                           lib_items)
             pl = {
                 "job_id": job.job_id,
                 "job_dir": job.job_dir,
@@ -599,6 +600,11 @@ def build(job, specs: list[dict] | None, ids_before: set[int] | None) -> list[di
                 "query": job.query,
                 "created": time.time(),
                 "tracks": tracks,
+                # 13.5: steady-state markers — the watchlist planner skips
+                # the rebuild when both the match count AND the library
+                # size are unchanged since this build
+                "matched": sum(1 for t in tracks if t.get("dest")),
+                "lib_items": len(lib_items) if lib_items is not None else None,
             }
             write_m3u(pl, prev_m3u)
             _save_state(pl)
