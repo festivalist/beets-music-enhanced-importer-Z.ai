@@ -405,17 +405,29 @@ vermuteten Symptome „Plex-Analyse" und „PMS zu langsam":
 1. **Plex-Sections dürfen die Musikbibliothek nicht umschließen.** Live
    hatte die Section „Filme" den ganzen Datenträger als Ordner
    (`/srv/dev-disk-by-uuid-…/` statt `…/Filme`). Ihr Scanner lief bei
-   jedem Plan-Scan (alle 15 min, alle Sections) und bei jedem
+   jedem Plan-Scan (zeitgesteuert, je Section alle ~18 min) und bei jedem
    Schreibzugriff auf `beets-library.db` oder `_playlists/*.m3u`
    (inotify) durch den kompletten Musikbaum: ~80 % eines Kerns
    Dauerlast, 10 MB Log/min, ein Lauf kam nie fertig. **Regel:** jede
    nicht-Musik-Section bekommt genau ihren eigenen Ordner (`…/Filme`,
    `…/Serien2`); die Musik-Section genau `…/Musik`, nie höher (sonst
    indiziert sie `_incoming` und `_trash` mit). `musik doctor` prüft das
-   (Zeile „plex sections enclosing the library"); korrigiert wird
-   manuell in Plex Web (Settings → Libraries → Bibliothek → Edit →
-   Folders: eigenen Ordner hinzufügen, dann den übergeordneten
-   entfernen — in dieser Reihenfolge bleiben die Filme zugeordnet).
+   (Zeile „plex sections enclosing the library"). Korrigiert wird in
+   Plex Web (Settings → Libraries → Bibliothek → Edit → Folders) oder
+   per API — auf PMS 1.43.6 **nur** so (15.12. verifiziert; das ist der
+   Request, den der ausgelieferte Web-Client 4.162.1 selbst sendet):
+   `PUT /library/sections/<id>?name=…&type=…&agent=…&scanner=…&language=…&location[]=<Ordner>`
+   — Parameter im **Query-String** (Form-Body → 400), Ordnerliste als
+   `location[]` (`location[0]` wird ignoriert: 200 ohne Wirkung;
+   `POST …/locations` → 404). Nur senden, wenn keine Section scannt
+   (`/activities` leer, `refreshing=0`), vorher die Plex-DB sichern.
+   Die Ordnerliste wird komplett ersetzt: Items unter dem neuen Ordner
+   behalten ihre ID, alles außerhalb wird entfernt. **Live korrigiert
+   15.12. (ToDo 14.8):** 823 Filmenteile unverändert, 241 Fehl-Einträge
+   weg. Im selben Zug baut PMS alle inotify-Watches neu — steht das Log
+   voll `Failed to add watch … (28: No space left on device)`, ist
+   `fs.inotify.max_user_watches` erschöpft (hier 30580; die Section auf
+   dem Datenträger-Root belegte den Musikbaum doppelt).
 2. **Ingest: die Playlist-/Watchlist-Kette läuft einmal pro Lauf**, nicht
    pro Staging-Root (musicgrabber + windows = vorher 2×), der
    Plex-Refresh ebenfalls. Der Watchlist-Steady-State (13.5) entscheidet
@@ -457,6 +469,14 @@ Streams (ToDo 14.2).
 - Sections + Locations: `musik doctor` oder (mit Token)
   `curl -s -H "X-Plex-Token: …"
   http://127.0.0.1:32400/library/sections`.
+- inotify-Watches des PMS: Limit `cat
+  /proc/sys/fs/inotify/max_user_watches`, belegt `sudo cat
+  /proc/<PMS-PID>/fdinfo/* | grep -c '^inotify wd:'` — belegt = Limit
+  heißt: Änderungen in unüberwachten Ordnern fallen erst im Plan-Scan auf.
+- Kosten des Plan-Scans (je Section, zeitgesteuert alle ~18 min):
+  Startzeiten mit `sudo grep -a "Scanning .* using"
+  …/Logs/"Plex Media Server"*.log` (eine Zeile je Section), Dauer =
+  Abstand zum nächsten Start.
 - Kosten einzelner Schritte nie an der Live-DB messen (Lock-Risiko,
   Befund b002): `beets-library.db` nach `/dev/shm` kopieren und den
   Bench auf der Kopie laufen lassen (so entstanden die EPIC-14-Zahlen).

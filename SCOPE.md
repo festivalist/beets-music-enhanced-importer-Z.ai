@@ -338,3 +338,15 @@ lässt den Plex-Scanner den ganzen Musikbaum walken — Befund 15.12.:
 ~80 % eines CPU-Kerns Dauerlast und 10 MB Log/min. Das Tool liest nur
 `/library/sections`; die Korrektur bleibt manuell beim Owner (Plex
 Web), das Tool schreibt nie in die Plex-Konfiguration.*
+
+*Scope change 2026-12-15 (EPIC 14.8 — Plex-Section „Filme" begrenzt):
+mit ausdrücklicher Owner-Freigabe hat der Agent die Plex-Bibliothek
+„Filme" per API vom Datenträger-Root auf `…/Filme` umgestellt — ein
+Eingriff außerhalb der Musikbibliothek (Film-Bestand des Nutzers),
+genehmigt, weil die fehlverortete Section den Musikbaum bei jedem
+musik-Schreibzugriff scannen ließ (~80 % eines CPU-Kerns) und das
+inotify-Watch-Budget des Servers erschöpfte. Ergebnis: 823 Filmenteile
+mit unveränderten IDs, 241 Fehl-Einträge (Serien-Episoden, `_trash`-
+Clips) entfernt, Watch-Auslastung 30.580 → 18.592. Einzelfall mit
+Freigabe, keine Regel: `musik` schreibt weiterhin nie in die Plex-
+Konfiguration (14.7).*

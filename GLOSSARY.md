@@ -114,6 +114,13 @@ Section darf die Bibliothek umschließen (nicht-Musik-Section auf oder
 ihr Scanner den ganzen Musikbaum; `musik doctor` meldet so eine Section.
 _Avoid_: Plex-Bibliothek, Plex-Ordner
 
+**Plan-Scan**:
+Der zeitgesteuerte Scan je Plex-Section durch den PMS — alle ~18 min,
+unabhängig von Änderungen (`ScheduledLibraryUpdateInterval=900`); nicht
+zu verwechseln mit dem Sofort-Scan nach einem Schreibzugriff (inotify).
+Kosten je Runde = Summe der Section-Läufe.
+_Avoid_: Dauer-Scan, Hintergrund-Scan
+
 ### Überwachung
 
 **Import-Monitor**:
