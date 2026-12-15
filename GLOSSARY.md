@@ -18,6 +18,14 @@ _Avoid_: Medienordner, Plex-Ordner
 Die alleinige Wahrheit über Inhalt und Organisation der Bibliothek.
 _Avoid_: Datenbank (zu allgemein)
 
+**Quarantäne**:
+Der Bereich (`_trash`), in den musik Dateien verschiebt, die aus der
+Bibliothek oder dem Staging verdrängt wurden, mit einer Zeile je Datei im
+Manifest. Kein Löschordner: Leeren geht nur über `musik trash --empty`
+(mit Ingest-Lock, DB-Prüfung und Snapshot-Angabe).
+_Avoid_: Papierkorb (allein, klingt nach beliebigem Leeren), Mülleimer,
+Löschordner
+
 ### Beschaffung
 
 **Beschaffungs-Engine**:

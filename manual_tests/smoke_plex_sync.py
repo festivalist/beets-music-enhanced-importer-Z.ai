@@ -279,7 +279,7 @@ rc = C.main(["import"])                  # DB changed, the hook itself fails
 assert rc == 5, "a finished command keeps its exit code"
 P.sync_library = real_sync
 for cmd in ("import", "retry", "apply", "review", "dedupe", "cleanup", "asis", "ingest",
-            "fetch", "report", "doctor"):
+            "fetch", "report", "doctor", "trash"):
     assert cmd in C._MUTATING, cmd
 for cmd in ("scan", "stats", "guard", "snapshot", "plex", "bot", "upgrades", "setup",
             "similar", "releases", "retag"):

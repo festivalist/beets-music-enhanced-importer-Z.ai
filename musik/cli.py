@@ -11,7 +11,7 @@ import sys
 # not pass through here — `bot._run_job` uses the same wrapper.
 _MUTATING = frozenset({
     "import", "retry", "apply", "review", "dedupe", "cleanup", "asis",
-    "ingest", "fetch", "report", "doctor",   # report/doctor only with --fix
+    "ingest", "fetch", "report", "doctor", "trash",   # report/doctor only with --fix, trash only with --empty
 })
 
 
@@ -156,6 +156,19 @@ def _run(argv: list[str] | None = None) -> int:
     p_guard.add_argument("path", help="path about to be cleaned/deleted")
     p_guard.add_argument("--limit", type=int, default=10,
                          help="show at most this many sample rows (default 10)")
+
+    p_trash = sub.add_parser(
+        "trash",
+        help="quarantine (_trash): list its folders, or empty them "
+             "(--empty; needs --snapshot <name>; keeps manifest.csv)",
+    )
+    p_trash.add_argument("--empty", action="store_true",
+                         help="delete every top-level folder of the quarantine")
+    p_trash.add_argument("--snapshot", default=None,
+                         help="name of the btrfs snapshot taken right before "
+                              "emptying (recorded in the manifest, not verified)")
+    p_trash.add_argument("--dry-run", action="store_true",
+                         help="show what would be deleted")
 
     p_doc = sub.add_parser(
         "doctor",
@@ -341,6 +354,13 @@ def _run(argv: list[str] | None = None) -> int:
         from . import guard
 
         return guard.cmd_guard(path=args.path, limit=args.limit)
+
+    if args.cmd == "trash":
+        from . import trash
+
+        if not args.empty:
+            args.dry_run = True
+        return trash.empty_trash(snapshot=args.snapshot, dry_run=args.dry_run)
 
     if args.cmd == "doctor":
         from . import doctor

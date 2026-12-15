@@ -56,24 +56,33 @@ def check_path(path: str, limit: int = 10) -> tuple[int, list[str]]:
         if _is_under(target, zone):
             return 0, []
 
+    hits = db_rows_under(target, limit=max(1, limit))
+    return (1, hits) if hits else (0, [])
+
+
+def db_rows_under(target: str, limit: int = 10) -> list[str]:
+    """Absolute item paths (normalized like `_norm`) that lie under
+    `target`, at most `limit`. THE DB check behind `musik guard` — also
+    used where the guard's safe-zone shortcut must not apply: the trash
+    itself is a safe zone, yet nothing the beets DB still points at may
+    be deleted there."""
     from .engine import open_library
 
-    cap = max(1, limit)
     lib = open_library()
     hits: list[str] = []
     try:
         for item in lib.items():
             raw = os.fsdecode(bytes(item.path))
             if not os.path.isabs(raw):
-                raw = os.path.join(root, raw)
+                raw = os.path.join(os.fsdecode(lib.directory), raw)
             ipath = _norm(raw)
             if _is_under(ipath, target):
                 hits.append(ipath)
-                if len(hits) >= cap:
+                if len(hits) >= limit:
                     break
     finally:
         lib._close()
-    return (1, hits) if hits else (0, [])
+    return hits
 
 
 def cmd_guard(path: str, limit: int = 10) -> int:

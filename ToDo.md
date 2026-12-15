@@ -650,14 +650,18 @@ drin sein.*
       Überschrift „999 issue(s)" ist damit aufgebläht. Fix: Drop-Zone aus
       der konfigurierten `incoming_dir()` ableiten; Smoke mit Datei unter
       `_incoming/<root>/…` gegen eine direkt im Bibliotheks-Root.
-- [ ] 5.3 [needs-info] **Eine Stray-Datei im Bibliotheksbestand:**
+- [x] 5.3 [needs-info] **Eine Stray-Datei im Bibliotheksbestand:**
       `The Fratellis/2008 - Here We Stand/18 Look Out Sunshine!.m4a`
       (10.10., 9,9 MB) hat keinen DB-Row (Album-Track 4 ist als FLAC in
       der DB), Plex zeigt sie als zusätzlichen Track — dasselbe Album
       wie der 2.3-Befund (Look Out Sunshine #4+#18, s. EPIC 2). Per
       `musik cleanup` entfernen oder als Bonus-Track importieren —
       Entscheidung des Nutzers (s. „Beim Nutzer anfragen"); Löschen nur
-      über `musik guard`/Quarantäne.
+      über `musik guard`/Quarantäne. **ERLEDIGT 2026-12-15** (Nutzer:
+      „datei löschen"): `musik guard` auf die Datei → Exit 0, dann über
+      den Quarantäne-Flow nach `_trash/stray/20261215-204931/` mit
+      Manifest-Zeile (außerhalb von `_trash` löscht kein Agent direkt);
+      mit dem Leeren der Quarantäne (5.7) endgültig weg.
 - [ ] 5.4 [ready-for-agent] **Plex zeigt `_trash/` und `_incoming/`**
       (Befund 15.12., Plex-DB gegen beets-DB): die Musik-Section steht
       auf `/mnt/music`; Quarantäne- und Staging-Ordner liegen darin und
@@ -748,6 +752,29 @@ drin sein.*
       Scan im Plex-Log; Bot neu gestartet (16:09:57, Queue leer), Monitor
       200. Damit ist der Weg frei, das Plan-Scan-Intervall hochzusetzen
       (14.3).
+- [ ] 5.7 [ready-for-agent] **Quarantäne leeren — nur über einen
+      gegürteten Befehl** (Nutzer 15.12.: „_trash auch mal löschen").
+      Die Quarantäne hielt 214,2 GB in 33.593 Dateien (duplicate 170,6 GB,
+      source-cleanup 15,2, va-redundant 13,9, orphans-mp3-20261210 10,7
+      GB, Rest Kleinkram); ein Befehl zum Leeren fehlte — nur Handarbeit
+      mit `rm -rf`, das Muster des Vorfalls 7.7. Fix: `musik trash`
+      (Bestand) und `musik trash --empty --snapshot <Name>` mit
+      Geländern: (1) nur unter dem Ingest-Lock (neu
+      `paths.ingest_lock()`), (2) direkt gegen die beets-DB geprüft, dass
+      kein Item unter `_trash` liegt (`guard.db_rows_under()` — `musik
+      guard` überspringt die DB-Prüfung für Sicherungszonen), (3) ohne
+      Snapshot-Angabe kein Löschen (wird im Manifest protokolliert; das
+      Snapshot-Verzeichnis ist root-only, musik kann es nicht prüfen),
+      (4) nur echte Ordner der obersten Ebene einer Quarantäne, die
+      innerhalb der Bibliothek oder an ihrem Standardort liegt;
+      `manifest.csv` bleibt und erhält eine `purged`-Zeile je Ordner.
+      Danach Integritäts-Gate `musik doctor --quick`. Keine
+      Altersschwelle und keine automatische Rotation — bewusst: die
+      Quarantäne war beim Vorfall 7.7 die Rettungsquelle; wer eine
+      Aufbewahrungsregel will, macht dafür eine eigene Story. Smokes:
+      smoke_trash_empty (8 Teile), smoke_guard unverändert grün.
+      **UMGESETZT 2026-12-15 — das Live-Leeren auf dem Pi folgt, dann
+      abhaken.**
 - [ ] Offene Testfälle aus PI-SETUP Phase 8 (mobiler Netz-Test, 256-kbps-
       ffprobe-Check)
 - [ ] SCOPE §8 unverändert: retag --apply, Deezer-Plugin, slskd/Soulseek,

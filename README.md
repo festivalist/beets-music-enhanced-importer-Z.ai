@@ -394,6 +394,11 @@ musik.bat snapshot                          :: zip up DB+config+state+tokens
 musik.bat guard "<path>"                    :: veto check before deleting a folder:
                                             ::    exit 1 if beets DB rows live under
                                             ::    <path> (safe zones: _incoming/_trash)
+musik.bat trash                              :: quarantine (_trash): its folders, sizes,
+                                            ::    newest change — deletes nothing
+musik.bat trash --empty --snapshot <name>   :: empty the quarantine for good: only under
+                                            ::    the ingest lock, with no beets row
+                                            ::    inside it, snapshot name -> manifest
 musik.bat doctor                            :: health check: dead DB rows, orphan files,
                                             ::    FLAC bitrot decode test, missing art/genre,
                                             ::    long paths, Plex sections enclosing the library,

@@ -5,8 +5,10 @@ discogs_token.json next to it), and points pyacoustid at the bundled
 fpcalc.exe. Must run before `import beets` anywhere in the process.
 """
 
+import contextlib
 import os
 import socket
+import time
 
 PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONFIG_FILE = os.path.join(PROJECT_DIR, "config.yaml")
@@ -138,3 +140,37 @@ def incoming_dir() -> str:
     d = incoming_path()
     os.makedirs(d, exist_ok=True)
     return d
+
+
+@contextlib.contextmanager
+def ingest_lock(wait: float = 0.0):
+    """Hold the ingest lockfile while the block runs — the one the timer
+    wraps `musik ingest` in and the bot takes for its actions, so two
+    writers never touch the library at once. Yields False when the lock
+    stays busy (waited up to `wait` seconds); without fcntl (Windows)
+    there is no lock and nothing competes."""
+    try:
+        import fcntl
+    except ImportError:
+        yield True
+        return
+    lock_path = os.path.join(state_dir(), "ingest.lock")
+    os.makedirs(os.path.dirname(lock_path), exist_ok=True)
+    fh = open(lock_path, "a+")
+    try:
+        deadline = time.monotonic() + wait
+        while True:
+            try:
+                fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    yield False
+                    return
+                time.sleep(1)
+        try:
+            yield True
+        finally:
+            fcntl.flock(fh, fcntl.LOCK_UN)
+    finally:
+        fh.close()

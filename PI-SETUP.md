@@ -745,6 +745,24 @@ Alt-Ordner, deren Name exakt dem kanonischen Artist entsprach):
    oder `musik.py report --verify` fahren; bei der ersten fehlenden Datei sofort
    stoppen, niemals blind weiterbatchen.
 
+**Paperkorb leeren (Story 5.7) — nur über den Befehl, nie per Hand mit
+`rm -rf`:** `musik trash` listet die Ordner der Quarantäne (Dateien,
+Größe, jüngste Änderung). `musik trash --empty --snapshot <Name>` löscht
+sie und ist der einzige Ort in musik, der Bibliotheksdateien endgültig
+entfernt — deshalb mit Geländern: nur unter dem Ingest-Lock (kein Import
+schiebt gleichzeitig hinein), nur wenn kein beets-Item unter `_trash`
+liegt (direkt gegen die DB geprüft — `musik guard` sieht für die
+Sicherheitszonen von der DB-Prüfung ab), nur mit Snapshot-Angabe, nur
+echte Ordner der obersten Ebene; `manifest.csv` bleibt und erhält eine
+`purged`-Zeile je Ordner. Ablauf: (1) `sudo musik-fs-snapshot
+pre-import`, Namen aus der Ausgabe merken; (2) `musik trash` ansehen,
+dann `musik trash --empty --dry-run`; (3) `musik trash --empty --snapshot
+<Name>`; (4) `musik doctor --quick` (Batch-Integritäts-Gate). Der Platz
+wird erst frei, wenn der Snapshot gelöscht wird — `pre-import`-Snapshots
+rotieren nicht. Zurückholen aus dem Snapshot: Ordner per `cp -a
+--reflink=auto` aus `/srv/dev-disk-by-uuid-*/.snapshots/<Name>/_trash/…`
+(das Snapshot-Verzeichnis ist der Bibliotheks-Root).
+
 **Wiederherstellungs-Reihenfolge bei fehlenden Dateien:**
 1. **Sofort Schreibvorgänge bremsen / prüfen:** `sudo systemctl stop musik-ingest.timer`
    (verhindert parallele Lock-Konflikte und weitere DB-/Dateisystem-Änderungen).
