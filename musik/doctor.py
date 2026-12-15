@@ -8,6 +8,8 @@ Report-only by default; writing happens only with --fix:
   passes are cached by (mtime, size) and --quick skips unchanged files
 - albums without art / genre counts (backfilled with --fix)
 - items whose paths are near the Windows MAXPATH limit
+- Plex sections that enclose the library root (report only — the
+  enclosing section's scanner walks the whole music tree; EPIC 14.7)
 """
 
 import os
@@ -144,6 +146,51 @@ def _backfill(what: str, args: list[str]) -> str | None:
     return None
 
 
+PLEX_AUDIT_TIMEOUT = 5  # doctor --quick is the batch integrity gate
+
+
+def plex_section_findings(library_root: str) -> list[dict] | None:
+    """Plex sections that enclose the library (EPIC 14.7). None when Plex
+    is not configured or does not answer — a report-only check must never
+    turn an unreachable server into a doctor failure, nor into a 20 s wait
+    in the batch integrity gate."""
+    from . import plex as plex_mod
+
+    try:
+        cfg = plex_mod.plex_config()
+        if not cfg:
+            return None
+        return plex_mod.overlapping_sections(
+            plex_mod.all_sections(cfg, timeout=PLEX_AUDIT_TIMEOUT),
+            library_root)
+    except Exception:
+        return None
+
+
+def plex_section_lines(findings: list[dict] | None,
+                       library_root: str) -> tuple[str, list[str]]:
+    """Report parts for the section audit: the summary table row and the
+    listing with the manual fix (empty when there is nothing to list)."""
+    if findings is None:
+        return ("| plex sections enclosing the library "
+                "| n/a (plex not configured or unreachable) |", [])
+    row = f"| plex sections enclosing the library | {len(findings)} |"
+    if not findings:
+        return row, []
+    listing = ["", f"## Plex sections enclosing the library ({len(findings)})",
+               "", f"The music library lives in `{library_root}`. Each of these "
+               "sections scans the whole tree on every scheduled run and on "
+               "every write to `beets-library.db` it sees — permanent CPU and "
+               "log load, and its scans never finish:", ""]
+    for f in findings:
+        listing.append(f"- `{f['section']}` ({f['type']}): `{f['location']}` — "
+                       f"{f['reason']}")
+    listing += ["", "Fix (manual, Plex Web → Settings → Libraries → edit the "
+                "library → Folders): bound the section to its own folder. "
+                "See PI-SETUP.md 5.7d."]
+    return row, listing
+
+
 def cmd_doctor(fix: bool = False, quick: bool = False, limit: int | None = None) -> int:
     from .fetch import tool_versions
 
@@ -178,6 +225,10 @@ def cmd_doctor(fix: bool = False, quick: bool = False, limit: int | None = None)
             dead.append((item.id, f"{path}  ({item.artist} - {item.title})"))
 
     orphans, incoming = find_orphans(os.fsdecode(lib.directory), db_paths)
+
+    # EPIC 14.7: config finding on the Plex side — a section over the
+    # library root makes its scanner walk the music tree constantly
+    plex_findings = plex_section_findings(os.fsdecode(lib.directory))
 
     missing_art = [a for a in albums
                    if not a.artpath or not os.path.isfile(openable(os.fsdecode(a.artpath)))]
@@ -214,8 +265,11 @@ def cmd_doctor(fix: bool = False, quick: bool = False, limit: int | None = None)
         elif missing_genre:
             fixed.append(f"lastgenre backfill run for {len(missing_genre)} album(s)")
 
+    plex_row, plex_listing = plex_section_lines(
+        plex_findings, os.fsdecode(lib.directory))
     problems = (len(dead) + len(orphans) + len(corrupt)
-                + len(missing_art) + len(missing_genre))
+                + len(missing_art) + len(missing_genre)
+                + len(plex_findings or []))
     lines = [
         "# Doctor report",
         "",
@@ -224,6 +278,7 @@ def cmd_doctor(fix: bool = False, quick: bool = False, limit: int | None = None)
         "",
         "| check | result |", "|---|---|",
         f"| items / albums | {len(items)} / {len(albums)} |",
+        plex_row,
         f"| dead DB rows (file gone) | {len(dead)} |",
         f"| orphan audio files (no DB row) | {len(orphans)} |",
         f"| incoming files in unsorted\\ (not yet imported) | {len(incoming)} |",
@@ -262,6 +317,7 @@ def cmd_doctor(fix: bool = False, quick: bool = False, limit: int | None = None)
     listing("Albums missing art", [f"{a.albumartist} - {a.album}" for a in missing_art])
     listing("Albums missing genre", [f"{a.albumartist} - {a.album}" for a in missing_genre])
     listing(f"Paths over {LONG_PATH_LIMIT} chars", long_paths)
+    lines += plex_listing
 
     path = os.path.join(reports_dir(), "doctor-report.md")
     with open(path, "w", encoding="utf-8") as fh:

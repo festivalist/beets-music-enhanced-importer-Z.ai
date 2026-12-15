@@ -394,7 +394,8 @@ musik.bat guard "<path>"                    :: veto check before deleting a fold
                                             ::    <path> (safe zones: _incoming/_trash)
 musik.bat doctor                            :: health check: dead DB rows, orphan files,
                                             ::    FLAC bitrot decode test, missing art/genre,
-                                            ::    long paths -> reports\doctor-report.md
+                                            ::    long paths, Plex sections enclosing the library
+                                            ::    -> reports\doctor-report.md
 musik.bat doctor --quick                    :: skip files already decode-tested
 musik.bat doctor --limit 100                :: decode-test only ~100 files (spot check)
 musik.bat doctor --fix                      :: remove dead rows, backfill art/genre

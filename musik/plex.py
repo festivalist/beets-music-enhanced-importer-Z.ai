@@ -1,4 +1,5 @@
-"""Plex Media Server integration: library refresh + playlist upload.
+"""Plex Media Server integration: library refresh + playlist upload +
+section audit (sections must not enclose the library, EPIC 14.7).
 
 Config (config.yaml, under the `musik:` section):
 
@@ -66,29 +67,95 @@ def plex_config() -> dict | None:
     }
 
 
-def _sections(cfg: dict) -> list[dict]:
-    r = requests.get(
-        f"{cfg['url']}/library/sections",
-        headers=_headers(cfg),
-        timeout=TIMEOUT,
-    )
-    r.raise_for_status()
-    root = ET.fromstring(r.text)
+def _parse_sections(xml_text: str) -> list[dict]:
+    """Every library section of a /library/sections answer:
+    {id, title, type, locations}."""
+    root = ET.fromstring(xml_text)
     out = []
     for d in root.iter("Directory"):
-        if d.get("type") != "artist":  # music libraries only
-            continue
         # PMS builds differ: older carry a plain numeric `id`, newer put
         # the id in `key` — either as the section path
         # ("/library/sections/3") or as the bare number ("3")
         sid = (d.get("id") or "").strip()
         if not sid:
             sid = (d.get("key") or "").rstrip("/").rsplit("/", 1)[-1].strip()
-        entry = {"id": sid, "title": d.get("title", "")}
+        entry = {"id": sid, "title": d.get("title", ""),
+                 "type": d.get("type", ""),
+                 "locations": [loc.get("path", "") for loc in d.findall("Location")]}
         if not sid:
             entry["raw"] = " ".join(
                 f"{k}={v}" for k, v in sorted(d.attrib.items()))[:200]
         out.append(entry)
+    return out
+
+
+def all_sections(cfg: dict, timeout: float = TIMEOUT) -> list[dict]:
+    """All library sections the server exposes (read-only API call)."""
+    r = requests.get(
+        f"{cfg['url']}/library/sections",
+        headers=_headers(cfg),
+        timeout=timeout,
+    )
+    r.raise_for_status()
+    return _parse_sections(r.text)
+
+
+def _sections(cfg: dict) -> list[dict]:
+    """Music libraries only — the refresh/upload targets."""
+    return [s for s in all_sections(cfg) if s["type"] == "artist"]  # music libraries
+
+
+def _same_dir(a: str, b: str) -> bool:
+    """Same directory — by identity (device + inode), so symlinks AND
+    bind mounts resolve; lexically when a path does not exist."""
+    try:
+        sa, sb = os.stat(a), os.stat(b)
+    except OSError:
+        return os.path.normcase(os.path.abspath(a)) == \
+            os.path.normcase(os.path.abspath(b))
+    return (sa.st_dev, sa.st_ino) == (sb.st_dev, sb.st_ino)
+
+
+def _encloses(child: str, parent: str) -> bool:
+    """child is parent itself or lies inside it (walks up the child's
+    path and compares directory identities)."""
+    p = child
+    while True:
+        if _same_dir(p, parent):
+            return True
+        up = os.path.dirname(p)
+        if up == p:
+            return False
+        p = up
+
+
+def overlapping_sections(sections: list[dict],
+                         library_root: str) -> list[dict]:
+    """Sections whose location encloses the music library (EPIC 14.7, the
+    Plex side of the performance audit). A non-music section over the
+    library root makes ITS scanner walk the whole music tree on every
+    scheduled scan and on every beets-DB write it sees — permanent CPU
+    and log load (live case 15.12.: the movie library rooted at the whole
+    disk). A music section above the library root also indexes the
+    staging and trash trees. Returns [{section, type, location, reason}]
+    — report only; the fix is a library edit in Plex Web, never something
+    this tool does."""
+    out = []
+    for sec in sections:
+        for loc in sec.get("locations") or []:
+            if not loc or not _encloses(library_root, loc):
+                continue
+            finding = {"section": sec.get("title") or sec.get("id") or "?",
+                       "type": sec.get("type") or "?", "location": loc}
+            if sec.get("type") == "artist":
+                if _same_dir(loc, library_root):
+                    continue  # the library root IS the intended location
+                finding["reason"] = ("music section above the library root — "
+                                     "it also indexes _incoming and _trash")
+            else:
+                finding["reason"] = ("encloses the library — its scanner walks "
+                                     "the whole music tree on every scan")
+            out.append(finding)
     return out
 
 

@@ -329,3 +329,12 @@ in Dry-Runs oder nach Netzwerkfehlern; erzwungene Review-Entscheidungen
 gewinnen immer. Akzeptiertes Restrisiko: Cross-Album-Dubletten unterhalb
 der Schwelle werden nicht erkannt (bekannte beets-Grenze,
 Fingerprint-Dedupe bleibt Werkzeug der Wahl).*
+
+*Scope change 2026-12-15 (EPIC 14.7 — Plex-Section-Audit): `musik
+doctor` prüft report-only, ob eine Plex-Bibliotheks-Section die
+Musikbibliothek umschließt (nicht-Musik-Section auf oder über dem
+Bibliotheks-Root; Musik-Section oberhalb davon). Eine solche Section
+lässt den Plex-Scanner den ganzen Musikbaum walken — Befund 15.12.:
+~80 % eines CPU-Kerns Dauerlast und 10 MB Log/min. Das Tool liest nur
+`/library/sections`; die Korrektur bleibt manuell beim Owner (Plex
+Web), das Tool schreibt nie in die Plex-Konfiguration.*
