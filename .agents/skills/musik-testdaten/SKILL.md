@@ -48,3 +48,12 @@ Testdatenmangel unerledigt blieb.
   (große Imports, Batch-Moves) vorher ankündigen.
 - Testartefakte (heruntergeladene Testdateien, Log-Auswürfe, Screenshots)
   nach dem Test aufräumen — siehe Skill `musik-doku-hygiene`.
+- Smokes laufen über `manual_tests/run_smokes.py` — seit 15.12.2026
+  CI-äquivalent: ohne die `config.yaml` des Rechners, HOME temporär.
+  Ein Smoke, der durch das echte `cli._run` geht, leiht sich eine
+  (`_smoke_support.lent_config_yaml`). Alles, was im Layout-Schritt ins
+  Bibliotheks-Root schreibt (`plex.ensure_plexignore`), isoliert der
+  Smoke — sonst schreibt er in eine echte Bibliothek und besteht lokal,
+  während in CI der Setup-Gate zuschlägt.
+- Nach jedem Push den CI-Lauf lesen (`actions/runs`, Job `smokes`): die
+  Suite war vom 04.12. bis 15.12.2026 in CI rot, ohne dass es jemand sah.

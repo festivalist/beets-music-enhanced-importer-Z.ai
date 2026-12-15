@@ -11,7 +11,11 @@ import socket
 import time
 
 PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CONFIG_FILE = os.path.join(PROJECT_DIR, "config.yaml")
+# MUSIK_CONFIG_FILE: the smoke runner points this at a path that does not
+# exist, so a local suite run sees what CI sees — no config.yaml of the
+# machine, hence no real library a smoke could ever write into.
+CONFIG_FILE = (os.environ.get("MUSIK_CONFIG_FILE")
+               or os.path.join(PROJECT_DIR, "config.yaml"))
 DISCOGS_TOKEN_FILE = os.path.join(PROJECT_DIR, "discogs_token.json")
 BIN_DIR = os.path.join(PROJECT_DIR, "bin")
 FPCALC = os.path.join(BIN_DIR, "fpcalc.exe")

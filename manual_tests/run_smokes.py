@@ -9,12 +9,21 @@ Output erscheint nur bei Fehlern komplett. Exit 1, wenn ein Smoke fails.
 Die Suite ist bewusst netzfrei und beets-arm: die Smokes mocken
 Kollaboratoren; ein Rechner ohne Bibliothek/Netz kann sie alle laufen
 lassen (die CI führt sie nach jedem install.sh aus).
+
+Ein lokaler Lauf sieht dabei aus wie CI (15.12.2026): der Runner gibt
+jedem Smoke ein temporäres HOME und blendet die config.yaml des
+Rechners aus (MUSIK_CONFIG_FILE). Früher las ein Smoke nebenbei die
+echte Konfiguration — dann bestand er lokal und scheiterte in CI, und
+im schlimmsten Fall schrieb er in eine echte Bibliothek (ein Smoke legte
+so eine .plexignore im realen Bibliotheks-Root an). Eine config.yaml,
+die ein Smoke braucht, leiht er sich (siehe _smoke_support.py).
 """
 
 import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -51,31 +60,39 @@ def main(argv: list[str]) -> int:
     env = dict(os.environ)
     env["PYTHONIOENCODING"] = "utf-8"
     env["PYTHONUTF8"] = "1"
+    # CI conditions: no config.yaml of this machine, a temporary HOME —
+    # every default (library, trash, state) lands in the temp dir
+    home = tempfile.mkdtemp(prefix="musik-smokes-")
+    env.update(HOME=home, USERPROFILE=home,
+               MUSIK_CONFIG_FILE=os.path.join(home, "config.yaml"))
 
     failed: list[str] = []
     timings: list[tuple[str, float]] = []
-    for name in smokes:
-        start = time.monotonic()
-        if name.endswith(".sh"):
-            cmd = [_find_bash(), os.path.join(HERE, name)]
-        else:
-            cmd = [sys.executable, os.path.join(HERE, name)]
-        proc = subprocess.run(
-            cmd,
-            cwd=ROOT, env=env, capture_output=True, text=True,
-            encoding="utf-8", errors="replace",
-        )
-        dur = time.monotonic() - start
-        timings.append((name, dur))
-        if proc.returncode != 0:
-            failed.append(name)
-            print(f"FAIL  {name}  ({dur:.1f}s)")
-            out = (proc.stdout or "") + (proc.stderr or "")
-            tail = out.strip().splitlines()[-30:]
-            for line in tail:
-                print("      " + line)
-        else:
-            print(f"pass  {name}  ({dur:.1f}s)")
+    try:
+        for name in smokes:
+            start = time.monotonic()
+            if name.endswith(".sh"):
+                cmd = [_find_bash(), os.path.join(HERE, name)]
+            else:
+                cmd = [sys.executable, os.path.join(HERE, name)]
+            proc = subprocess.run(
+                cmd,
+                cwd=ROOT, env=env, capture_output=True, text=True,
+                encoding="utf-8", errors="replace",
+            )
+            dur = time.monotonic() - start
+            timings.append((name, dur))
+            if proc.returncode != 0:
+                failed.append(name)
+                print(f"FAIL  {name}  ({dur:.1f}s)")
+                out = (proc.stdout or "") + (proc.stderr or "")
+                tail = out.strip().splitlines()[-30:]
+                for line in tail:
+                    print("      " + line)
+            else:
+                print(f"pass  {name}  ({dur:.1f}s)")
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
 
     print("-" * 60)
     print(f"{len(smokes) - len(failed)}/{len(smokes)} smoke file(s) passed"

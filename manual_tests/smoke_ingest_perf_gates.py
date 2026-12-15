@@ -242,6 +242,10 @@ PLEX.refresh_library = fake_refresh
 # marker, both isolated in the temp dir
 PLEX.plex_config = lambda: {"url": "http://plex:32400", "token": "T", "section": "Musik"}
 PLEX.state_dir = lambda: os.path.join(tmp, "state")
+# 5.4: the layout step would write a .plexignore into whatever the
+# config calls the library root and record a pending scan — isolated
+# here; smoke_plex_ignore covers the step itself
+PLEX.ensure_plexignore = lambda: []
 
 IN.cmd_ingest()
 assert CALLS["roots"] == [r1, r2], CALLS
