@@ -117,9 +117,12 @@ def _same_dir(a: str, b: str) -> bool:
 
 
 def _encloses(child: str, parent: str) -> bool:
-    """child is parent itself or lies inside it (walks up the child's
-    path and compares directory identities)."""
-    p = child
+    """child is parent itself or lies inside it. Symlinks are resolved
+    first — the library root is commonly a link to the disk path Plex
+    lists, and walking up the LINK'S path would end in `/mnt` — then the
+    ancestors are compared by directory identity, so bind mounts count."""
+    p = os.path.realpath(child)
+    parent = os.path.realpath(parent)
     while True:
         if _same_dir(p, parent):
             return True

@@ -101,13 +101,26 @@ assert D.plex_section_lines(None, LIB) == (
     "| n/a (plex not configured or unreachable) |", [])
 print("6) doctor table row + listing OK")
 
-# 7) enclosure by directory identity (symlinks/bind mounts), lexical
-#    fallback for paths that do not exist
+# 7) enclosure: existing paths, lexical fallback for missing ones, and a
+#    SYMLINKED library root (the live layout: /mnt/music -> disk/Musik) —
+#    walking up the link's own path would end in /mnt and miss the disk
 gone = os.path.join(tmp, "gone")
 assert P._encloses(os.path.join(gone, "lib"), gone)
 assert not P._encloses(os.path.join(tmp, "gone-2"), gone)
 assert P._encloses(LIB, DISK) and not P._encloses(DISK, LIB)
-print("7) _encloses: nested/existing + lexical fallback OK")
+link = os.path.join(tmp, "mnt", "music")
+try:
+    os.makedirs(os.path.dirname(link), exist_ok=True)
+    os.symlink(LIB, link, target_is_directory=True)
+except (OSError, NotImplementedError) as e:
+    print(f"   (symlink case skipped on this machine: {type(e).__name__})")
+else:
+    assert P._encloses(link, DISK), "library root given as a symlink"
+    via_link = [{"id": "1", "title": "Filme", "type": "movie",
+                 "locations": [DISK]}]
+    assert len(P.overlapping_sections(via_link, link)) == 1
+    assert not P._encloses(os.path.join(tmp, "mnt"), DISK)   # /mnt is outside
+print("7) _encloses: nested, lexical fallback, symlinked root OK")
 
 # 8) unreachable Plex -> None, with the short gate timeout (doctor --quick)
 import requests  # noqa: E402
