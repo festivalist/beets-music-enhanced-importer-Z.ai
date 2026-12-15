@@ -90,9 +90,24 @@ assert P.ensure_plexignore() == PATTERNS
 text = read()
 assert text.startswith("# "), "header comment first"
 assert lines() == PATTERNS, lines()
+assert P.has_pending_refresh(), "a changed .plexignore must reach Plex"
 assert P.ensure_plexignore() == [] and P.plexignore_missing() == []
 assert read() == text, "second run must not touch the file"
+assert P.has_pending_refresh(), "the marker stays until a scan went through"
 print("3) missing .plexignore -> written once, idempotent OK")
+
+# 3b) writing patterns changes what Plex lists without a DB write — the
+#     scan is recorded as pending (catched up by the run's hook without
+#     waiting), and only when something was really written
+os.remove(IGNORE)
+P._clear_pending()
+assert P.ensure_plexignore() == PATTERNS
+assert P.has_pending_refresh(), "a changed .plexignore must reach Plex"
+note = open(P._pending_file(), encoding="utf-8").read()
+assert "_trash/*" in note and ".plexignore" in note, note
+assert P.ensure_plexignore() == [] and P.has_pending_refresh(), "no rewrite, marker stays"
+P._clear_pending()
+print("3b) changed .plexignore -> pending scan OK")
 
 # 4) the owner's own lines stay; only what is missing gets appended
 with open(IGNORE, "w", encoding="utf-8") as fh:

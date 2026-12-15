@@ -522,6 +522,12 @@ def ensure_plexignore() -> list[str]:
         except OSError:
             pass
         return []
+    # What Plex may list just changed without any DB write — the 5.6 gate
+    # would not notice. Record the scan as pending: the run's hook then
+    # asks for it without waiting (someone may be listening) and keeps
+    # asking on every later run until it went through.
+    _set_pending(f"Plex-Scan ausstehend: .plexignore ergänzt um "
+                 f"{', '.join(missing)}")
     return missing
 
 

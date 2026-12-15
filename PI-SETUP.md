@@ -493,10 +493,13 @@ vermuteten Symptome „Plex-Analyse" und „PMS zu langsam":
    (.plexignore)"). Ein Muster mit Schrägstrich gilt relativ zum Ordner
    der Datei (`_trash/*` = der Inhalt von `_trash`, nie ein Artist
    dieses Namens tiefer im Baum); `#` ist Kommentar, `*` der einzige
-   Wildcard. Plex wendet die Datei beim nächsten Scan der Section an —
-   erst dann verschwinden die Trash-/Staging-Einträge aus Plexamp; ein
-   `musik plex` stößt ihn an. Ohne konfiguriertes `musik: plex:` schreibt
-   `musik` nichts.
+   Wildcard. Plex wendet die Datei erst beim nächsten Scan der Section
+   an — erst dann verschwinden die Trash-/Staging-Einträge aus Plexamp.
+   Weil das die DB nicht ändert, vermerkt `musik` jede Erweiterung der
+   Datei als Ausstehenden Plex-Scan: der laufende Befehl fragt den Scan
+   ohne Warteschleife an (läuft eine Wiedergabe, bleibt der Vermerk
+   stehen), jeder weitere Lauf holt ihn nach. Ohne konfiguriertes
+   `musik: plex:` schreibt `musik` nichts.
 
 *Das CPU-Drosseln von 13.6 bleibt wie es ist* — es greift nur noch bei
 echten Importen. Ein `Nice` auf die Plex-Unit wurde bewusst NICHT

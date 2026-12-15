@@ -83,9 +83,12 @@ ToDo.md EPIC 5 (5.2–5.4) und EPIC 14.
   Muster `<ordner>/*` je konfiguriertem Systemordner im Root (abgeleitet
   aus `paths.trash_path()`/`incoming_path()` und `backup.backup_path()` —
   reine Abfragen ohne `makedirs`), nie für einen Ordner außerhalb des
-  Roots und nie für den Root selbst. Idempotent, eigene Zeilen bleiben;
-  `musik doctor` meldet fehlende Muster. Plex wendet die Datei erst beim
-  nächsten Scan der Section an (Abnahme: `musik plex`).
+  Roots und nie für den Root selbst. Idempotent, eigene Zeilen bleiben
+  (byteweise, auch Encoding und Zeilenende); `musik doctor` meldet
+  fehlende Muster. Jede Erweiterung vermerkt einen Ausstehenden
+  Plex-Scan (die DB ändert sich nicht, der 5.6-Haken sähe es sonst
+  nicht): der Lauf fragt ohne Warteschleife an, spätere Läufe holen es
+  nach. Plex wendet die Datei erst beim nächsten Scan der Section an.
 - Syntax: Datei liegt im Section-Root. Muster ohne `/` matchen den
   Namen überall, Muster mit `/` sind relativ zu diesem Ordner
   (`_trash/*` = der Inhalt, nicht der Ordner selbst); `#` Kommentar,
