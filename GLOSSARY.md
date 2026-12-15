@@ -123,6 +123,15 @@ der Section-Läufe.
 _Avoid_: Hintergrund-Scan, Dauer-Scan (das war das Symptom, nicht der
 Begriff)
 
+**Ausstehender Plex-Scan**:
+Ein Scan der Musik-Bibliothek, den ein musik-Lauf nicht anfordern konnte
+(Wiedergabe lief länger als `scan_defer_max` oder das Warten wurde
+abgebrochen, Anfrage scheiterte, ein Befehl endete nach einer
+DB-Änderung mit Fehler oder Abbruch). Vermerkt in
+`<state_dir>/plex-refresh-pending`; der nächste ändernde Befehl, Bot-Job
+oder Ingest-Lauf holt ihn nach, ohne auf eine Wiedergabe-Lücke zu warten.
+_Avoid_: Retry-Flag, Scan-Cache, Plex-Warteschlange
+
 ### Überwachung
 
 **Import-Monitor**:

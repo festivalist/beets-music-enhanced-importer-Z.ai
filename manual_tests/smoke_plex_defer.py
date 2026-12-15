@@ -11,7 +11,10 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from musik import playlists as PL  # noqa: E402
 from musik import plex as PX  # noqa: E402
+
+tmp = tempfile.mkdtemp(prefix="smoke-plexdefer-")
 
 CFG = {"url": "http://plex:32400", "token": "T", "section": "Musik",
        "playlists": True, "playlist_attempts": 1, "playlist_wait": 0,
@@ -19,6 +22,10 @@ CFG = {"url": "http://plex:32400", "token": "T", "section": "Musik",
 
 PX.plex_config = lambda: dict(CFG)
 PX._resolve_section = lambda cfg: ("7", "Musik")
+# 5.6 bookkeeping (attempt memory + pending marker) isolated: temp state
+# dir, a fixed DB token
+PX.state_dir = lambda: tmp
+PL.library_token = lambda: "tok"
 
 
 class FakeResp:
@@ -81,6 +88,11 @@ assert "übersprungen" in note and "Playback" in note, note
 assert sum(state["sleeps"]) <= 60, sum(state["sleeps"])
 print("3 ok:", note)
 
+# 3b. the skip leaves a trace (5.6): it is remembered as pending, so a
+#     later run catches up (smoke_plex_sync.py covers the catching up)
+assert PX.has_pending_refresh(), "a skipped scan must be remembered"
+print("3b ok: skipped scan is pending")
+
 # 4. sessions endpoint fails -> fail-open (scan proceeds)
 state.update(posts=0, sleeps=[])
 PX.requests.get = lambda url, **kw: (
@@ -89,6 +101,7 @@ PX.requests.get = lambda url, **kw: (
                       ' title="Musik"/></MediaContainer>'))
 ok, note = PX.refresh_library()
 assert ok and state["posts"] == 1, (ok, note)
+assert not PX.has_pending_refresh(), "a request that went through clears the marker"
 print("4 ok:", note)
 
 print("ALL PLEX DEFER SMOKE TESTS PASSED")

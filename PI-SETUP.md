@@ -372,7 +372,12 @@ gleichzeitiger Ingest + Bibliotheks-Scan hat Streams ins Stocken gebracht
    `/status/sessions` und wartet, solange jemand gerade etwas streamt
    (`plex: scan_defer_max` max. Wartezeit, Default 600 s; `scan_defer_poll`
    20 s; bei API-Fehler fail-open). Läuft der Stream länger, wird der Scan
-   übersprungen — der nächste Ingest-Zyklus stößt ihn erneut an.
+   übersprungen und in `<state_dir>/plex-refresh-pending` vermerkt —
+   der nächste ändernde musik-Befehl, Bot-Job oder Ingest-Lauf holt ihn
+   nach (seit Story 5.6, und ohne Warteschleife: ein Lookup, sonst
+   bleibt der Vermerk stehen, damit der Timer-Lauf nicht bei laufender
+   Wiedergabe auf dem Ingest-Lock sitzt; wird gewartet, sagt `musik` das
+   vorher).
 2. **Ingest entdüsen (13.1 + 13.6):** systemd-Drop-ins
    `/etc/systemd/system/musik-{ingest,bot}.service.d/10-resources.conf`
    (`Nice=10`, `IOSchedulingClass=idle`, `IOSchedulingPriority=7`) —
@@ -438,15 +443,25 @@ vermuteten Symptome „Plex-Analyse" und „PMS zu langsam":
    derselben Section in derselben Sekunde aus; versteckte Dateien
    (Punkt-Präfix) lösen nirgends etwas aus; die Musik-Section reagiert
    nicht auf Dateiänderungen (ToDo 5.5) — ihre Updates kommen von
-   `musik` (`refresh_library` nach Import) und vom Plan-Scan.
+   `musik` und vom Plan-Scan. **Seit Story 5.6 endet alles, was die
+   Bibliothek ändern kann, in `plex.sync_library`** — jeder ändernde
+   `musik`-Befehl und jeder Bot-Job, auch der Review-Apply des
+   Import-Monitors, der im Bot-Prozess importiert: angefragt wird nur,
+   wenn die beets-DB sich während des Befehls geändert hat (Importe UND
+   Löschungen) oder ein Scan offen ist; ein Scan, der nicht angefragt
+   werden konnte (Wiedergabe, HTTP-Fehler, abgestürzter Befehl), steht in
+   `<state_dir>/plex-refresh-pending`, der nächste Lauf holt ihn nach.
+   Am Plan-Scan hängt die Musik-Bibliothek damit nur noch, wenn etwas
+   außerhalb von `musik` sie ändert.
    **Plan-Scan-Intervall** (`ScheduledLibraryUpdateInterval`, 900 =
    15 min, gilt für alle Sections): Plex Web → Settings → Library →
    „Scan my library automatically" (Intervall-Liste); „Update my library
-   automatically" muss an bleiben (Echtzeit-Erkennung). Per API wie der
+   automatically" muss an bleiben (Echtzeit-Erkennung für Filme und
+   Serien). Per API wie der
    Web-Client: `PUT /:/prefs?ScheduledLibraryUpdateInterval=<Sekunden>`
    (Query-String; `GET /:/prefs/get?id=…` liest, braucht die
    Web-Client-Header `Accept: application/xml` und `X-Plex-Product`,
-   sonst 404). Vor dem Hochsetzen ToDo 5.6 umsetzen.
+   sonst 404).
 2. **Ingest: die Playlist-/Watchlist-Kette läuft einmal pro Lauf**, nicht
    pro Staging-Root (musicgrabber + windows = vorher 2×), der
    Plex-Refresh ebenfalls. Der Watchlist-Steady-State (13.5) entscheidet

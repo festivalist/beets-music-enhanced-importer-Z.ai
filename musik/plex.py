@@ -15,15 +15,25 @@ Config (config.yaml, under the `musik:` section):
 
 Everything here is best-effort: refresh/upload failures never fail an
 import.
+
+Story 5.6: Plex learns about every library change. Everything that may
+change the library runs through `run_with_sync` — the CLI's dispatch as
+well as every bot job (the Import-Monitor's actions import in-process,
+without the CLI) — and ends in `sync_library(token_before)`: a scan is
+requested only when the beets DB actually changed or one is still
+pending, and a scan that could not be requested (playback active,
+request failed, command died) is kept in
+`<state_dir>/plex-refresh-pending` until a later run gets it through.
 """
 
 import os
+import sys
 import time
 import xml.etree.ElementTree as ET
 
 import requests
 
-from .paths import bootstrap, musik_config
+from .paths import bootstrap, musik_config, state_dir
 
 TIMEOUT = 20
 _CLIENT_ID = "musik-bot-import"
@@ -193,12 +203,15 @@ def _session_count(cfg: dict) -> int | None:
         return None
 
 
-def _wait_for_playback_gap(cfg: dict) -> str:
-    """Block until no playback session is active (poll), or until
-    scan_defer_max is spent. Returns "" when a gap was found, else a
-    skip message (the next ingest run re-triggers the scan)."""
-    deadline = time.monotonic() + max(0.0, cfg["scan_defer_max"])
+def _wait_for_playback_gap(cfg: dict, max_wait: float | None = None) -> str:
+    """Block until no playback session is active (poll), or until the wait
+    budget is spent (`max_wait` seconds, default: scan_defer_max).
+    Returns "" when a gap was found, else a skip message. max_wait=0 only
+    looks once — for a scan nothing is waiting for."""
+    budget = max(0.0, cfg["scan_defer_max"] if max_wait is None else max_wait)
+    deadline = time.monotonic() + budget
     sessions = 0
+    said = False
     while True:
         n = _session_count(cfg)
         if n is None or n == 0:
@@ -206,13 +219,28 @@ def _wait_for_playback_gap(cfg: dict) -> str:
         sessions = n
         if time.monotonic() >= deadline:
             break
+        if not said:
+            # 5.6: a wait of minutes must be visible — and say how to end it
+            print(f"Plex-Scan: {n} aktive Wiedergabe — warte bis zu {budget:.0f} s "
+                  "auf eine Lücke (Ctrl+C beendet das Warten, der Scan bleibt vermerkt)")
+            said = True
         time.sleep(cfg["scan_defer_poll"])
     return (f"Plex-Scan übersprungen: {sessions} aktive Playback-Session(s) — "
-            "Scan wird beim nächsten Ingest nachgeholt")
+            "wird beim nächsten musik-Lauf nachgeholt")
 
 
-def refresh_library() -> tuple[bool, str]:
-    """Ask Plex to rescan the music library. Returns (ok, message)."""
+def refresh_library(max_wait: float | None = None) -> tuple[bool, str]:
+    """Ask Plex to rescan the music library. Returns (ok, message).
+
+    `max_wait` caps the wait for a playback gap (default: scan_defer_max);
+    0 = look once and skip at once when someone is listening.
+
+    Story 5.6: every attempt is remembered for the beets-DB token it
+    covered (`sync_library` never asks twice for one state) and a scan
+    that did NOT happen — skipped during playback, request failed,
+    server unreachable, wait ended with Ctrl+C — goes into the pending
+    marker, so a later run catches up instead of leaving it to the
+    server's own plan scan."""
     bootstrap()
     cfg = plex_config()
     if not cfg:
@@ -220,6 +248,9 @@ def refresh_library() -> tuple[bool, str]:
     try:
         sec = _resolve_section(cfg)
         if not sec:
+            # not written to the pending marker: a configuration problem,
+            # not a scan this run failed to request
+            _remember_attempt()
             parts = []
             for s in _sections(cfg):
                 if s["id"]:
@@ -228,21 +259,164 @@ def refresh_library() -> tuple[bool, str]:
                     parts.append(f"{s['title']} — ohne id! Attribute: {s.get('raw', '')}")
             return False, ("Plex: keine nutzbare Musik-Section gefunden "
                            f"(vorhanden: {'; '.join(parts) or 'none'})")
-        skip = _wait_for_playback_gap(cfg)
+        skip = _wait_for_playback_gap(cfg, max_wait)
         if skip:
-            return True, skip  # bewusster Skip, kein Fehler
-        r = requests.post(
-            f"{cfg['url']}/library/sections/{sec[0]}/refresh",
-            headers=_headers(cfg),
-            timeout=TIMEOUT,
-        )
-        if r.status_code == 200:
-            return True, f"Plex-Scan der Section „{sec[1]}“ (id {sec[0]}) angestoßen"
-        body = (r.text or "").strip()[:150]
-        return False, (f"Plex-Scan fehlgeschlagen (Section „{sec[1]}“ id={sec[0]}, "
-                       f"HTTP {r.status_code}" + (f": {body}" if body else "") + ")")
+            ok, note = True, skip  # bewusster Skip, kein Fehler
+        else:
+            r = requests.post(
+                f"{cfg['url']}/library/sections/{sec[0]}/refresh",
+                headers=_headers(cfg),
+                timeout=TIMEOUT,
+            )
+            if r.status_code == 200:
+                _remember_attempt()
+                _clear_pending()
+                return True, f"Plex-Scan der Section „{sec[1]}“ (id {sec[0]}) angestoßen"
+            body = (r.text or "").strip()[:150]
+            ok = False
+            note = (f"Plex-Scan fehlgeschlagen (Section „{sec[1]}“ id={sec[0]}, "
+                    f"HTTP {r.status_code}" + (f": {body}" if body else "") + ")")
+    except KeyboardInterrupt:
+        # Ctrl+C in the playback wait: record it, then let the user out
+        _remember_attempt()
+        _set_pending("Plex-Scan ausstehend: Warten auf eine Wiedergabe-Lücke "
+                     "abgebrochen")
+        raise
     except (requests.RequestException, ET.ParseError, ValueError) as e:
-        return False, f"Plex nicht erreichbar / unerwartete Antwort: {str(e)[:120]}"
+        ok = False
+        note = f"Plex nicht erreichbar / unerwartete Antwort: {str(e)[:120]}"
+    _remember_attempt()
+    _set_pending(note)
+    return ok, note
+
+
+# --------------------------------------------------------------------------
+# story 5.6: Plex learns about every library change
+# --------------------------------------------------------------------------
+
+# DB token the last scan attempt (requested, skipped or failed) was made
+# for — `_NEVER` before the first one and at the start of every command
+# (`run_with_sync`). It keeps a command that refreshed itself (asis, bot,
+# an explicit `musik plex`) from being asked again by the end-of-command
+# hook, and a run from waiting for a playback gap twice. The bot's own
+# refresh calls stay explicit: they carry the message the bot reports.
+_NEVER = object()
+_LAST_ATTEMPT: dict = {"token": _NEVER}
+
+
+def _pending_file() -> str:
+    return os.path.join(state_dir(), "plex-refresh-pending")
+
+
+def _set_pending(note: str) -> None:
+    try:
+        os.makedirs(state_dir(), exist_ok=True)
+        with open(_pending_file(), "w", encoding="utf-8") as fh:
+            fh.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {note}\n")
+    except OSError as e:
+        # only this marker gets the scan that did not happen into a later
+        # run — losing it silently would hand the change to the plan scan
+        print(f"Warnung: Ausstehender Plex-Scan konnte nicht vermerkt werden ({e})",
+              file=sys.stderr)
+
+
+def _clear_pending() -> None:
+    try:
+        os.remove(_pending_file())
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        print(f"Warnung: Plex-Vermerk konnte nicht entfernt werden ({e})",
+              file=sys.stderr)
+
+
+def has_pending_refresh() -> bool:
+    """A scan that was skipped or failed and has not been requested since."""
+    return os.path.isfile(_pending_file())
+
+
+def _db_token() -> str | None:
+    from .playlists import library_token
+    return library_token()
+
+
+def _remember_attempt() -> None:
+    """This process tried a scan for the DB state that exists right now."""
+    _LAST_ATTEMPT["token"] = _db_token()
+
+
+def _changed_since(before: str | None) -> bool:
+    """Did the beets DB change since `before`? An unknown token on either
+    side counts as changed — fail open like the 13.7 gate: rather one
+    scan too many than a change Plex never learns about."""
+    after = _db_token()
+    return not (after is not None and before is not None and after == before)
+
+
+def sync_library(before: str | None, wait: bool = True) -> tuple[bool, str]:
+    """Story 5.6 — end-of-run hook of everything that may change the
+    library: ask for a scan when the beets DB changed since `before`, or
+    when an earlier scan is still pending — and never twice for one DB
+    state within a command. A change made in THIS run may wait for a
+    playback gap (13.1, as before) unless `wait` is False (the user hit
+    Ctrl+C); catching up an older scan never waits — an idle timer run
+    must not sit on the ingest lock while someone is watching."""
+    if plex_config() is None:
+        return False, ""
+    changed = _changed_since(before)
+    attempted = _LAST_ATTEMPT["token"] == _db_token()
+    if attempted or not (changed or has_pending_refresh()):
+        return False, ""
+    return refresh_library(max_wait=None if (changed and wait) else 0.0)
+
+
+def defer_sync(before: str | None) -> bool:
+    """A command that changed the DB is exiting with an error or on
+    Ctrl+C: the next run must still tell Plex. Only records the pending
+    scan — no request and no waiting on the way out. True when a scan is
+    now pending; False when nothing changed or this process already got
+    a scan through (or recorded its failure) for exactly this DB state."""
+    if plex_config() is None or not _changed_since(before):
+        return False
+    if _LAST_ATTEMPT["token"] == _db_token():
+        return False
+    _set_pending("Plex-Scan ausstehend: ein Befehl endete nach einer "
+                 "DB-Änderung mit Fehler oder Abbruch")
+    return True
+
+
+def run_with_sync(fn, *args, skip_wait=None, **kwargs):
+    """Story 5.6 — the one completion of everything that may change the
+    library: the CLI dispatch and every bot job run through here. Returns
+    what `fn` returns; afterwards the library is synced as `sync_library`
+    describes. One wrapped run is one command: it starts with a fresh
+    attempt memory, so a scan an earlier command left pending is caught
+    up. `fn` dying after a DB change leaves the pending scan instead of
+    a request. Best-effort — the result or the exception of `fn` is
+    never replaced. `skip_wait(result)` (default: never) tells the hook
+    not to wait for a playback gap; the CLI does after Ctrl+C."""
+    if plex_config() is None:
+        return fn(*args, **kwargs)
+    _LAST_ATTEMPT["token"] = _NEVER
+    before = _db_token()
+    try:
+        result = fn(*args, **kwargs)
+    except SystemExit:
+        raise  # argparse: --help or a usage error — nothing ran
+    except BaseException:
+        defer_sync(before)
+        raise
+    wait = not (skip_wait and skip_wait(result))
+    try:
+        _ok, note = sync_library(before, wait=wait)
+    except Exception as e:  # best-effort: a finished command keeps its result
+        note = f"Plex-Sync fehlgeschlagen: {type(e).__name__}: {e}"
+    except BaseException:
+        defer_sync(before)
+        raise
+    if note:
+        print(note)
+    return result
 
 
 # --------------------------------------------------------------------------

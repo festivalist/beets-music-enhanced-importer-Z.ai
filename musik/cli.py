@@ -4,6 +4,16 @@ import argparse
 import os
 import sys
 
+# Story 5.6: commands that may change the library (files or beets DB) —
+# `main` runs each of them through `plex.run_with_sync`: one scan when the
+# DB changed (or one is still pending), none otherwise. Read-only commands
+# never touch Plex; `plex` asks for the scan explicitly. The bot's jobs do
+# not pass through here — `bot._run_job` uses the same wrapper.
+_MUTATING = frozenset({
+    "import", "retry", "apply", "review", "dedupe", "cleanup", "asis",
+    "ingest", "fetch", "report", "doctor",   # report/doctor only with --fix
+})
+
 
 def _default_scan_root() -> str:
     import yaml
@@ -23,6 +33,22 @@ def _default_scan_root() -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Story 5.6: a command that may change the library ends with one Plex
+    scan when — and only when — the beets DB changed while it ran (see
+    `plex.run_with_sync`). Best-effort: the command's exit code is what
+    counts. A command that dies after changing the DB leaves a pending
+    scan for the next run instead of a scan request on the way out. After
+    Ctrl+C (exit code 130) the scan is not waited for any more."""
+    words = sys.argv[1:] if argv is None else list(argv)
+    if not words or words[0] not in _MUTATING:
+        return _run(argv)
+
+    from . import plex as plex_mod
+
+    return plex_mod.run_with_sync(_run, argv, skip_wait=lambda rc: rc == 130)
+
+
+def _run(argv: list[str] | None = None) -> int:
     # Windows consoles may not be UTF-8; never crash on path printing.
     for stream in (sys.stdout, sys.stderr):
         try:

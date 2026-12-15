@@ -2,7 +2,8 @@
 """Smoke test for the EPIC 13/14 perf gates in musik/ingest.py:
 13.5/14.5 watchlist steady-state skip (DB-file token since 14.5), 13.7
 Plex-refresh-only-after-import, 14.5 playlist chain + Plex refresh ONCE
-per run instead of once per staging root.
+per run instead of once per staging root, 5.6 scan for removal-only
+changes and for a scan an earlier run had to skip.
 
 Run:  python manual_tests/smoke_ingest_perf_gates.py
 All collaborators are monkeypatched; state isolated in a temp dir.
@@ -157,13 +158,14 @@ STATE["token_calls"] = 0                     # set_prev asked for the token itse
 assert plans_count() == 0 and STATE["token_calls"] == 0
 print("8) 13.5 complete watchlist skips without a token lookup OK")
 
-# 13.7 — refresh gate helper semantics
-assert IN._should_plex_refresh({"a", "b"}, {"a", "b"}) is False
-assert IN._should_plex_refresh({"a"}, {"a", "b"}) is True
-assert IN._should_plex_refresh({1}, {1, 2}) is True     # new id = import
-assert IN._should_plex_refresh(None, {"a"}) is True     # fail-open
-assert IN._should_plex_refresh({"a"}, None) is True     # fail-open
-print("9) 13.7 refresh gate OK")
+# 13.7 + 5.6 — the run's refresh gate is the DB-file token: unchanged
+# means no scan, a committed write means scan, an unknown token fails open
+before = PL.library_token()
+assert PLEX._changed_since(before) is False
+db_write()
+assert PLEX._changed_since(before) is True
+assert PLEX._changed_since(None) is True and PLEX._changed_since("never-seen") is True
+print("9) 13.7/5.6 refresh gate: DB-file token, fail open OK")
 
 # ---- 14.5: the whole chain runs ONCE per run, not once per root ----
 r1 = os.path.join(tmp, "_incoming", "musicgrabber")
@@ -181,6 +183,7 @@ def fake_ingest_one(root, ids_before):
     assert ids_before == IDS["before"], "every root gets the same snapshot"
     if root in IDS["import_in"]:
         IDS["cur"].add(max(IDS["cur"]) + 1)      # this root imported a track
+        db_write()                               # ... and beets committed it
     if root in IDS["crash_in"]:
         raise OSError("staging disk on fire")
     # root-specific specs live under their own root: an MG playlist in the
@@ -216,8 +219,9 @@ def fake_snapshot_ids():
     return set(IDS["cur"])
 
 
-def fake_refresh():
+def fake_refresh(max_wait=None):
     CALLS["refresh"] += 1
+    CALLS["max_wait"] = max_wait
     return True, "Plex-Scan angestoßen"
 
 
@@ -233,13 +237,18 @@ PL.upload = fake_upload
 PL.repath = lambda: []
 PL.snapshot_ids = fake_snapshot_ids
 PLEX.refresh_library = fake_refresh
+# 5.6: the run's end hook is the REAL sync_library() — it needs a
+# configured Plex (so it is not silent), the DB token and the pending
+# marker, both isolated in the temp dir
+PLEX.plex_config = lambda: {"url": "http://plex:32400", "token": "T", "section": "Musik"}
+PLEX.state_dir = lambda: os.path.join(tmp, "state")
 
 IN.cmd_ingest()
 assert CALLS["roots"] == [r1, r2], CALLS
 assert CALLS["watchlist"] == 1, "watchlist planned once per run, not per root"
 assert CALLS["watchlist_root"] == r1, "watchlist keyed on the MusicGrabber root"
 assert CALLS["build"] == 3, ("mg + fetch (root-specific) + watchlist = 3 builds", CALLS)
-assert CALLS["refresh"] == 0, "no new item ids -> no Plex scan (13.7)"
+assert CALLS["refresh"] == 0, "DB unchanged -> no Plex scan (13.7)"
 assert CALLS["upload"] == 2, "one upload round: built states + repath"
 print("10) 14.5 two roots: playlist chain + uploads once, Plex scan skipped OK")
 
@@ -248,7 +257,8 @@ CALLS["roots"].clear()
 IDS["import_in"].add(r2)                    # the Windows dropzone imports a track
 IN.cmd_ingest()
 assert CALLS["build"] == 3 and CALLS["refresh"] == 1, CALLS
-print("11) 14.5 new item ids -> exactly one Plex scan for the run OK")
+assert CALLS["max_wait"] is None, "the run's own import may wait for a playback gap"
+print("11) 14.5 an import (DB write) -> exactly one Plex scan for the run OK")
 
 # a crashing root must not cost the surviving root its tail: plans built,
 # Plex refreshed for the tracks it imported, and the run still fails
@@ -266,6 +276,40 @@ assert CALLS["refresh"] == 1, "the surviving root's import still gets its scan"
 print("12) 14.5 failing root: tail of the surviving root runs, run fails OK")
 IDS["import_in"] = set()
 IDS["crash_in"] = set()
+
+# 5.6: no new item ids, but the DB changed during the run (dedupe removed
+# rows, an upgrade replaced a file) — the run still gets its scan, decided
+# on the DB token taken before the spool drain
+CALLS.update(refresh=0)
+CALLS["roots"].clear()
+PLEX._LAST_ATTEMPT["token"] = PLEX._NEVER      # a fresh process (the fake refresh forgets)
+_orig_ingest_one = IN._ingest_one
+
+
+def removing_ingest_one(root, ids_before):
+    if not CALLS["roots"]:
+        db_write()            # rows gone, nothing added
+    return _orig_ingest_one(root, ids_before)
+
+
+IN._ingest_one = removing_ingest_one
+IN.cmd_ingest()
+assert CALLS["refresh"] == 1, "DB changed without new ids -> scan (5.6)"
+print("13) 5.6 removal-only change -> the run still asks Plex OK")
+
+# ... and a scan an earlier run could not request (playback active) is
+# caught up by a run that imported nothing — WITHOUT waiting for a gap:
+# an idle timer run must not sit on the ingest lock while someone watches
+CALLS.update(refresh=0)
+CALLS["roots"].clear()
+IN._ingest_one = _orig_ingest_one
+PLEX._LAST_ATTEMPT["token"] = PLEX._NEVER
+PLEX._set_pending("Plex-Scan übersprungen: 1 aktive Playback-Session(s)")
+assert PLEX.has_pending_refresh()
+IN.cmd_ingest()
+assert CALLS["refresh"] == 1, "a pending scan is caught up by an idle run"
+assert CALLS["max_wait"] == 0.0, "catching up an older scan never waits"
+print("14) 5.6 pending scan (playback skip) -> caught up by an idle run, no wait OK")
 
 # _mg_root: the root carrying MusicGrabber's layout wins; without one the
 # default MG staging root (ad-hoc --root runs), else the first root

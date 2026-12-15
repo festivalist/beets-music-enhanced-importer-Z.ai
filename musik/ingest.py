@@ -134,6 +134,26 @@ def _scene_packaging_junk(root: str) -> list[str]:
 
 
 def cmd_ingest(root: str | None = None) -> int:
+    """One ingest run — timer, CLI, bot or upgrade batch (the caller holds
+    the ingest.lock). Story 5.6: a run that dies after changing the DB
+    leaves the pending scan, no matter who called it."""
+    from . import plex as plex_mod
+    from .playlists import library_token
+
+    # 5.6: the run's "did the DB change at all" fingerprint, taken before
+    # anything in this run touches the DB (the spool drains first and may
+    # import). Imports and pure removals (cleanup, upgrade leftovers) are
+    # decided on it, and a scan still pending from an earlier run is
+    # caught up.
+    tok_before = library_token()
+    try:
+        return _ingest_run(root, tok_before)
+    except BaseException:
+        plex_mod.defer_sync(tok_before)
+        raise
+
+
+def _ingest_run(root: str | None, tok_before: str | None) -> int:
     # Spooled Monitor-Aktionen zuerst (Story 9.6): hier läuft der ingest.lock
     # bereits (systemd-flock oder Bot-Executor) — der Ingest bleibt die
     # einzige schreibende Instanz und liefert die echten Ergebnisse in die
@@ -143,8 +163,7 @@ def cmd_ingest(root: str | None = None) -> int:
 
     # 14.5: ONE library snapshot for the whole run, taken before anything
     # in this run touches the DB (the spool drains first and may import).
-    # It is the "new items" diff for every playlist plan, and against the
-    # end snapshot it is the 13.7 Plex-refresh gate.
+    # It is the "new items" diff for every playlist plan.
     ids_before = snapshot_ids()
     spool_mod.drain_and_execute(log=print)
     _activity("start")
@@ -201,12 +220,13 @@ def cmd_ingest(root: str | None = None) -> int:
     from . import plex as plex_mod
     from . import playlists as playlists_mod
 
-    ids_after = snapshot_ids()
-    if _should_plex_refresh(ids_before, ids_after):
-        ok, msg = plex_mod.refresh_library()
-        if ok and msg:
-            print("ingest:", msg)
-    else:
+    # 13.7 + 5.6: ONE decision for the whole run — Plex is asked when the
+    # DB changed (imports, removals) or a scan from an earlier run is
+    # still pending; a steady-state run stays silent and costs nothing.
+    ok, msg = plex_mod.sync_library(tok_before)
+    if msg:
+        print("ingest:", msg)
+    elif not plex_mod._changed_since(tok_before):
         print("ingest: nichts importiert — Plex-Scan übersprungen (13.7)")
     if pl_states:
         for line in playlists_mod.upload(pl_states):
@@ -469,15 +489,6 @@ def _watchlist_playlist_plans(root: str, ids=None) -> list[dict]:
         print(f"ingest: watchlist playlist „{name}“ "
               f"({len(entries)} Einträge) vorgemerkt")
     return plans
-
-
-def _should_plex_refresh(before, after) -> bool:
-    """13.7: Plex-Scan nur, wenn der Lauf Items zugelegt hat (Id-Diff).
-    Fail-open: unbeantwortbare Snapshots (beets-Probleme) scannen lieber
-    einmal zu viel als gar nicht."""
-    if before is None or after is None:
-        return True
-    return bool(after - before)
 
 
 def _ingest_one(root: str, ids_before=None) -> list[dict]:

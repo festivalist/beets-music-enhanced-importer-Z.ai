@@ -30,6 +30,11 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 tmp = tempfile.mkdtemp()
 
 from musik import ingest as ingest_mod   # noqa: E402
+from musik import plex as plex_mod   # noqa: E402
+
+# Story 5.6: cmd_ingest ends in the Plex hook — "no Plex" in this smoke
+# means the hook sees no configuration (no request, no marker on disk)
+plex_mod.plex_config = lambda: None
 
 from beets import config as beets_config   # noqa: E402
 

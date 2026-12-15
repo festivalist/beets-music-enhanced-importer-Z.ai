@@ -7,7 +7,7 @@ description: "Plex-/PMS-Fallstricke des musik-Projekts (MusicBrainz-automated). 
 
 Verifizierte Fakten gegen PMS 1.43.6 auf dem Pi (192.168.50.43, Stand
 15.12.2026). Install-/Claim-Ablauf: PI-SETUP.md Phase 5. Offene Stories:
-ToDo.md EPIC 5 (5.4–5.6) und EPIC 14.
+ToDo.md EPIC 5 (5.2–5.4) und EPIC 14.
 
 ## Section-Änderungen per API
 
@@ -47,10 +47,24 @@ ToDo.md EPIC 5 (5.4–5.6) und EPIC 14.
   → Scan in derselben Sekunde; die Musik-Section (Location = Symlink
   `/mnt/music`) reagiert nie (Story 5.5 wontfix — musik stößt den Scan
   selbst an, 5.6). Versteckte Dateien (Dot-Prefix) lösen nirgends aus.
-- musik meldet Plex nur im Ingest (nur bei neuen Item-Ids), asis, Bot
-  und `musik plex`. `cleanup` und Upgrade-/Monitor-Batches sagen Plex
-  nichts (Story 5.6 offen) — das Plan-Scan-Intervall ist damit die
-  Obergrenze, wie lange Plexamp gelöschte/ersetzte Tracks noch zeigt.
+- Seit Story 5.6 (15.12.) läuft alles, was die Bibliothek ändern kann,
+  durch `plex.run_with_sync` und endet in `plex.sync_library(before)`:
+  der CLI-Dispatch (`cli.main`, Menge `_MUTATING`) UND jeder Bot-Job
+  (`bot._run_job` — der Review-Apply des Import-Monitors importiert im
+  Bot-Prozess, ohne CLI; ein Bot-Job ist ein Befehl). EIN Scan, wenn
+  sich die beets-DB während des Befehls geändert hat (Import UND
+  Entfernung) oder einer offen ist, sonst keiner; nie zweimal pro
+  Befehl und DB-Zustand. Ein Scan, der nicht angefordert werden konnte
+  (Wiedergabe lief länger als `scan_defer_max`, Warten per Ctrl+C
+  beendet, HTTP-Fehler, Server weg) oder ein nach der DB-Änderung
+  gestorbener Befehl (auch `cmd_ingest`, egal wer ihn ruft) wird in
+  `<state_dir>/plex-refresh-pending` vermerkt („Ausstehender
+  Plex-Scan") und ohne Warteschleife vom nächsten Befehl nachgeholt.
+  Nach Ctrl+C (Exit 130) wartet der Haken nicht mehr. Der Bot ruft für
+  Nutzermeldungen weiter `refresh_library()` direkt. Obergrenze bleibt
+  der Plan-Scan nur für Änderungen außerhalb von `musik` (fremde
+  Prozesse) — etwa dafür, wie lange Plexamp gelöschte/ersetzte Tracks
+  zeigt.
 - `[Notify] Failed to add watch … (28: No space left on device)` im
   Plex-Log = `fs.inotify.max_user_watches` erschöpft. Zählen:
   `sudo cat /proc/<PMS-PID>/fdinfo/* | grep -c '^inotify wd:'`.

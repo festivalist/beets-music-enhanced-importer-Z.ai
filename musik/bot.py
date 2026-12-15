@@ -904,7 +904,11 @@ def _run_job(job: dict, app, loop) -> None:
 
     if _defer_to_heavy_window(job, app, loop):
         return
-    _execute_job(job, send)
+    # Story 5.6: a job ends like a CLI command — Plex learns what it
+    # changed. The Import-Monitor's review apply imports right here in
+    # this process, without the CLI dispatch; the jobs that refresh on
+    # their own (asis, album, ingest) stay silent in the hook.
+    plex_mod.run_with_sync(_execute_job, job, send)
 
 
 async def _worker(app) -> None:

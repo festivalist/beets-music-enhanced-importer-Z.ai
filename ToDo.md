@@ -685,18 +685,43 @@ drin sein.*
       der Location auf den echten Pfad würde 69.000 gespeicherte
       Plex-Pfade umschreiben (m3u-Fallstrick).
 - [ ] 5.6 [ready-for-agent] **musik benachrichtigt Plex nach jedem
-      ändernden Befehl:** `refresh_library()` rufen heute nur der
-      Ingest (und nur bei neu hinzugekommenen Item-Ids —
-      `_should_plex_refresh` prüft `after - before`), asis, der Bot und
-      `musik plex`. `musik cleanup` (Verschieben nach `_trash`) und die
-      Upgrade-/Monitor-Batches (Dateien ersetzt) sagen Plex nichts —
-      dort räumt bisher allein der Plan-Scan auf. Das Plan-Scan-
-      Intervall ist damit die Obergrenze dafür, wie lange Plexamp
-      gelöschte oder ersetzte Tracks noch zeigt. Fix: Refresh nach jedem
-      Befehl, der Dateien unter der Bibliothek geändert hat (ein
-      zentraler Abschluss im CLI-Dispatch statt einer Aufrufstelle pro
-      Befehl), bei Entfernungen genügt der pfadbezogene Refresh. Danach
-      kann das Intervall hochgesetzt werden (14.3).
+      ändernden Befehl** — **UMGESETZT 2026-12-15** (Smokes grün; die
+      Live-Abnahme auf dem Pi steht aus — erst dann abhaken): vorher
+      fragte nur der Ingest nach (und nur bei neu hinzugekommenen
+      Item-Ids), asis, der Bot und `musik plex`; Löschungen, der
+      Review-Apply des Import-Monitors (läuft im Bot-Prozess, ohne CLI)
+      und ein während Wiedergabe übersprungener Scan blieben am
+      Plan-Scan hängen — die Meldung „wird beim nächsten Ingest
+      nachgeholt" war uneingelöst, sobald der nächste Lauf nichts
+      importierte. Jetzt läuft alles, was die Bibliothek ändern kann,
+      durch `plex.run_with_sync` — der CLI-Dispatch (`import`, `retry`,
+      `apply`, `review`, `dedupe`, `cleanup`, `asis`, `ingest`, `fetch`,
+      `report`, `doctor`) und jeder Bot-Job (`bot._run_job`) — und endet
+      in `plex.sync_library(token_vorher)`: angefragt wird nur bei
+      geänderter beets-DB (Datei-Token statt Item-Ids — Importe UND
+      Löschungen kommen an) oder offenem Scan, nie zweimal pro Befehl
+      und DB-Zustand. Ein Scan, der nicht angefragt werden konnte
+      (Wiedergabe länger als `scan_defer_max`, HTTP-Fehler, Server nicht
+      erreichbar, Warten mit Ctrl+C beendet), oder ein Befehl, der nach
+      einer DB-Änderung starb (auch der Ingest, egal wer ihn ruft), steht
+      in `<state_dir>/plex-refresh-pending` und wird vom nächsten Lauf
+      nachgeholt — **ohne Warteschleife** (ein Lookup, sonst bleibt der
+      Vermerk stehen), damit ein ruhiger Timer-Lauf nie bei laufender
+      Wiedergabe auf dem Ingest-Lock sitzt. Der Exit-Code bleibt der des
+      Befehls; nach Ctrl+C (Exit-Code 130) wird nicht mehr gewartet, und
+      ein Warten wird vorher angesagt. Ein Bot-Job ist ein Befehl:
+      der nächste Job holt einen offenen Scan nach. Abweichungen vom
+      Story-Text: `musik cleanup` räumt nur Quell-Reste im Staging auf
+      (Nicht-Audio-Müll wandert nach `_trash/source-cleanup`) — keine
+      Audiodatei und keine beets-Row ändert sich, es braucht keinen
+      Scan; der pfadbezogene Refresh wurde nicht gebaut (ein
+      Section-Refresh ist nicht-forciert und damit gleich billig); der
+      Bot behält seine direkten `refresh_library()`-Aufrufe, sie tragen
+      die Meldung an den Nutzer. Der Plan-Scan bleibt nur für Änderungen
+      außerhalb von `musik` die Obergrenze. Smokes: smoke_plex_sync
+      (11 Teile), smoke_ingest_perf_gates 9/13/14, smoke_plex_defer
+      3b/4, smoke_ingest_roots (Haken abgekoppelt). Damit ist der Weg
+      frei, das Plan-Scan-Intervall hochzusetzen (14.3).
 - [ ] Offene Testfälle aus PI-SETUP Phase 8 (mobiler Netz-Test, 256-kbps-
       ffprobe-Check)
 - [ ] SCOPE §8 unverändert: retag --apply, Deezer-Plugin, slskd/Soulseek,
@@ -2224,8 +2249,8 @@ eines Kerns. Bei echten Imports blieb der Walk (11:45–11:48: 5 Trigger
 - **Plan-Scan-Intervall in Plex** (heute 15 min, effektiv alle ~20 min;
   gilt für alle Sections): stündlich oder täglich — oder der Nutzer
   stellt es selbst ein (Settings → Library → „Scan my library
-  automatically"; „Update my library automatically" bleibt an). Vor
-  „täglich" Story 5.6 umsetzen.
+  automatically"; „Update my library automatically" bleibt an). Story
+  5.6 ist umgesetzt, „täglich" ist damit machbar.
 - **Story 5.3 — Stray-Datei** `The Fratellis/2008 - Here We Stand/18 Look
   Out Sunshine!.m4a` (kein DB-Row, Plex zeigt sie als Zusatz-Track): per
   `musik cleanup` entfernen oder als Bonus-Track importieren?
