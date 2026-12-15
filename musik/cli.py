@@ -246,12 +246,12 @@ def _run(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
 
+    from .paths import CONFIG_FILE
+
+    # one path answers "is musik set up?" — the file every reader uses
     if args.cmd != "setup" and not (
         args.cmd == "fetch" and args.self_test
-    ) and not os.path.isfile(
-        os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                     "config.yaml")
-    ):
+    ) and not os.path.isfile(CONFIG_FILE):
         print("no config.yaml found — run the setup wizard first:")
         print("  python musik.py setup")
         return 1
