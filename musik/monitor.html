@@ -286,20 +286,26 @@
         }
         const d = upgDetail;
         const batches = (d && d.batches) || [];
-        const queued = batches.filter(b => b.status === "queued");
         const kept = (d && d.candidates || []).filter(c => c.decision === "keep");
         const keptRows = kept.slice(0, 40).map(upgTrackRow).join("");
         const keptMore = kept.length > 40
             ? `<div class="mon-item mon-mut">… ${kept.length - 40} weitere</div>` : "";
+        // Nutzerrückmeldung 16.12.: NICHT abgeschlossene Batches gehören
+        // stets nach oben (auch ingest-pending/error/partial — genau die
+        // warten auf einen Klick), nur `done` landet unter „Frühere
+        // Batches". Dessen Aufklapp-Zustand muss den 5-s-Poll überleben
+        // (id="upgdone" + upgOpen), sonst schließt sich die Sektion beim
+        // Re-Render nach 1–2 s von selbst.
+        const open = batches.filter(b => b.status !== "done");
+        const done = batches.filter(b => b.status === "done");
         const body = d
-            ? (queued.length
-                ? queued.map(upgBatchHtml).join("") +
-                  (batches.some(b => b.status !== "queued")
-                    ? `<details style="margin-top:6px"><summary class="mon-mut" style="cursor:pointer">Frühere Batches (${batches.length - queued.length})</summary>` +
-                      batches.filter(b => b.status !== "queued").map(upgBatchHtml).join("") + `</details>`
-                    : "")
-                : batches.map(upgBatchHtml).join("") +
-                  `<div class="mon-item mon-mut">keine offenen Batches — nach einem Rescan erscheinen neue</div>`)
+            ? (open.length
+                ? open.map(upgBatchHtml).join("")
+                : `<div class="mon-item mon-mut">keine offenen Batches — nach einem Rescan erscheinen neue</div>`) +
+              (done.length
+                ? `<details id="upgdone" style="margin-top:6px"${upgOpen.has("upgdone") ? " open" : ""}><summary class="mon-mut" style="cursor:pointer">Frühere Batches (${done.length} abgeschlossen)</summary>` +
+                  done.map(upgBatchHtml).join("") + `</details>`
+                : "")
             : `<div class="mon-item mon-mut">lädt Kandidaten …</div>`;
         const keptBox = kept.length
             ? `<details id="upgkept" style="margin-top:6px"${upgOpen.has("upgkept") ? " open" : ""}><summary class="mon-mut" style="cursor:pointer">Behalten: ${kept.length} Track(s) — nicht nachladen</summary>${keptRows}${keptMore}</details>` : "";
@@ -482,7 +488,7 @@
             }));
         // Offen-Zustand der Upgrade-Track-Listen über Poll-Re-Renders retten
         // (Key = Batch-Id via data-upgid, nicht die DOM-Id mit Prefix)
-        box.querySelectorAll("details[id^='upgdet'], details#upgkept").forEach(d =>
+        box.querySelectorAll("details[id^='upgdet'], details#upgkept, details#upgdone").forEach(d =>
             d.addEventListener("toggle", () => {
                 const key = d.dataset.upgid || d.id;
                 if (d.open) upgOpen.add(key);

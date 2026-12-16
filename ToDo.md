@@ -2246,6 +2246,16 @@ Batch" steht noch aus (Nutzer-Playback-Beobachtung beim nächsten
       ⏸️ Pause → ~30 s warten (Monitor zeigt „Endpoint nicht
       erreichbar" — normal) → ▶️ Fortsetzen → Batch läuft weiter,
       Ergebnis-Check bei den Bot-Jobs.
+      **Nachbesserung aus der ersten Nutzung (16.12.):** (1) Batches,
+      die nicht komplett durchgelaufen sind, stehen JEDERZEIT oben —
+      die alte Partitionierung nahm nur `queued` nach oben, sodass
+      ingest-pending-Batches (b009/b013!) unter „Frühere Batches"
+      verschwanden; jetzt: alles Nicht-`done` oben, nur Abgeschlossenes
+      in „Frühere Batches (N abgeschlossen)". (2) Die Sektion klappte
+      sich nach 1–2 s von selbst zu — der 5-s-Poll baute die Seite
+      neu, ohne den Aufklapp-Zustand zu kennen; jetzt persistiert er
+      über `upgOpen` (dasselbe Muster wie die Track-Listen).
+      Marker-Check im Smoke erweitert (upgdone).
 
 ## EPIC 14 — Performance-Audit Pi (nach 13.5–13.7, Baseline messen)
 

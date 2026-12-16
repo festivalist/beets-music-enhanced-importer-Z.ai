@@ -282,7 +282,7 @@ def main() -> int:
                 page = r.read().decode("utf-8")
                 assert r.status == 200
             for marker in ("data-upgpause", "Fortsetzen",
-                           "bot_restart", "upgSigOf"):
+                           "bot_restart", "upgSigOf", "upgdone"):
                 assert marker in page, marker
         finally:
             srv.shutdown()

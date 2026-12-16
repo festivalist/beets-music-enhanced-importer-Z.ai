@@ -973,7 +973,12 @@ erst nach dem Batch drankommen. Der Boot heilt den Zombie via
 das ist zugleich die Live-Abnahme des Story-13.4-Szenarios, komplett
 ohne Terminal), der Monitor zeigt den Batch dann mit ▶️ Fortsetzen;
 der Tab refresht Batch-Statusse per Signatur-Vergleich auch OHNE
-neuen Upgrade-Scan.
+neuen Upgrade-Scan. Nicht abgeschlossene Batches (queued/running/
+ingest-pending/partial/error) stehen **immer oben**, nur `done` landet
+in „Frühere Batches (N abgeschlossen)" — deren Aufklapp-Zustand
+überlebt den 5-s-Poll (Nutzerrückmeldung 16.12.: vorher rutschten
+wartende Batches nach unten und die Sektion schloss sich beim
+Re-Render selbst).
 Je Track „🔇 Behalten" nimmt ihn aus allen Batches (Entscheidungen
 überleben Rescans); Mehrfach-Treffer werden als `dup_risk` gemeldet.
 Grundlage: datierter Scope-Change 2026-11-18 in SCOPE.md. Das
