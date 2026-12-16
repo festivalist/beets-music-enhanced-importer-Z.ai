@@ -2151,8 +2151,14 @@ Batch" steht noch aus (Nutzer-Playback-Beobachtung beim nächsten
       Abnahme: Batch laufen lassen, `systemctl restart musik-bot` während
       der Ausführung → Batch danach wieder anstoßbar ohne Handgriff.
 
-- [ ] 13.5 [ready-for-agent] **Watchlist-Re-Match nur bei Änderung** —
-      Befund 15.12. (Nutzer: „wieso hängt der ingest"): der Ingest wirkt
+- [x] 13.5 [ready-for-agent] **Watchlist-Re-Match nur bei Änderung** —
+      BEREITS ERLEDIGT (Checkbox nachgezogen 16.12.): implementiert in
+      76ce31a + 4c745a6, seit 14.5 (630e472, Pi-live 15.12.) entscheidet
+      das Gate am DB-Datei-Token (`prev.lib_token` =
+      `library_token()` mtime+size) plus Watchlist-Gleichstand
+      (`matched`/Einträge) — Re-Match nur bei neuem Bibliotheksstand
+      oder neuer Watchlist; „nichts importiert"-Zyklausen skippen.
+      Originalem Befund 15.12. (Nutzer: „wieso hängt der ingest"): der Ingest wirkt
       „permanent beschäftigt", weil jeder 15-Min-Zyklus ALLE
       Watchlist-Playlists (~970 Tracks in 6 Playlists) komplett neu gegen
       die Bibliothek matcht, obwohl der eigentliche Import längst durch
