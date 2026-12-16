@@ -374,13 +374,19 @@ assert os.path.basename(pl_dir) in by_id     # spotify fallback with oEmbed
 assert os.path.basename(alb_dir) not in by_id  # album link: no plan
 print("8) ingest collects fetch playlist plans (albums excluded) OK")
 
-# run_fetch refuses resume with multiple inputs
+# run_fetch refuses resume with multiple inputs — the REAL run_fetch, with
+# the toolchain reported present: its tools check comes before the guard,
+# and CI has no ffmpeg (the suite's only red smoke left on 15.12.2026)
+saved_tools = F.tool_versions
+F.tool_versions = lambda: {"spotdl": "x", "somedl": "x", "ffmpeg": "x"}
 try:
     real_run_fetch(["https://open.spotify.com/playlist/x",
                     "https://youtu.be/x"], resume_dir=job_dir)
     raise SystemExit("resume with 2 inputs must fail")
 except ValueError:
     print("9) resume_dir+multi-input guard OK")
+finally:
+    F.tool_versions = saved_tools
 
 # --------------------------------------- 10) repath (Story 2.8b)
 lib_dir2 = os.path.join(tmp, "lib2")
