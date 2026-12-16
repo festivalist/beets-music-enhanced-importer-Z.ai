@@ -20,10 +20,11 @@ setzen, während der Bot stoppt). Bot, ingest-Timer und Snapshots
 (daily/weekly) laufen normal.
 
 **Sonstiger Betriebsstand 16.12.:**
-- CI: `smokes` grün (seit cf230c4); `install`-Job auf `--core-only`
-  umgestellt (Nutzer-Entscheid 16.12.: Runner validieren
-  detect/base/musik inkl. der Post-Steps — plex/musicgrabber/samba
-  scheitern auf Runnern konstruktiv → Dell-Tag 8.8, s. dort).
+- CI: komplett grün — `smokes` (seit cf230c4) + `install` auf
+  `--core-only` umgestellt und grün seit 442e347 (Nutzer-Entscheid
+  16.12.: Runner validieren detect/base/musik inkl. der Post-Steps —
+  plex/musicgrabber/samba scheitern auf Runnern konstruktiv → Dell-Tag
+  8.8, s. dort).
 - **14.9-Frist:** Plex-DB-Backup auf dem Pi nur bis ~22.12. aufheben,
   danach Löschen (Story 14.9 unten).
 - Kleine Betriebs-Reste ohne eigene Story: TBM-Playlist 2 unmatched
