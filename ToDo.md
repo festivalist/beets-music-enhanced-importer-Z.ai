@@ -2305,9 +2305,20 @@ DB-Stichproben):**
      fahren — fetchart skipped Alben mit Art selbst; aber 1 toter
      artpath muss vorher weg), lastgenre ohne Query (Plugin füllt nur
      leere, ohne -f).
-  3. **Lock-Kollision:** der 50-min-Backfill schrieb NICHTS — Commit
-     scheiterte an `database is locked`, weil parallel Upgrade-Batch
-     b013 lief. Story-Kandidat: `doctor --fix` soll das ingest.lock
+  3. **Lock-Kollision (zweifach bestätigt):** Backfill schrieb NICHTS —
+     Commit scheiterte an `database is locked`, erst parallel zu
+     Upgrade-Batch b013 (07:46-12:34, Import-Phase ~3,5 h; py-spy-Stack
+     bewies legitime Arbeit in cmd_asis/fill_empty_original_years),
+     dann parallel zum Ingest-Timer. **NEU 16.12.: die DB läuft im
+     rollback-journal-Modus (`pragma journal_mode` = `delete`, KEIN
+     WAL)** — library_token()s `-wal`-Suffix ist eine totes Relikt; im
+     delete-Modus blockiert jeder offene Leser den Schreiber. Story-
+     Kandidaten: (a) WAL umschalten (einmalig, `pragma
+     journal_mode=wal` — Dauerheilung für Lock-Kollisionen inkl.
+     b002-Klassiker), (b) doctor --fix nimmt ingest.lock, (c) Backfill
+     als Retry-Schleife (läuft jetzt: /tmp/backfill_retry.sh auf dem
+     Pi, lastgenre/fetchart ohne Query, 20 Versuche à 4 min Pause,
+     Log /tmp/backfill.log). Story-Kandidat: `doctor --fix` soll das ingest.lock
      nehmen (oder bei belegtem Lock abbrechen statt ins Leere zu
      schreiben); Backfill-Erfolg über Probe-Zahlen verifizieren
      (genre_probe: empty_genre/artpath_null vor/nach).
