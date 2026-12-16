@@ -908,6 +908,54 @@ drin sein.*
       busy→Skip-Zeile/Exit 0, echtes flock auf Linux/CI, Installer-
       Verdrahtung) lokal grün. PI-SETUP 9.6 dokumentiert Verhalten und
       den Zwei-Zeiler-Rollout auf dem bestehenden Pi.
+- [ ] 5.11 [ready-for-agent] **Review-Apply bucht einen Abbruch als
+      „angewandt"** — Befund 16.12.: Override auf Korn „2002 -
+      Untouchables" (gültige MBID d8bb2b08…, alle 14 .wma ungetaggt)
+      scheiterte am 15.12. 08:52 im Forced-Pfad an einem
+      MusicBrainz-Hickser („forced id … not among candidates",
+      session.py:700-705), Unit flog zurück an `review` — aber
+      review.py:248 zählt `applied += 1` unabhängig vom Outcome-Status,
+      und Job-/Spool-Summary meldeten „📋 Review … 1 angewandt"
+      (spool.py:177). Aus Nutzer-/Agenten-Sicht war die Entscheidung
+      damit „erledigt", während die Unit weiter in der Review-Queue
+      stand. Fix: `applied` nur bei End-Status erhöhen
+      (asis/review-apply/duplicate/ignored/unmatched); ein Zurückfallen
+      nach review/unmatched wird als eigene Kategorie berichtet
+      („zurückgestellt: <Grund>") — in Job-Summary UND Monitor-Feedback.
+      Akzeptanz: ein Override, der nach review zurückfällt, erzeugt nie
+      wieder ein „angewandt".
+- [ ] 5.12 [ready-for-agent] **„As-is"-Klick auf tag-unvollständige
+      Units wird still verschluckt** — Befund 16.12.: „As-is (eigene
+      Tags)" auf 0000- (album=''), Real Rarities (alle Titel leer) und
+      Laika Come Home (3 Dateien ohne Titel) importiert NICHTS:
+      `cmd_asis` wählt nur tag-complete Units (asis.py:359-367,
+      scan.py:190-220), die Units bleiben mit altem Zeitstempel in der
+      Review-Queue, der Job endet als error mit ⚠️ „Status jetzt
+      „review"" (asis.py:301) — sichtbar nur in der sitzungsgebundenen
+      Auftragliste; die Spool-Zeile verfällt nach 5 Zyklen
+      (spool.py:161). Der Nutzer klickt erneut, dieselbe Schleife
+      (3 asis-Jobs am 14./15.12. für dieselben Units). Fix: das
+      Scheitern muss an der Unit hängen und im Monitor sichtbar sein —
+      z. B. `unit['last_action'] = {"action": "asis", "ts": …,
+      "result": "abgelehnt: Titel fehlt in 11.mp3"}`, gerendert in der
+      Review-Queue; alternativ/zusätzlich Button-Zustand aus den
+      Snapshot-Unit-Daten vorab deaktivieren. Akzeptanz: kein stiller
+      Klick mehr; jede abgelehnte Entscheidung ist mit Grund an der
+      Unit lesbar.
+- [ ] 5.13 [ready-for-agent] **Monitor-Kopf: „N Unit(s)" ist
+      Pool-Gesamt, nicht offen** — Befund 16.12.: `headHtml` zeigt
+      `sum(counts.values())` (bot_http.py:143) über ALLE Statusse —
+      5704 = 2858 asis + 1758 auto + 1077 duplicate + 6 review +
+      3 review-apply + 2 unmatched. Die Zahl schrumpft nie und wirkt
+      zusammen mit „Ingest läuft" (Lock-Probe) und eingefrorener
+      „letzte Änderung" den ganzen Tag wie ein hängender Ingest, obwohl
+      der Lauf arbeitet (16.12.: pending 31→3, +32 asis-Imports,
+      14:29 [unknown] importiert). Fix: Kopf trennt „offen: X
+      (review/unmatched/pending/network)" von „Pool: Y (davon erledigt
+      Z)"; „letzte Änderung" ggf. um aktuelles Phase-Heartbeat
+      (ingest-current.json) ergänzen. Akzeptanz: während eines normalen
+      Laufs zeigt der Kopf Fortschritt in den offenen Units statt der
+      Pool-Gesamtzahl.
 - [ ] Offene Testfälle aus PI-SETUP Phase 8 (mobiler Netz-Test, 256-kbps-
       ffprobe-Check)
 - [ ] SCOPE §8 unverändert: retag --apply, Deezer-Plugin, slskd/Soulseek,
