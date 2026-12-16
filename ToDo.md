@@ -599,10 +599,17 @@ drin sein.*
       Blocker, tier-3-Distanz, tier-3-Kontradiktion/Nutzer-Regel,
       network-statt-unmatched, forced-id-Miss). Die Suite ist netzfrei
       und bibliotheksfrei — gleicher Lauf auf dem Pi möglich.
-- [ ] 6.7/6.8 später: smoke_gapfill (Temp-Beets-DB für _prepare_units),
-      engine↔review/report + fetch↔playlists entflechten, gapfill-Modul,
-      beatport-Rename, Decider-Konstanten nach oben, systemd-Template,
-      install.ps1 --library, Sprachregel CLI/Bot
+- [ ] 6.7/6.8 später (Befund-Update 16.12.2026: Großteil obsolet —
+      engine↔review/report-Kopplung existiert nicht mehr (engine importiert
+      weder review noch report; review/interactive laden engine lazy);
+      fetch↔playlists ist inzwischen lazy + einseitig; Decider-Logik sitzt
+      als eigene Entscheidungsschicht in session.py mit Konstanten am
+      Modul-Kopf; systemd-Template lebt in install.d/60-musik.sh inkl.
+      TimeoutStopSec=300 (Story 13.4); beatport-Token-Pflege ist eigenes
+      Modul musik/beatport.py): verbleibend —
+      (a) smoke_gapfill: Test für fetch.prepare_units (Gap-fill-Pass) mit
+      Temp-beets-DB, (b) install.ps1 --library (Parität zu install.sh,
+      das den Flag schon hat); Sprachregel CLI/Bot nur bei Gelegenheit.
 - [x] 6.9 IndexError im Pi-Ingest — **Befund 2026-10-16**: Unit „0773.
       G. Love & Special Sauce - G. Love & Special Sauce [1994]" (1001-
       Kollektion, `_incoming/windows`) hängt mit Status `error` und
