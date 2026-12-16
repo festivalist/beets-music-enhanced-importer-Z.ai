@@ -813,9 +813,10 @@ drin sein.*
       Tages-/Wochen-Snapshots rotieren von selbst (7 Tage / 4 Wochen);
       der Nutzer hat am 16.12. die beiden rotier-never
       `Musik-pre-import-20261210-*` per `btrfs subvolume delete`
-      löschen lassen. Der RO-Snapshot `Musik-2026-12-03-manual-ro`
-      bleibt unberührt, `Musik-pre-import-20261215-210139` (exklusiv
-      120 KiB) bleibt bestehen.
+      löschen lassen; auf Nachfrage auch
+      `Musik-pre-import-20261215-210139` (exklusiv 120 KiB, vollständig
+      von Daily-20261215/Weekly-20261213 gedeckt). Der RO-Snapshot
+      `Musik-2026-12-03-manual-ro` bleibt unberührt.
 - [x] 5.9 [ready-for-agent] **Bot läuft nach einem Pull mit gemischtem
       Code** — der Bot importiert viele Module erst bei Gebrauch. Vier
       Pulls am 15.12. (20:45–21:34) ohne Neustart, weil die Queue nie
