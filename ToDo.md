@@ -1,34 +1,45 @@
 # ToDo — offene Punkte & Story-Backlog
 
-*Stand 2026-11-16.* **Live:** EPIC 9 (Import-Monitor) komplett, EPIC 11
-(Dependency-Updates) komplett, 10.9+10.10 heute deployed (f702a88:
-Serienordner-Reparatur + Spool-Retry), 1.3-Abnahme 5/5 Zeilen ✓,
-Bibliothek ~25,6k Items, Review-Queue 1 Unit (Heretics — Forced-Apply-
-Fallback-Fall aus 9.11). **16.11. nm.: Code-Health-Sweep 6.3/6.4/6.6 +
-6.5-Mikropunkte komplett** (fb104a1/586037e/cf2da90 + CI-Nachreichungen
-7d03542/fc77271/1bc4c2d/d1b24ea/82c1c24 — Zyklus session↔asis aufgelöst,
-14 Library-Factories→1, STATUSES-Guard, Smokes-Suite in CI: **smokes-Job
-grün auf ubuntu-24.04/x64**, Win 27/27, Pi 26/27 (nur 10.4-Quirk), Pi auf
-82c1c24 deployed + Bot-Restart 14:2x). **CI-Smokes funden dabei 2 echte
-Produktionsbugs:** (1) `_config_data()` crashte ohne config.yaml (frischer
-Checkout/CI) → jetzt configless-tolerant (CLI-Gate bleibt, d1b24ea);
-(2) Album-Progress-Throttle init `last_note=[0.0]` vs. time.monotonic()
-= Uptime — auf frisch gebooteten Maschinen (<60 s) wurde die erste
-Progress-Zeile lautlos verworfen → Start bei -60 (82c1c24); dazu
-playlists._youtube_order mit toten fetch-Privatnamen (fc77271). **Echt offen:** 7.7 Alt-Kollektion (wartet auf „los"),
-8.8 Dell-Tag vertagt — **Dell-Fakten 16.11.: Dell OptiPlex =
-192.168.50.171, Ubuntu Server 24.04.5 (Immich/Mealie/Audiobookshelf),
-Musik-Tool läuft WEITER auf dem Pi mit Plex; Wunsch: beide Maschinen
-Ubuntu-Server-kompatibel halten → 8.8-Ziel-OS wäre Ubuntu-Pfad, kein
-OMV/Debian)**, 6.7/6.8 (bewusst später), optional 2.6/3.3,
-Nutzer-Seite: PI-SETUP-Phase-8-Testfälle (KK-256er-Re-Sync: ✓ erledigt
-16.11. — Playlist abgenommen + 17 128k-Tracks auf ≥250k/FLAC ersetzt).
-**Passiv laufend:** 3.1/3.2-Refresh-Verifikation, 4.5.4-Echtlauf-Abnahme
-beim nächsten Link, Spool-Retry-Echtlauf beim nächsten Monitor-Klick.
-Erledigt und entfernt: .nfo/.txt-Anreicherung bei fehlendem Match
-(umgesetzt mit commit 2faed82) und beets-Abweichungsanalyse
-(BEETS-DEVIATION.md, 2026-09-17). Die beiden restlichen Alt-Items sind
-als Stories 4.1/4.3 weitergeführt.*
+*Stand 2026-12-16 — Übergabestand für einen neuen Agenten. Der
+Agent-Kontext lebt jetzt komplett im git: AGENTS.md (Doktrin,
+Telegram-Hinweise), `.agents/skills/`, `docs/agents/`, PI-SETUP, SCOPE
+und diese Datei. Ältere Detail-Historie steht in den Story-Einträgen
+unten.*
+
+**Deploy-Stand Pi (192.168.50.43, ArgonEON; geprüft 16.12.):** Checkout
+auf `ece2c9b` — **5.9 (Bot-Selbst-Restart bei geändertem Code) und 5.10
+(Ingest-Timer-Wrapper) sind committed/gepusht, aber NOCH NICHT auf dem
+Pi deployt** (`/usr/local/bin/musik-ingest-timer` fehlt; Unit nutzt noch
+rohes `flock -n`). Rollout-Rezepte: PI-SETUP 5.7d (Pull + geordneter
+Bot-Restart bei leerer Queue) und 9.6 (Timer-Zwei-Zeiler). Achtung: der
+dort LAUFENDE Bot ist Alt-Code ohne Selbst-Restart-Guard — Deploy
+manuell ausführen, nicht auf den Guard verlassen, solange 5.9 nicht
+draußen ist. Bot, ingest-Timer und Snapshots (daily/weekly) laufen
+normal.
+
+**Sonstiger Betriebsstand 16.12.:**
+- CI: `smokes` grün (seit cf230c4); **`install`-Job weiter rot** — der
+  Installer zieht Module musicgrabber+plex, Nutzer-Entscheid ausstehend.
+- **14.9-Frist:** Plex-DB-Backup auf dem Pi nur bis ~22.12. aufheben,
+  danach Löschen (Story 14.9 unten).
+- Kleine Betriebs-Reste ohne eigene Story: TBM-Playlist 2 unmatched
+  Tracks (Nutzer-Wunsch: MB-Voll-Retitle); Mothers-Genre „Other"
+  (doctor --fix-Kandidat, s. EPIC-9-Eintrag).
+- Zugangsdaten (Pi-SSH, Plex-Token, Discogs/Beatport-Tokens, Cookies)
+  bewusst NICHT im Repo — Übergabe erfolgt durch den Nutzer persönlich;
+  Neuanlage ist in PI-SETUP dokumentiert (inkl. Discogs-user_token-
+  Gotcha, PI-SETUP f79a7f1).
+
+**Harte Regeln für jeden neuen Agenten (Details: AGENTS.md + Skill
+musik-dev-prinzipien):**
+1. Löschverbot im Bibliotheks-Root `/mnt/music` — nie `rm -rf`/`rmtree`
+   außerhalb `_incoming/`/`_trash/`; Aufräumen nur via `musik cleanup`
+   oder Quarantäne-Move nach `musik guard <pfad>` Exit 0 (Vorfall 7.7).
+2. Staging-Regel: externe Beschaffung schreibt nur nach `_incoming/`.
+3. Batch-Integritäts-Gate: nach jedem Import-/Aufräum-Batch
+   `musik doctor --quick`; bei der ersten toten Row stoppen.
+4. btrfs-Snapshot vor Massen-Eingriffen (`sudo musik-fs-snapshot
+   pre-import`).
 
 ## EPIC 4 — Review-Friktion senken (parallel, unabhängig von MusicGrabber)
 
