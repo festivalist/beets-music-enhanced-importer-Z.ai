@@ -1,9 +1,11 @@
 # Tests install.sh on clean Ubuntu VMs — x64 and arm64 (arm64 matches the
-# Raspberry Pi target). Validates the whole Linux install path: apt tools,
-# venv, pip deps (spotdl/somedl), Deno, setup wizard (non-interactive),
-# fetch self-test. The netzfreie smoke suite (Story 6.6) runs in its own
-# `smokes` job so it stays green while the install chain waits on the
-# deliberately-open plex/musicgrabber modules (Dell box).
+# Raspberry Pi target). CI runs --core-only (detect/base/musik: apt tools,
+# venv, pip deps (spotdl/somedl), Deno, setup wizard non-interactive,
+# fetch self-test) — Nutzer-Entscheid 16.12.2026: die Optional-Module
+# plex/musicgrabber/samba scheitern auf Runnern konstruktiv (2,6-GB-Pull,
+# Web-UI-Probe, SMB auf VM) und werden auf echter Hardware beim Dell-Tag
+# (Story 8.8) validiert. The netzfreie smoke suite (Story 6.6) runs in its
+# own `smokes` job.
 name: linux-install-test
 
 on:
@@ -19,10 +21,8 @@ on:
   workflow_dispatch:
 
 jobs:
-  # Story 6.6: the netzfreie smoke suite in its OWN job — the install
-  # chain currently ends non-zero on the deliberately-open modules
-  # (plex/musicgrabber, awaiting the Dell box), which would keep the
-  # suite step below from ever running.
+  # Story 6.6: the netzfreie smoke suite in its OWN job — independent of
+  # the install matrix (eigener Python-Pin, keine install.sh-Abhängigkeit).
   smokes:
     runs-on: ubuntu-latest
     steps:
@@ -74,7 +74,11 @@ jobs:
       - name: Run install.sh
         run: |
           set -o pipefail
-          if bash install.sh --no-systemd --library "$HOME/Music" 2>&1 | tee install.log; then
+          # --core-only (Nutzer-Entscheid 16.12.2026): Runner validieren
+          # detect/base/musik inkl. der Post-Steps darunter; die
+          # Optional-Module (plex/musicgrabber/samba/…) enden dort sonst
+          # non-zero und würden diese Steps als toten Code nie erreichen.
+          if bash install.sh --core-only --no-systemd --library "$HOME/Music" 2>&1 | tee install.log; then
             exit 0
           fi
           # surface the log tail as error annotations (readable via the

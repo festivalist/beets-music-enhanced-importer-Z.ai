@@ -20,8 +20,10 @@ setzen, während der Bot stoppt). Bot, ingest-Timer und Snapshots
 (daily/weekly) laufen normal.
 
 **Sonstiger Betriebsstand 16.12.:**
-- CI: `smokes` grün (seit cf230c4); **`install`-Job weiter rot** — der
-  Installer zieht Module musicgrabber+plex, Nutzer-Entscheid ausstehend.
+- CI: `smokes` grün (seit cf230c4); `install`-Job auf `--core-only`
+  umgestellt (Nutzer-Entscheid 16.12.: Runner validieren
+  detect/base/musik inkl. der Post-Steps — plex/musicgrabber/samba
+  scheitern auf Runnern konstruktiv → Dell-Tag 8.8, s. dort).
 - **14.9-Frist:** Plex-DB-Backup auf dem Pi nur bis ~22.12. aufheben,
   danach Löschen (Story 14.9 unten).
 - Kleine Betriebs-Reste ohne eigene Story: TBM-Playlist 2 unmatched
@@ -1155,6 +1157,11 @@ dann 7.4→7.5→7.6 an einem Abend. Rollback bis 7.6: Pi 5 unangetastet.
       unbekannt (ED25519-Hostkey erfasst), (d) Plex-Rolle: bleibt
       erstmal auf dem Pi, (e) 7.7-Timing offen. Story bleibt vertagt/
       grilling-ready bis der Nutzer die Migration anstoßen will.]**
+      **CI-Fund 16.12.** (install-Job, seither `--core-only`): das
+      Plex-Modul scheitert am Repo-Weg auf ubuntu-latest („plexmediaserver-
+      Installation fehlgeschlagen") — vor einem 8.8-Start das Modul gegen
+      Ubuntu 24.04 härtetesten (der Plan-B-.deb-Weg greift nur bei
+      SHA1/Sequoia, QEMU-Matrix hat bislang nur Debian-Pfade gesehen).
       Ursprüngliche Offen-Liste: (a) Dell-Hardware konkret (Modell/RAM/Disk-Layout,
       Btrfs-Array-Form), (b) Ziel-OS (Installer-Matrix: Debian-Pfad,
       OMV nur Debian), (c) neue IP/Hostname, (d) **Plex-Rolle — die
