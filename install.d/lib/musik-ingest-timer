@@ -1,0 +1,35 @@
+#!/bin/sh
+# musik-ingest-timer — ExecStart-Wrapper für musik-ingest.service (Story 5.10).
+#
+# Ohne Wrapper meldete der 15-min-Ingest-Timer „failed", wenn nur das
+# Ingest-Lock belegt war (der Bot-Job hält dasselbe Lock) — der vorgesehene
+# Skip sah aus wie ein Defekt und übertönte echte Fehler (16.12.2026:
+# 05:00/05:15/05:30 während Batch b011).
+#
+# flock -n -E 75: belegtes Lock → Exit 75 (EX_TEMPFAIL) → eine Journal-Zeile
+# + Exit 0, die Unit bleibt clean/active. Jeder andere Exit-Code (echter
+# Ingest-Fehler, flock-Fehler wie fehlendes Lock-Verzeichnis) bleibt
+# unverändert stehen → „failed". Randfall, bewusst akzeptiert: würde der
+# Ingest selbst mit genau 75 enden, sähe das wie ein Skip aus — musik.py
+# nutzt 75 nirgends als Exit-Code.
+#
+# MUSIK_FLOCK override für den Smoke (Git Bash hat kein flock; gleiche
+# Masche wie MUSIK_BTRFS in install.d/lib/musik-fs-snapshot).
+set -u
+
+FLOCK_BIN="${MUSIK_FLOCK:-/usr/bin/flock}"
+
+if [ "$#" -lt 2 ]; then
+    echo "usage: musik-ingest-timer <lockfile> <command> [args...]" >&2
+    exit 2
+fi
+lock="$1"
+shift
+
+"$FLOCK_BIN" -n -E 75 "$lock" "$@"
+rc=$?
+if [ "$rc" -eq 75 ]; then
+    echo "ingest: Lock belegt — Bot-Job läuft, Lauf übersprungen (skip statt failed)"
+    exit 0
+fi
+exit "$rc"

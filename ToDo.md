@@ -825,7 +825,7 @@ drin sein.*
       und nimmt den Job danach wieder an. Akzeptanz: ein Pull bei
       laufender Queue führt nie zu Misch-Code; ein Job geht dabei nicht
       verloren. Smoke mit angefasster `.py` zwischen zwei Jobs.
-- [ ] 5.10 [ready-for-agent] **Ingest-Timer meldet „failed", wenn das
+- [x] 5.10 [ready-for-agent] **Ingest-Timer meldet „failed", wenn das
       Ingest-Lock belegt ist** — `ExecStart` der Unit ist `flock -n …
       musik.py ingest`; bei belegtem Lock endet `flock` mit Exit 1 und
       die Unit steht auf `failed` (16.12. 05:00/05:15/05:30 während
@@ -837,6 +837,16 @@ drin sein.*
       Exit-Code bleibt erhalten. Akzeptanz: während ein Batch läuft,
       bleibt die Unit aktiv bzw. clean; ein echter Fehler (Exit ≠ 0 ≠
       75) steht weiter auf failed. Smoke für den Wrapper.
+      **UMGESETZT 2026-12-16:** Wrapper `install.d/lib/musik-ingest-timer`
+      (im Repo wie `musik-fs-snapshot`; = `flock -n -E 75` + Skip-Zeile
+      mit Exit 0, jeder andere Exit-Code durchgereicht; `MUSIK_FLOCK`-
+      Override für den Smoke, gleiche Masche wie `MUSIK_BTRFS`).
+      `install.sh` installiert ihn nach `/usr/local/bin/musik-ingest-timer`
+      und verdrahtet die ExecStart der Unit um. Smoke
+      `smoke_ingest_lock_skip` (6 Fälle: Usage, frei+ok, echt failed,
+      busy→Skip-Zeile/Exit 0, echtes flock auf Linux/CI, Installer-
+      Verdrahtung) lokal grün. PI-SETUP 9.6 dokumentiert Verhalten und
+      den Zwei-Zeiler-Rollout auf dem bestehenden Pi.
 - [ ] Offene Testfälle aus PI-SETUP Phase 8 (mobiler Netz-Test, 256-kbps-
       ffprobe-Check)
 - [ ] SCOPE §8 unverändert: retag --apply, Deezer-Plugin, slskd/Soulseek,

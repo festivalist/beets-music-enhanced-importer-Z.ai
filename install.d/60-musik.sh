@@ -148,7 +148,12 @@ EOF
     step "Installing ingest timer (musik-ingest: MusicGrabber staging -> beets -> Plex)"
     # flock -n: skip if a previous run still holds the lock (long imports);
     # the bot does not take this lock — a rare collision errors one side,
-    # the timer simply retries 15 minutes later.
+    # the timer simply retries 15 minutes later. The wrapper (Story 5.10)
+    # turns that designed skip from a red „failed" into one journal line
+    # with exit 0; every real failure keeps failing the unit.
+    SCRIPT_SRC="$INSTALLER_PROJECT_DIR/install.d/lib/musik-ingest-timer"
+    [[ -f "$SCRIPT_SRC" ]] || finish fail "install.d/lib/musik-ingest-timer fehlt im Repo"
+    sudocmd install -m 0755 "$SCRIPT_SRC" /usr/local/bin/musik-ingest-timer
     sudocmd tee /etc/systemd/system/musik-ingest.service >/dev/null <<EOF
 [Unit]
 Description=musik ingest (MusicGrabber staging -> beets -> Plex)
@@ -158,7 +163,7 @@ After=network-online.target
 Type=oneshot
 User=$RUN_USER
 WorkingDirectory=$PROJECT_DIR
-ExecStart=/usr/bin/flock -n $PROJECT_DIR/state/ingest.lock $PROJECT_DIR/.venv/bin/python -u musik.py ingest
+ExecStart=/usr/local/bin/musik-ingest-timer $PROJECT_DIR/state/ingest.lock $PROJECT_DIR/.venv/bin/python -u musik.py ingest
 EOF
     sudocmd tee /etc/systemd/system/musik-ingest.timer >/dev/null <<EOF
 [Unit]

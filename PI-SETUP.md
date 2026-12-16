@@ -1016,6 +1016,23 @@ Pi) `systemctl is-active musik-ingest.timer` prüfen — bei `inactive`:
 `list-timers`/`NextElapseUSecRealtime` transient `-`/leer — erst nach
 Service-Ende prüfen; gesund = `NextElapseUSecRealtime` auf die nächste
 15-min-Marke gesetzt und `LastTriggerUSec` wandert mit.
+**Seit 2026-12-16 (Story 5.10): „Lock belegt" ist kein `failed` mehr.** Der
+Service läuft über den Wrapper `/usr/local/bin/musik-ingest-timer`
+(aus `install.d/lib/`, installiert vom `install.sh`), der `flock -n -E 75`
+setzt: Exit 75 — das Lock hält gerade ein Bot-Job, der Lauf ist schlicht
+überflüssig — wird zu einer Journal-Zeile
+`ingest: Lock belegt — Bot-Job läuft, Lauf übersprungen (skip statt failed)`
+mit Exit 0, die Unit bleibt clean. Jeder andere Exit-Code (echter
+Ingest-Fehler, flock-Fehler) steht weiter auf `failed`. Hintergrund: am
+16.12.2026 sahen 05:00/05:15/05:30 während Batch b011 wie drei Defekte aus
+und übertönten echte Fehler. Rollout auf einem bestehenden Pi (frische
+Installation macht `install.sh` automatisch):
+
+```bash
+sudo install -m 0755 ~/musik/install.d/lib/musik-ingest-timer /usr/local/bin/musik-ingest-timer
+sudo sed -i 's|^ExecStart=/usr/bin/flock -n |ExecStart=/usr/local/bin/musik-ingest-timer |' /etc/systemd/system/musik-ingest.service
+sudo systemctl daemon-reload
+```
 
 **9.7 Betrieb:**
 
