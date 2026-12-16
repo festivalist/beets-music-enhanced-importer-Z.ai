@@ -2254,14 +2254,25 @@ DB-Stichproben):**
   Import“-Probe für 14.1. Auswertung danach: Falls Analyselast im
   Streaming-Fenster messbar, `GenerateVADBehavior` asap → scheduled;
   Plan-Scan-Intervall entscheidet der Nutzer selbst (14.3).
-- **NEU (Befund 16.12. aus dem doctor --fix-Lauf): lastgenre-Backfill
-  bricht auf dem Pi ab** — `beet lastgenre genre:` → „The 'genre' field
-  is deprecated and will be removed in version 3.0.0. Use 'genres'
-  instead." (beets 2.14: Spalte heißt `genres`; Skill-Fallstrick schon
-  bekannt). 203 fehlende Genres wurden NICHT gefüllt, fetchart lief
-  (Ergebnis offen). Story-Kandidat: Backfill-Query auf `genres:`
-  umstellen + frisch füllen; meanwhile art-Ergebnis nach fetchart-Lauf
-  prüfen.
+- **NEU (Befunde 16.12. aus dem doctor --fix-Lauf — 3 Teile):**
+  1. `beet lastgenre genre:` → deprecation-Abbruch → Query auf
+     `genres:` umgestellt (38607fa, Pi-deployt).
+  2. **Query-Semantik falsch:** `artpath:` (missing-Feld-Query) matcht
+     KEINE Album-Rows mit NULL-artpath (Realbefund: 580 artpath_null,
+     Query → 0 Treffer — fetchart hatte nichts zu tun); `genres:`
+     matchet ALLE 3629 Alben (Listenfeld). Richtige Ziele: fetchart
+     braucht einen Query/Trick für NULL-artpath (z. B. ohne Query
+     fahren — fetchart skipped Alben mit Art selbst; aber 1 toter
+     artpath muss vorher weg), lastgenre ohne Query (Plugin füllt nur
+     leere, ohne -f).
+  3. **Lock-Kollision:** der 50-min-Backfill schrieb NICHTS — Commit
+     scheiterte an `database is locked`, weil parallel Upgrade-Batch
+     b013 lief. Story-Kandidat: `doctor --fix` soll das ingest.lock
+     nehmen (oder bei belegtem Lock abbrechen statt ins Leere zu
+     schreiben); Backfill-Erfolg über Probe-Zahlen verifizieren
+     (genre_probe: empty_genre/artpath_null vor/nach).
+     Backfill-Reruns laufen als Hintergrund-Kette nach Ende von b013
+     (exec_67b2237d; Probe-Skript /tmp/genre_probe.py auf dem Pi).
 - [ ] 14.1 [ready-for-agent] **Plex-Analyse drosseln/planen:** die
       „Plex Media Scanner Analysis"-Prozesse (Loudness + Sonic-Features,
       `GenerateVADBehavior=asap`) laufen als plex-User mit voller
