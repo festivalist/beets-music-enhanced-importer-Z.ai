@@ -48,7 +48,10 @@ beets and dependencies, downloads the `fpcalc` acoustic fingerprinter
 library root and (optionally) your Discogs token, then writes `config.yaml`
 for *your* machine — and finishes with a **self test** (spotdl/somedl/
 ffmpeg/fpcalc). Your config and token stay local; nothing personal is
-committed or sent anywhere.
+committed or sent anywhere. To skip the library-root prompt (scripted
+installs), pass it through: `powershell -ExecutionPolicy Bypass -File
+install.ps1 -Library "C:\path\to\music"` — same as `install.sh --library`
+on Linux.
 
 Manual alternative:
 

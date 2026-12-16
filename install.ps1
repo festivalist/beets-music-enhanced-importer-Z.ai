@@ -1,5 +1,11 @@
 # musik installer: Python check, venv, dependencies, fpcalc, setup wizard.
 # Run via install.bat (or: powershell -ExecutionPolicy Bypass -File install.ps1)
+# Optional: -Library "C:\path\to\music"  passes the music library root to the
+# setup wizard (parity with install.sh --library; skips that wizard prompt).
+
+param(
+    [string]$Library
+)
 
 $ErrorActionPreference = "Stop"
 $ProjectDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -179,7 +185,11 @@ if (Test-Path (Join-Path $ProjectDir "config.yaml")) {
     Write-Step "config.yaml already exists - keeping it (re-run 'musik setup' to regenerate)"
 } else {
     Write-Step "Setup wizard: choose your music library root and (optionally) a Discogs token"
-    & $PyExe musik.py setup
+    if ($Library) {
+        & $PyExe musik.py setup --library $Library
+    } else {
+        & $PyExe musik.py setup
+    }
     if ($LASTEXITCODE -ne 0) {
         throw "setup wizard failed (exit code $LASTEXITCODE) - run '.venv\Scripts\python.exe musik.py setup' manually to see the error."
     }

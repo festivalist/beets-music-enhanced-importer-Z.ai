@@ -599,17 +599,26 @@ drin sein.*
       Blocker, tier-3-Distanz, tier-3-Kontradiktion/Nutzer-Regel,
       network-statt-unmatched, forced-id-Miss). Die Suite ist netzfrei
       und bibliotheksfrei — gleicher Lauf auf dem Pi möglich.
-- [ ] 6.7/6.8 später (Befund-Update 16.12.2026: Großteil obsolet —
+- [x] 6.7/6.8 später (Befund-Update 16.12.2026: Großteil obsolet —
       engine↔review/report-Kopplung existiert nicht mehr (engine importiert
       weder review noch report; review/interactive laden engine lazy);
       fetch↔playlists ist inzwischen lazy + einseitig; Decider-Logik sitzt
       als eigene Entscheidungsschicht in session.py mit Konstanten am
       Modul-Kopf; systemd-Template lebt in install.d/60-musik.sh inkl.
       TimeoutStopSec=300 (Story 13.4); beatport-Token-Pflege ist eigenes
-      Modul musik/beatport.py): verbleibend —
-      (a) smoke_gapfill: Test für fetch.prepare_units (Gap-fill-Pass) mit
-      Temp-beets-DB, (b) install.ps1 --library (Parität zu install.sh,
-      das den Flag schon hat); Sprachregel CLI/Bot nur bei Gelegenheit.
+      Modul musik/beatport.py; Sprachregel CLI/Bot: kein konkreter Bruch
+      gefunden — verworfen): verbleibende 2 umgesetzt
+      **ERLEDIGT 16.12.2026:** (a) manual_tests/smoke_gapfill.py —
+      prepare_units gegen echte Mini-beets-Library im Temp-Dir (Album-Zeilen
+      bewusst angelegt + Items via album_id, beets 2.14; gap-Inserter und
+      trash als Captures gemockt, kein Subprozess/Netz): 6 Fälle — kompletter
+      Re-Download → duplicate+trash, Gap → fehlender Track an
+      _insert_gap_tracks + unit auto, fehlgeschlagene Einfügung → Rest
+      bleibt für normalen Import, Titel-Match ohne Tracknummer, 1-Track-Unit
+      ohne Library-Match → singleton, Units außerhalb Root/entschieden
+      unangetastet; Suite 44/44 lokal grün (CI smoke-Job zieht nach).
+      (b) install.ps1 -Library <Pfad> → `musik.py setup --library`
+      (Parität zu install.sh --library; PS-Parse-Check OK, README ergänzt).
 - [x] 6.9 IndexError im Pi-Ingest — **Befund 2026-10-16**: Unit „0773.
       G. Love & Special Sauce - G. Love & Special Sauce [1994]" (1001-
       Kollektion, `_incoming/windows`) hängt mit Status `error` und
