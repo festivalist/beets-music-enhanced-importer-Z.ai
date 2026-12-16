@@ -2237,6 +2237,15 @@ DB-Stichproben):**
 - PMS transcodiert Video (HEVC/PGS-Session im Transcoder-Log) → ein
   `Nice` auf PMS bremste genau die Streams, die es schützen soll.
 
+- **Messung läuft seit 16.12. 07:38 (14.1+14.3):** Sampler
+  `/home/pi/pms-cpu-sample.sh` schreibt 24 h lang alle 5 min die
+  PMS-cgroup-`usage_usec` nach `/home/pi/pms-cpu.log` (288 Samples,
+  Ende ~17.12. 07:38); parallel läuft `musik doctor --fix --quick`
+  (581 Cover, 203 Genres, Log `/tmp/doctor-fix.log`) — dessen
+  Import-Schreibzugriffe geben gleichzeitig die „Analyselast bei
+  Import“-Probe für 14.1. Auswertung danach: Falls Analyselast im
+  Streaming-Fenster messbar, `GenerateVADBehavior` asap → scheduled;
+  Plan-Scan-Intervall entscheidet der Nutzer selbst (14.3).
 - [ ] 14.1 [ready-for-agent] **Plex-Analyse drosseln/planen:** die
       „Plex Media Scanner Analysis"-Prozesse (Loudness + Sonic-Features,
       `GenerateVADBehavior=asap`) laufen als plex-User mit voller
