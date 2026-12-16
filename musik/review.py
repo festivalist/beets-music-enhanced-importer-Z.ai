@@ -147,15 +147,19 @@ def apply_decisions(csv_path: str | None = None) -> int:
     return 0
 
 
-def apply_decisions_rows(rows: list[dict]) -> tuple[int, list[str]]:
+def apply_decisions_rows(rows: list[dict]) -> tuple[int, int, list[str]]:
     """Entscheidungen direkt ausführen (Shape wie read_decisions-Zeilen:
     unit_path/decision/override_*/notes). Der CSV-freie Einstieg für den
     Import-Monitor (Story 9.5) — Aufrufer koordiniert den ingest.lock.
-    Liefert (Anzahl angewandt, Meldungen je Entscheidung)."""
+    Liefert (angewandt, zurückgestellt, Meldungen je Entscheidung).
+    Story 5.11: „zurückgestellt" = der Apply lief, aber die Unit fiel in
+    einen offenen Status zurück (z. B. forced id not among candidates →
+    review) — kein Erfolg, der Queue-Eintrag besteht zu Recht weiter."""
     from . import engine
 
     st = state_mod.load()
     applied = 0
+    deferred = 0
     messages: list[str] = []
     for d in rows:
         unit = state_mod.get_unit(st, d["unit_path"])
@@ -174,6 +178,7 @@ def apply_decisions_rows(rows: list[dict]) -> tuple[int, list[str]]:
         if d["decision"] == "ignore":
             state_mod.set_status(unit, "ignored",
                                  d.get("notes") or "ignored via review")
+            state_mod.record_action(unit, "ignore", "ignoriert")
             state_mod.save(st)
             applied += 1
             messages.append(f"🔇 ignoriert: "
@@ -182,6 +187,8 @@ def apply_decisions_rows(rows: list[dict]) -> tuple[int, list[str]]:
         if d["decision"] == "unmatched":
             state_mod.set_status(unit, "unmatched",
                                  "confirmed unmatched via review")
+            state_mod.record_action(unit, "unmatched",
+                                    "auf unmatched gesetzt")
             state_mod.save(st)
             applied += 1
             messages.append(f"❓ auf unmatched gesetzt: "
@@ -234,18 +241,36 @@ def apply_decisions_rows(rows: list[dict]) -> tuple[int, list[str]]:
         try:
             outcome = engine.run_unit_real(lib, unit, decider)
             engine.merge_result(unit, outcome)
-            state_mod.set_status(unit, outcome["status"], outcome.get("reason", ""))
-            msg = (f"angewandt [{unit['status']}] "
-                   f"{os.path.basename(unit['import_path'])}")
-            print(f"  applied [{unit['status']}] {os.path.basename(unit['import_path'])}")
+            status = outcome["status"]
+            state_mod.set_status(unit, status, outcome.get("reason", ""))
+            if status in state_mod.OPEN_STATUSES:
+                state_mod.record_action(unit, d["decision"],
+                                        "zurückgestellt",
+                                        outcome.get("reason", ""))
+                # Story 5.11: Zurückfallen in einen offenen Status ist
+                # KEIN Erfolg — die Review-Queue bleibt zu Recht bestehen.
+                deferred += 1
+                msg = (f"⤴️ zurückgestellt [{status}] "
+                       f"{os.path.basename(unit['import_path'])}: "
+                       f"{(outcome.get('reason') or '')[:120]}")
+                print(f"  deferred [{status}] "
+                      f"{os.path.basename(unit['import_path'])}")
+            else:
+                applied += 1
+                state_mod.record_action(unit, d["decision"],
+                                        f"angewandt [{status}]")
+                msg = (f"angewandt [{unit['status']}] "
+                       f"{os.path.basename(unit['import_path'])}")
+                print(f"  applied [{unit['status']}] "
+                      f"{os.path.basename(unit['import_path'])}")
             messages.append(msg)
         except Exception as exc:
             state_mod.set_status(unit, "error", f"{type(exc).__name__}: {exc}")
             msg = f"FEHLER bei {os.path.basename(d['unit_path'])}: {exc}"
             print(f"  ERROR applying {d['unit_path']}: {exc}")
             messages.append(msg)
+            applied += 1
         state_mod.save(st)
-        applied += 1
 
     # Refresh the CSVs and report afterwards.
     write_review_csv(st)
@@ -253,8 +278,8 @@ def apply_decisions_rows(rows: list[dict]) -> tuple[int, list[str]]:
     from . import report as report_mod
 
     report_mod.write_import_report(st)
-    print(f"processed {applied} decision(s)")
-    return applied, messages
+    print(f"processed {applied} applied, {deferred} deferred decision(s)")
+    return applied, deferred, messages
 
 
 def cand_id(unit: dict, n: int) -> str:

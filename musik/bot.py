@@ -597,9 +597,10 @@ def _execute_review(job: dict, send) -> None:
         send(msg)
         return
     if locked and box:
-        applied, messages = box[0]
-        summary = (f"📋 Review: {applied} Entscheidung(en) angewandt\n"
-                   + "\n".join(messages[:10]))
+        applied, deferred, messages = box[0]
+        summary = (f"📋 Review: {applied} Entscheidung(en) angewandt"
+                   + (f", {deferred} zurückgestellt" if deferred else "")
+                   + "\n" + "\n".join(messages[:10]))
         jobs_mod.update_job(job["id"], status="done", finished=time.time(),
                             summary=summary[:1500])
         send(summary)

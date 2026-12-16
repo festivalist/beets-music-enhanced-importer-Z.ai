@@ -35,8 +35,8 @@ _lock = threading.Lock()
 MAX_ATTEMPTS = 5
 
 # Statusse, in denen eine gespoolte Aktion (noch) nicht ausführbar war,
-# die Unit-Entscheidung aber überlebt haben soll (transient).
-_OPEN_STATUSES = ("review", "pending", "unmatched", "network")
+# die Unit-Entscheidung aber überlebt haben soll (transient) — die
+# gemeinsame Vokabular-Quelle ist state.OPEN_STATUSES (Story 5.11).
 
 
 def _file() -> str:
@@ -173,9 +173,13 @@ def drain_and_execute(log=print) -> int:
         try:
             if kind == "review":
                 rows = payload.get("decisions") or []
-                applied, msgs = review_mod.apply_decisions_rows(rows)
+                applied, deferred, msgs = \
+                    review_mod.apply_decisions_rows(rows)
                 summary = (f"📋 Review (nachgereicht): {applied} "
-                           f"angewandt\n" + "\n".join(msgs[:10]))
+                           f"angewandt"
+                           + (f", {deferred} zurückgestellt"
+                              if deferred else "")
+                           + "\n" + "\n".join(msgs[:10]))
                 job_status = "done"
                 # Row-Level: Rows für unbekannte/pending Units waren noch
                 # nicht ausführbar (transient) — zurücklegen. Rows, die
@@ -194,7 +198,7 @@ def drain_and_execute(log=print) -> int:
                     if decay:
                         summary += (f"\n⚠️ {len(open_rows)} Entscheidung(en) "
                                     f"{decay}")
-                        if not applied:
+                        if not applied and not deferred:
                             job_status = "error"
                     else:
                         retried += 1
@@ -217,7 +221,7 @@ def drain_and_execute(log=print) -> int:
                 open_paths = [
                     p for p in paths
                     if (lambda u: u is None
-                        or u.get("status") in _OPEN_STATUSES)(
+                        or u.get("status") in state_mod.OPEN_STATUSES)(
                         state_mod.get_unit(st, p))]
                 done_paths = len(paths) - len(open_paths)
                 if open_paths:

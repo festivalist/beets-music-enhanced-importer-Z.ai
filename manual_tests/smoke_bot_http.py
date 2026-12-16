@@ -94,6 +94,11 @@ def main() -> int:
                             {"id": "cand-2", "artist": "A Two",
                              "album": "Beta", "year": "2002",
                              "distance": 0.2, "source": "mb"}]
+        # Story 5.12: letzte Entscheidung hängt an der Unit und wandert
+        # durch den Snapshot in die Review-Queue
+        ru["last_action"] = {"ts": time.time(), "action": "asis",
+                             "result": "abgelehnt",
+                             "note": "incomplete tags in f1"}
         state_mod.save(st)
 
         loop = asyncio.new_event_loop()
@@ -119,6 +124,10 @@ def main() -> int:
             code, snap, _hdr = _get(port, "/api/status")
             assert code == 200, code
             assert snap["ingest"]["total"] == 5, snap["ingest"]
+            # Story 5.13: offen (pending/review/unmatched/network) als
+            # eigene Zahl neben dem Pool-Gesamtstand — der Kopf zeigt
+            # Fortschritt statt einer nie schrumpfenden Summe
+            assert snap["ingest"]["open"] == 2, snap["ingest"]
             assert snap["ingest"]["counts"].get("review") == 1, snap
             assert snap["ingest"]["busy"] in (True, False, None)
             assert len(snap["review"]) == 1, snap["review"]
@@ -129,6 +138,8 @@ def main() -> int:
                 snap["review"][0]["candidates"]
             assert snap["review"][0]["candidates"][1]["n_tracks"] is None, \
                 snap["review"][0]["candidates"]
+            assert snap["review"][0]["last_action"]["result"] == \
+                "abgelehnt", snap["review"][0]
             assert snap["backlog"]["audio_files"] == 2, snap["backlog"]
             assert snap["jobs"]["queued"] == 0, snap["jobs"]
             # Story 1.2 tooling: Cookie-Status im Snapshot (Cache, nie Netz)
@@ -282,7 +293,8 @@ def main() -> int:
                 page = r.read().decode("utf-8")
                 assert r.status == 200
             for marker in ("data-upgpause", "Fortsetzen",
-                           "bot_restart", "upgSigOf", "upgdone"):
+                           "bot_restart", "upgSigOf", "upgdone",
+                           "last_action", "ing.open"):
                 assert marker in page, marker
         finally:
             srv.shutdown()

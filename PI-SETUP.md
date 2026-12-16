@@ -945,6 +945,23 @@ dann Verfall mit Hinweis im Job) — die Kopfzeile zeigt solange
 „⏳ offene Nutzer-Entscheidungen: N". Importierte/erledigte Units
 verbrauchen die Entscheidung; ein Review-Apply, das deterministisch
 wieder in Review landet, wird nicht erneut versucht.
+**Ehrliche Apply-Buchhaltung + sichtbare Ablehnungen (Stories
+5.11/5.12/5.13, 2026-12-16):** Ein Review-Apply, dessen Ergebnis wieder
+in einen offenen Status zurückfällt (z. B. „forced id not among
+candidates" → review — Untouchables-Befund vom 15.12., der fälschlich
+als „1 angewandt" meldete), zählt jetzt als **zurückgestellt** (eigene
+Kategorie in Job-Summary und Meldungen; `state.OPEN_STATUSES` ist die
+gemeinsame Vokabular-Quelle). Jede Entscheidung hängt mit ihrem
+Ergebnis an der Unit (`last_action`) und erscheint in der Review-Queue
+— z. B. „🖱️ Entscheidung (asis) vor 2 h: abgelehnt — incomplete tags
+in …" — **kein stiller Klick mehr** (Befund 16.12.: 3 vergebliche
+Asis-Jobs für dieselben Units, weil das tags_complete-Gate sie
+abweist). Die Kopfzeile trennt **offen** (pending/review/unmatched/
+network) vom Pool-Gesamtstand: „N Unit(s)" ist der Lifetime-Pool inkl.
+erledigter Units (asis/auto/duplicate bleiben im State) und schrumpft
+nie — nur die offene Zahl zeigt echten Fortschritt; „letzte
+Unit-Änderung" meint den Unit-Stand, den Lauf-Phasen-Hinweis zeigt der
+Ingest-Status daneben.
 **„⬆️ Upgrades"-Sektion (Story 3.3, 2026-11-18):** lossy-Tracks unter
 der Qualitätsschwelle (`musik: upgrades: threshold_kbps`, Default 200
 kbps) werden zu Batches à ≤ `batch_size` (Default 109) geplant

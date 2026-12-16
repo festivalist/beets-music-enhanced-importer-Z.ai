@@ -100,7 +100,7 @@ def main() -> int:
             return [f"✅ {p} — importiert" for p in paths], False
 
         review_mod.apply_decisions_rows = lambda rows: (
-            1, [f"angewandt für {rows[0]['unit_path']}"])
+            1, 0, [f"angewandt für {rows[0]['unit_path']}"])
         asis_mod.import_units = _import_ok
 
         jobs_mod.add_job("Monitor-Review", 0)   # id unbekannt → via add
@@ -202,7 +202,7 @@ def main() -> int:
         #    applied=0 → Job queued. Danach wird die Unit reviewable
         #    → Apply läuft, konsumiert.
         review_mod.apply_decisions_rows = lambda rows: (
-            0, [f"nicht reviewbar (Status pending): {rows[0]['unit_path']}"])
+            0, 0, [f"nicht reviewbar (Status pending): {rows[0]['unit_path']}"])
         seed_unit(r"C:\r\pen", "pending")
         jid_pen = jobs_mod.add_job("Monitor-Review pending", 0)["id"]
         spool_mod.add("review", jid_pen,
@@ -217,7 +217,7 @@ def main() -> int:
                       again[0]["payload"], attempts=1)
         seed_unit(r"C:\r\pen", "review")
         review_mod.apply_decisions_rows = lambda rows: (
-            1, [f"angewandt für {rows[0]['unit_path']}"])
+            1, 0, [f"angewandt für {rows[0]['unit_path']}"])
         assert spool_mod.drain_and_execute(log=logs6.append) == 1
         assert spool_mod.take() == []
         assert jobs_mod.get_job(jid_pen)["status"] == "done"
@@ -225,7 +225,7 @@ def main() -> int:
         # 9) review-Row, deren Apply deterministisch wieder in review
         #    landet: KEIN Retry (Forced-Pfad ist deterministisch)
         review_mod.apply_decisions_rows = lambda rows: (
-            1, [f"angewandt für {rows[0]['unit_path']}"])
+            1, 0, [f"angewandt für {rows[0]['unit_path']}"])
         seed_unit(r"C:\r\back", "review")
         jid_back = jobs_mod.add_job("Monitor-Review back-to-review", 0)["id"]
         spool_mod.add("review", jid_back,

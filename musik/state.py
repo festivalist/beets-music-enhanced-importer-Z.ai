@@ -24,6 +24,11 @@ STATUSES = (
     "asis",          # imported with the files' own tags (no MB match)
 )
 
+# Offene Statusse: hier wartet noch Arbeit bzw. eine Nutzer-Entscheidung
+# (Spool-Requeue, Review-Apply-Buchhaltung, Monitor-Kopf „offen" —
+# Stories 5.11/5.13). Eine Quelle statt der zuvor verteilten Listen.
+OPEN_STATUSES = ("pending", "review", "unmatched", "network")
+
 
 def norm_key(path: str) -> str:
     """The state key for a path: normcase + normpath (Windows-safe).
@@ -84,6 +89,21 @@ def set_status(unit: dict, status: str, reason: str = "") -> None:
     unit["status"] = status
     unit["reason"] = reason
     unit["updated"] = time.time()
+
+
+def record_action(unit: dict, action: str, result: str,
+                  note: str = "") -> None:
+    """Die letzte Nutzer-Entscheidung mit ihrem Ergebnis an der Unit
+    festhalten (Story 5.12). Der Monitor rendert sie in der Review-
+    Queue — ein abgelehnter Klick (z. B. As-is an unvollständigen Tags)
+    darf nicht mehr still verschwinden, sonst klickt der Nutzer im
+    Kreis (Befund 16.12.: 3 vergebliche Asis-Jobs für dieselben Units)."""
+    unit["last_action"] = {
+        "ts": time.time(),
+        "action": action,
+        "result": result,
+        "note": (note or "")[:200],
+    }
 
 
 def counts(state: dict) -> dict:

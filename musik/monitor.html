@@ -151,8 +151,12 @@
               `</span>`
             : "";
         return `<div class="mon-head"><span>${act}</span>` +
-            `<span>🗄 <b>${ing.total ?? 0}</b> Unit(s)</span>` +
-            `<span>⏱ letzte Änderung ${esc(relAge(ing.last_change))}</span>` +
+            // Story 5.13: offen vs. Pool — die Gesamtzahl schrumpft nie
+            // (asis/auto/duplicate bleiben im State) und wirkte wie Stillstand
+            `<span title="offen = review/unmatched/pending/network; ` +
+            `Unit(s) = Pool-Gesamtstand inkl. erledigter">🗄 <b>` +
+            `${ing.open ?? "?"}</b> offen · <b>${ing.total ?? 0}</b> Unit(s)</span>` +
+            `<span>⏱ letzte Unit-Änderung ${esc(relAge(ing.last_change))}</span>` +
             `<span>${blStr}</span>${ckSpan}${spSpan}` +
             `<span><button class="mon-act" id="monIngest">🔄 Ingest jetzt</button> ${retry}</span></div>`;
     }
@@ -169,8 +173,17 @@
                 || baseName(u.path);
             const cands = (u.candidates || []).map((c, ci) =>
                 `<button class="mon-act" data-rev="${i}" data-dec="${ci ? "accept2" : "accept"}">K${ci + 1}: ${esc([c.artist, c.album].filter(Boolean).join(" - ") || c.source || "?")}${c.year ? " (" + c.year + ")" : ""} · ${c.n_tracks ?? "?"} Tracks</button>`);
+            // Story 5.12: letzter Entscheidungsversuch + Ergebnis an der
+            // Unit — ein abgelehnter Klick bleibt sichtbar, kein Kreis
+            const la = u.last_action;
+            const laStr = la
+                ? `<div class="mon-mut">🖱️ Entscheidung (${esc(la.action)}) ` +
+                  `${esc(relAge(la.ts))}: <b>${esc(la.result)}</b>` +
+                  `${la.note ? " — " + esc(String(la.note).slice(0, 120)) : ""}</div>`
+                : "";
             return `<div class="mon-item">` +
                 `<div>⚠️ <b>${esc(label)}</b> <span class="mon-mut">· ${u.n_files ?? "?"} Datei(en) · ${esc(relAge(u.updated))}${u.reason ? " · " + esc(String(u.reason).slice(0, 120)) : ""}</span></div>` +
+                laStr +
                 `<div class="mon-acts">${cands.join("")}` +
                 `<button class="mon-act" data-rev="${i}" data-dec="asis">📦 As-is (eigene Tags)</button>` +
                 `<button class="mon-act" data-rev="${i}" data-dec="override">✏️ Override…</button>` +

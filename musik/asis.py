@@ -292,12 +292,21 @@ def import_units(paths: list[str], progress=None) -> tuple[list[str], bool]:
             traceback.print_exc()
             lines.append(f"❌ {label}: {type(e).__name__}: {str(e)[:200]}")
             continue
-        fresh = state_mod.get_unit(state_mod.load(), p)
+        fresh_st = state_mod.load()
+        fresh = state_mod.get_unit(fresh_st, p)
         status = (fresh or {}).get("status")
         if status == "asis":
+            if fresh is not None:
+                state_mod.record_action(fresh, "asis", "importiert")
+                state_mod.save(fresh_st)
             lines.append(f"✅ {os.path.basename(p) or p} — importiert")
         else:
             why = ((fresh or {}).get("reason") or "")[:120]
+            # Story 5.12: die abgelehnte Entscheidung bleibt mit Grund
+            # an der Unit hängen — sonst klickt der Nutzer im Kreis.
+            if fresh is not None:
+                state_mod.record_action(fresh, "asis", "abgelehnt", why)
+                state_mod.save(fresh_st)
             lines.append(f"⚠️ {os.path.basename(p) or p} — Status jetzt "
                          f"„{status}“ {('('+why+')') if why else ''}")
     ok, note = plex_mod.refresh_library()

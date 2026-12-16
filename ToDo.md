@@ -908,7 +908,7 @@ drin sein.*
       busy→Skip-Zeile/Exit 0, echtes flock auf Linux/CI, Installer-
       Verdrahtung) lokal grün. PI-SETUP 9.6 dokumentiert Verhalten und
       den Zwei-Zeiler-Rollout auf dem bestehenden Pi.
-- [ ] 5.11 [ready-for-agent] **Review-Apply bucht einen Abbruch als
+- [x] 5.11 [ready-for-agent] **Review-Apply bucht einen Abbruch als
       „angewandt"** — Befund 16.12.: Override auf Korn „2002 -
       Untouchables" (gültige MBID d8bb2b08…, alle 14 .wma ungetaggt)
       scheiterte am 15.12. 08:52 im Forced-Pfad an einem
@@ -924,7 +924,16 @@ drin sein.*
       („zurückgestellt: <Grund>") — in Job-Summary UND Monitor-Feedback.
       Akzeptanz: ein Override, der nach review zurückfällt, erzeugt nie
       wieder ein „angewandt".
-- [ ] 5.12 [ready-for-agent] **„As-is"-Klick auf tag-unvollständige
+      **UMGESETZT 2026-12-16:** `apply_decisions_rows` liefert jetzt
+      (angewandt, zurückgestellt, Meldungen); ein Outcome in
+      `state.OPEN_STATUSES` (neue gemeinsame Quelle, ersetzt die
+      verteilten Listen inkl. `spool._OPEN_STATUSES`) zählt als
+      „⤴️ zurückgestellt [status]: <Grund>" — Konsumenten bot.py
+      (`_execute_review`) und spool.py (Spool-Summary, Fehler-Gate jetzt
+      „weder angewandt noch zurückgestellt") umgestellt. Smokes
+      `smoke_review_apply_rows` (Fall 5 Bounce) + `smoke_spool`
+      (3-Tupel-Mocks) grün; Suite 44/44.
+- [x] 5.12 [ready-for-agent] **„As-is"-Klick auf tag-unvollständige
       Units wird still verschluckt** — Befund 16.12.: „As-is (eigene
       Tags)" auf 0000- (album=''), Real Rarities (alle Titel leer) und
       Laika Come Home (3 Dateien ohne Titel) importiert NICHTS:
@@ -942,7 +951,16 @@ drin sein.*
       Snapshot-Unit-Daten vorab deaktivieren. Akzeptanz: kein stiller
       Klick mehr; jede abgelehnte Entscheidung ist mit Grund an der
       Unit lesbar.
-- [ ] 5.13 [ready-for-agent] **Monitor-Kopf: „N Unit(s)" ist
+      **UMGESETZT 2026-12-16:** `state.record_action(unit, action,
+      result, note)` (Note-Deckel 200 Zeichen) wird von ALLEN
+      Entscheidungs-Applys gesetzt — review.py (ignore/unmatched/
+      angewandt/zurückgestellt) und asis.py `import_units`
+      (importiert/abgelehnt + Grund, eigener load/save). Snapshot
+      (`/api/status` review-Liste) trägt `last_action`, der Monitor
+      rendert sie an der Unit: „🖱️ Entscheidung (asis) vor 2 h:
+      abgelehnt — incomplete tags in f1". Smokes: review_apply_rows
+      (ignore + Bounce), smoke_bot_http (Snapshot-Feld + Marker).
+- [x] 5.13 [ready-for-agent] **Monitor-Kopf: „N Unit(s)" ist
       Pool-Gesamt, nicht offen** — Befund 16.12.: `headHtml` zeigt
       `sum(counts.values())` (bot_http.py:143) über ALLE Statusse —
       5704 = 2858 asis + 1758 auto + 1077 duplicate + 6 review +
@@ -956,6 +974,13 @@ drin sein.*
       (ingest-current.json) ergänzen. Akzeptanz: während eines normalen
       Laufs zeigt der Kopf Fortschritt in den offenen Units statt der
       Pool-Gesamtzahl.
+      **UMGESETZT 2026-12-16:** Snapshot `ingest.open` =
+      Σ `state.OPEN_STATUSES` (pending/review/unmatched/network) neben
+      `total` (Lifetime-Pool); Kopf zeigt „🗄 <offen> offen · <total>
+      Unit(s)" mit Tooltip und labelt die Unit-Änderung ehrlich als
+      „letzte Unit-Änderung" (die Lauf-Phase steht weiterhin am
+      Ingest-Status). Smoke_bot_http: open==2 gegen seeded State +
+      „ing.open"-Marker auf der Seite.
 - [ ] Offene Testfälle aus PI-SETUP Phase 8 (mobiler Netz-Test, 256-kbps-
       ffprobe-Check)
 - [ ] SCOPE §8 unverändert: retag --apply, Deezer-Plugin, slskd/Soulseek,

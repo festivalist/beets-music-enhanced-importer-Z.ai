@@ -85,6 +85,9 @@ def snapshot() -> dict:
             "reason": (u.get("reason") or "")[:200],
             "updated": u.get("updated"),
             "n_files": len(u.get("files") or []),
+            # Story 5.12: letzter Entscheidungsversuch + Ergebnis — der
+            # Tab zeigt ihn an der Unit, kein stiller Klick mehr
+            "last_action": u.get("last_action"),
             "guessed": {k: (u.get("guessed") or {}).get(k, "")
                         for k in ("artist", "album")},
             "candidates": [
@@ -141,6 +144,10 @@ def snapshot() -> dict:
         "cookie": cookies_mod.status(),
         "ingest": {
             "total": sum(counts.values()),
+            # Story 5.13: offene Units (pending/review/unmatched/network)
+            # als eigene Zahl — „total" ist der Pool-Gesamtstand inkl.
+            # erledigter Units und schrumpft nie
+            "open": sum(counts.get(s, 0) for s in state_mod.OPEN_STATUSES),
             "counts": counts,
             "busy": busy,
             "current": current,

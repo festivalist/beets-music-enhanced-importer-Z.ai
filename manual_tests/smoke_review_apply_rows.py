@@ -24,11 +24,13 @@ from musik import review as review_mod  # noqa: E402
 from musik import state as state_mod  # noqa: E402
 
 CALLS: list[dict] = []
+# Umkonfigurierbar für Fall 5 (Story 5.11: Apply landet wieder in review)
+RESULT = {"status": "auto", "reason": ""}
 
 
 def fake_run_unit_real(lib, unit, decider):
     CALLS.append({"forced": decider[1], "path": unit["path"]})
-    return {"status": "auto", "reason": ""}
+    return dict(RESULT)
 
 
 def main() -> int:
@@ -89,11 +91,11 @@ def main() -> int:
         state_mod.save(st)
 
         # 1) accept → Kandidat 1; accept2 → Kandidat 2
-        applied, msgs = review_mod.apply_decisions_rows([
+        applied, deferred, msgs = review_mod.apply_decisions_rows([
             {"unit_path": r"C:\r\alpha", "decision": "accept"},
             {"unit_path": r"C:\r\beta", "decision": "accept2"},
         ])
-        assert applied == 2, (applied, msgs)
+        assert applied == 2 and deferred == 0, (applied, deferred, msgs)
         assert CALLS[0]["forced"]["album_id"] == "cand-1", CALLS
         assert CALLS[1]["forced"]["album_id"] == "beta-2", CALLS
         assert any("angewandt [auto]" in m for m in msgs), msgs
@@ -102,27 +104,52 @@ def main() -> int:
 
         # 2) ignore → Statuswechsel ohne Engine-Aufruf
         calls_before = len(CALLS)
-        applied, msgs = review_mod.apply_decisions_rows(
+        applied, deferred, msgs = review_mod.apply_decisions_rows(
             [{"unit_path": r"C:\r\gamma", "decision": "ignore"}])
-        assert applied == 1 and len(CALLS) == calls_before, (applied, msgs)
-        assert state_mod.get_unit(state_mod.load(),
-                                  r"C:\r\gamma")["status"] == "ignored"
+        assert applied == 1 and deferred == 0 \
+            and len(CALLS) == calls_before, (applied, deferred, msgs)
+        gamma = state_mod.get_unit(state_mod.load(), r"C:\r\gamma")
+        assert gamma["status"] == "ignored", gamma
+        # Story 5.12: die Entscheidung hängt mit Ergebnis an der Unit
+        assert gamma["last_action"]["action"] == "ignore", gamma
+        assert gamma["last_action"]["result"] == "ignoriert", gamma
 
         # 3) Abfänger: unbekannte Unit, falsches Vokabular, nicht
         #    reviewbarer Status, Singleton-Override ohne MBID
-        applied, msgs = review_mod.apply_decisions_rows([
+        applied, deferred, msgs = review_mod.apply_decisions_rows([
             {"unit_path": r"C:\r\fehlt", "decision": "accept"},
             {"unit_path": r"C:\r\delta", "decision": "accept"},
             {"unit_path": r"C:\r\epsilon", "decision": "hokuspokus"},
             {"unit_path": r"C:\r\zeta", "decision": "override",
              "override_artist": "X", "override_album": "Y"},
         ])
-        assert applied == 0, (applied, msgs)
+        assert applied == 0 and deferred == 0, (applied, deferred, msgs)
         assert len(msgs) == 4, msgs
         assert any("unbekannte Unit" in m for m in msgs), msgs
         assert any("nicht reviewbar" in m for m in msgs), msgs
         assert any("unbekannte Entscheidung" in m for m in msgs), msgs
         assert any("MBID" in m for m in msgs), msgs
+
+        # 5) Story 5.11: ein Apply, dessen Ergebnis wieder in einem
+        #    offenen Status landet (z. B. forced id not among candidates
+        #    → review), zählt NICHT als „angewandt", sondern als
+        #    „zurückgestellt" — die alte Buchhaltung meldete Erfolg und
+        #    die Unit stand weiter in der Queue (Untouchables-Befund).
+        RESULT["status"] = "review"
+        RESULT["reason"] = "forced id x not among candidates"
+        applied, deferred, msgs = review_mod.apply_decisions_rows([
+            {"unit_path": r"C:\r\epsilon", "decision": "override",
+             "override_mbid": "some-mbid"}])
+        RESULT["status"], RESULT["reason"] = "auto", ""
+        assert applied == 0 and deferred == 1, (applied, deferred, msgs)
+        assert any("zurückgestellt" in m for m in msgs), msgs
+        fresh = state_mod.get_unit(state_mod.load(), r"C:\r\epsilon")
+        assert fresh["status"] == "review", fresh
+        # Story 5.12: die abgelehnte Entscheidung ist mit Grund sichtbar
+        la = fresh["last_action"]
+        assert la["action"] == "override" and la["result"] == \
+            "zurückgestellt", la
+        assert "not among candidates" in la["note"], la
 
         # 4) CSVs/Report wurden nach beiden Läufen geschrieben
         assert os.path.isfile(os.path.join(rd, "review.csv")), rd
