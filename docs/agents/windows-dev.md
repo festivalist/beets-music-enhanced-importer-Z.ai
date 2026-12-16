@@ -119,6 +119,11 @@ Pflichtlektüre für Agenten, die auf dieser Windows-10-Box arbeiten. Alles
   lange/escapereiche Heredocs brechen; verschachtelte Quotes in
   plink-Remote-Kommandos ebenso.
 - plink-stdout hat CRLF-Zeilenenden → vor diff/comm `tr -d '\r'`.
+- **plink-Zeitlimits täuschen:** sudo-Kommandos laufen oft TROTZdem
+  durch, wenn der lokale Aufruf am Timeout „hängt" — serverseitigen
+  Effekt prüfen (Datei/Service-Status), bevor man annimmt, das
+  Kommando sei nicht gelaufen (sonst Risiko der Doppel-Ausführung);
+  Zeitlimit großzügig setzen.
 - **Große Transfers:** tar-over-ssh statt SMB
   (`tar -cf - <dir> | plink … "tar -xf - -C <dest>"`, je Top-Level-Ordner
   chunked, ~5 MB/s; zwei parallele Worker ≈ doppelt). SMB-Probing von

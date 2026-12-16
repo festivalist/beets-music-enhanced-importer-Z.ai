@@ -6,18 +6,17 @@ Telegram-Hinweise), `.agents/skills/`, `docs/agents/`, PI-SETUP, SCOPE
 und diese Datei. Ältere Detail-Historie steht in den Story-Einträgen
 unten.*
 
-**Deploy-Stand Pi (192.168.50.43, ArgonEON; geprüft 16.12.):** Checkout
-auf `52c9f79` — **5.9 und 5.10 sind deployt + live verifiziert
-(16.12. 07:20):** Pull, geordneter Bot-Restart nach Ende von b011,
-Wrapper unter `/usr/local/bin/musik-ingest-timer` installiert, Unit
-stellt auf den Wrapper um (`daemon-reload`), echter Lauf Exit 0
-(30 s CPU) und Lock-Skip-Maske direkt getestet („ingest: Lock belegt
-… skip statt failed", Exit 0). b011 endete sauber (103/109
-nachgeladen); **Upgrade-Batch b012 ist GEPARKT** (Status `parked` in
-`state/bot-jobs.json`, Vermerk „geparkt auf Nutzer-Wunsch 16.12.") —
-Fortsetzung per Hinweis an den Agenten (Status zurück auf `queued`
-setzen, während der Bot stoppt). Bot, ingest-Timer und Snapshots
-(daily/weekly) laufen normal.
+**Deploy-Stand Pi (192.168.50.43, ArgonEON; geprüft 16.12. ~14:00):**
+Checkout auf `47fce70` — **5.9/5.10 deployt + live verifiziert
+(16.12. 07:20:** Wrapper `/usr/local/bin/musik-ingest-timer` in der
+Unit, echter Lauf Exit 0, Lock-Skip-Maske getestet, b011 endete
+sauber mit 103/109 nachgeladen**); 13.4/13.8 ebenfalls deployt**
+(a0f0d0d Batch-Zombie-Reconcile + TimeoutStopSec=300; bf91ba6/
+47fce70 ⏸️/▶️-Buttons im Monitor, offene Batches immer oben).
+Jobs: **b012 + Zweit-Record (18867871, 937280d7) `parked`**
+(Fortsetzung: Status → `queued`, nur bei gestopptem Bot);
+**b006 (72bede37) `queued` auf das Heavy-Fenster**. Bot, ingest-Timer
+und Snapshots (daily/weekly) laufen normal.
 
 **Sonstiger Betriebsstand 16.12.:**
 - CI: komplett grün — `smokes` (seit cf230c4) + `install` auf
@@ -25,11 +24,28 @@ setzen, während der Bot stoppt). Bot, ingest-Timer und Snapshots
   16.12.: Runner validieren detect/base/musik inkl. der Post-Steps —
   plex/musicgrabber/samba scheitern auf Runnern konstruktiv → Dell-Tag
   8.8, s. dort).
+- **Laufende Messung — AUSWERTEN AM 17.12.:** 24-h-PMS-CPU-Sampler auf
+  dem Pi (`/home/pi/pms-cpu-sample.sh` → `/home/pi/pms-cpu.log`,
+  Start 16.12. 08:39, 288×5 min, Ende ~07:38) + `doctor --fix`-Lauf
+  als Import-Last-Probe (lastgenre-Fix 38607fa: Query auf `genres:`
+  umgestellt, beets-2.14-Spalte; Backfill-Retry-Schleife live,
+  361fa02). Befunde → Stories 14.1/14.3. Laufen lassen, nicht stören.
+- **Heute ~22:00 (Heavy-Fenster): Live-Abnahme 13.4** — wenn b006 im
+  Heavy-Fenster startet: im Monitor ⏸️ Pause → ~30 s → ▶️ Fortsetzen
+  (Batch läuft unbeschädigt weiter = Abnahme bestanden). Danach
+  b009/b013 (ebenfalls upgrade-pending) entscheiden; b012 bleibt
+  geparkt.
 - **14.9-Frist:** Plex-DB-Backup auf dem Pi nur bis ~22.12. aufheben,
   danach Löschen (Story 14.9 unten).
 - Kleine Betriebs-Reste ohne eigene Story: TBM-Playlist 2 unmatched
-  Tracks (Nutzer-Wunsch: MB-Voll-Retitle); Mothers-Genre „Other"
-  (doctor --fix-Kandidat, s. EPIC-9-Eintrag).
+  Tracks (Nutzer-Wunsch: MB-Voll-Retitle); Mothers-Genre „Other" ist
+  Teil des laufenden doctor --fix-/lastgenre-Backfills (s. Messung
+  oben).
+- **Seit dem Morgen-Stand erledigt** (Checkboxen unten): 5.2
+  (doctor zählt Staging-Drop-Zonen korrekt, eee832f), 5.8
+  (Snapshot-Frist), 7.7-NEU (Alt-Kollektion, Nutzer-Bestätigung,
+  d5203a8), 13.4/13.5/13.8, 6.7/6.8-Finale (fefe7df), CI-install
+  (--core-only).
 - Zugangsdaten (Pi-SSH, Plex-Token, Discogs/Beatport-Tokens, Cookies)
   bewusst NICHT im Repo — Übergabe erfolgt durch den Nutzer persönlich;
   Neuanlage ist in PI-SETUP dokumentiert (inkl. Discogs-user_token-
