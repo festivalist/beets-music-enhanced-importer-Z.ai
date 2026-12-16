@@ -95,6 +95,27 @@ confirm whether the bot state shows this session as attached.
   beets import → Plex refresh. Runs independently as a service
   (`musik-bot.bat` / `musik-bot.service`). Separate BotFather token.
 
+## This Windows dev box — pitfalls (read before working here)
+
+Dieses Repo wird auch auf einer Windows-10-Box entwickelt. Details und
+Pi-Fernbetrieb: **`docs/agents/windows-dev.md`** (Pflichtlektüre für
+Windows-Arbeit). Die Top-Fallen in Kürze:
+
+- Kein System-Git (PortableGit unter `%LOCALAPPDATA%\Programs\PortableGit`);
+  Bot-Deps + Smokes nur mit `.venv\Scripts\python.exe`; System-Python 3.14
+  hat nur User-Site-Pakete, pip-Scripts nicht auf PATH → `python -m <tool>`.
+- UAC-Elevation wird standardmäßig abgelehnt; Admin-Arbeit nur über das
+  `%TEMP%`-ps1-+-RunAs-Muster (s. windows-dev.md), sonst Befehl dem Nutzer
+  übergeben.
+- Nicht-triviales Python/PowerShell NIEMALS inline oder per Heredoc —
+  immer als Datei schreiben und ausführen (MSYS-Pfadverfälschung,
+  Quote-Breche, Heredoc-Abbrüche).
+- Parallele Sessions teilen diesen Checkout: vor jedem commit/push
+  `git fetch` + HEAD-Vergleich.
+- Pi nur per plink mit gepinntem Hostkey und `-pw` (Passwort nur vom
+  Nutzer, nie ins Repo); sudo per `echo <pw> | sudo -S`; nie gegen die
+  Live-beets-DB arbeiten — Details in windows-dev.md.
+
 ## Project skills (must-follow doctrine)
 
 The repo carries six project skills under `.agents/skills/` codifying the
