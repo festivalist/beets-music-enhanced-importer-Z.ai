@@ -156,7 +156,13 @@ when ignored; taps on stale offers (bot restart) get an alert.
    retry | ingest | review | upgrade_scan | upgrade_batch |
    upgrade_decide}` jobs into the same serial queue the
    Telegram bot uses (`review` carries `decisions` in the review.csv
-   vocabulary: accept/accept2/override/unmatched/ignore). Write-actions
+   vocabulary: accept/accept2/override/unmatched/ignore). The exception
+   is `bot_restart` (Story 13.8, the 13.4-acceptance "Pause" button):
+   it validates that the given batch is `running` and then kills the
+   bot process itself (delayed 5.9-style exit so the HTTP answer still
+   lands) — systemd restarts the unit and `reconcile_stale()` heals the
+   zombie batch on boot; it deliberately does NOT queue a job, because
+   the serial worker would only run it AFTER the running batch. Write-actions
    are never lost: when the ingest lock is occupied (the timer chain
    runs quasi-continuously), the action is **spooled**
    (`state/action-spool.json`) and the **ingest executes it at the
@@ -454,7 +460,12 @@ Notes:
   actual re-download is a **user decision per batch** in the Import
   Monitor's "⬆️ Upgrades" section: "Nachladen" runs the whole batch
   (downloads included) under the ingest lock — the 15-min timer cannot
-  sweep staging mid-batch (18.11. lesson). Each downloaded file passes
+  sweep staging mid-batch (18.11. lesson). A `running` batch offers
+  **⏸️ Pause** (Story 13.8): the bot restarts mid-batch from the
+  browser (13.4 acceptance — the healed batch then shows **▶️
+  Fortsetzen** and resumes without re-downloading fetched tracks;
+  the monitor refreshes batch statuses via a signature check, since a
+  heal happens without a rescan). Each downloaded file passes
   an **identity gate** before it may import: duration within ±5 s of the
   held track and an audio-fingerprint comparison (fpcalc/pyacoustid)
   against the OLD file — karaoke/tribute/namesake hits are trashed as

@@ -8,7 +8,9 @@ GET  /api/upgrades → kompletter Upgrade-Zustand (Story 3.3, on-demand)
 POST /api/action   → Auftrag in die bestehende Bot-Job-Queue — derselbe
                      Worker, dasselbe ingest.lock wie Telegram-Jobs.
                      Aktionen: asis, retry, ingest, upgrade_scan,
-                     upgrade_batch, upgrade_decide
+                     upgrade_batch, upgrade_decide — plus bot_restart
+                     (Story 13.8: Pause-Knopf der 13.4-Abnahme; beendet
+                     den Bot-Prozess bewusst OHNE Queue, s. dort)
 
 Keine Auth: Betriebsart ist LAN-only ohne Port-Forwarding — dieselbe
 Postur wie die MusicGrabber-UI. Konfiguration unter
@@ -190,7 +192,65 @@ def handle_action(payload: dict) -> tuple[int, dict]:
         return _action_upgrade_batch(payload)
     if action == "upgrade_decide":
         return _action_upgrade_decide(payload)
+    if action == "bot_restart":
+        return _action_bot_restart(payload)
     return 400, {"error": f"unbekannte Aktion: {action!r}"}
+
+
+# Story 13.8: Delay zwischen HTTP-Antwort und Prozess-Ende — die Antwort
+# muss zuerst durch den Socket, bevor systemd den Restart übernimmt.
+RESTART_KILL_DELAY = 1.0
+# Test-Hook: ersetzt den echten Selbst-Kill (os._exit), sonst würde der
+# Smoke den eigenen Testprozess töten. Live-Pfad: bot._self_restart_now.
+_KILLER = None
+
+
+def _kill_for_restart() -> None:
+    """Der 5.9-Primitiv: Prozess abrupt beenden (exit 75), systemd
+    (Restart=on-failure, RestartSec=15) startet neu — im neuen Prozess
+    heilt reconcile_stale() den Zombie-Batch beim Boot (Story 13.4)."""
+    print("bot_http: Pause (13.8) — Bot-Prozess endet für den "
+          "systemd-Restart", flush=True)
+    if _KILLER is not None:
+        _KILLER()
+        return
+    from .bot import _self_restart_now
+
+    _self_restart_now()
+
+
+def _action_bot_restart(payload: dict) -> tuple[int, dict]:
+    """Story 13.8: Pause-Knopf der 13.4-Abnahme — den Bot MITTEN im
+    laufenden Batch beenden, ohne etwas im Terminal zu tippen.
+
+    Validierung gegen state/upgrades.json: nur ein Batch im Status
+    `running` ist pausierbar (ohne Lauf wäre es ein sinnloser Restart,
+    der auch laufende Ingest-/Fetch-Jobs abbrechen würde — die
+    recover_interrupted() beim Boot wieder einreiht).
+
+    Absichtlich NICHT als Job über die Bot-Queue: der Worker ist
+    seriell, ein Restart-Auftrag würde erst NACH dem laufenden Batch
+    ausgeführt — die Pause käme zu spät. Der Kill läuft deshalb direkt
+    im HTTP-Thread-Timer, nachdem die Antwort rausgeschrieben ist."""
+    from . import upgrades as upgrades_mod
+
+    bid = (payload.get("batch_id") or "").strip()
+    if not bid:
+        return 400, {"error": "batch_id fehlt"}
+    batch = next((b for b in upgrades_mod.load().get("batches", [])
+                  if b.get("id") == bid), None)
+    if batch is None:
+        return 400, {"error": f"unbekannter Batch: {bid!r}"}
+    if batch.get("status") != "running":
+        return 400, {"error": f"Batch {bid} ist {batch.get('status')} — "
+                              "nur ein laufender Batch ist pausierbar"}
+    text = (f"⏸️ Batch {bid} pausiert: der Bot endet in "
+            f"{RESTART_KILL_DELAY:g} s, systemd startet neu "
+            "(RestartSec=15). Der Boot heilt den Batch auf "
+            "ingest-pending (13.4) — dann ▶️ Fortsetzen drücken; "
+            "bereits geholte Tracks werden NICHT erneut geladen.")
+    threading.Timer(RESTART_KILL_DELAY, _kill_for_restart).start()
+    return 200, {"queued": None, "text": text}
 
 
 def _action_upgrade_batch(payload: dict) -> tuple[int, dict]:

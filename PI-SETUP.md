@@ -738,6 +738,7 @@ Nach kurzer Zeit muss das Album in **Plexamp** auftauchen.
 | Cookies neu (nach Logout/Passwortwechsel) | Phase 3 wiederholen (nur Schritt 4-5 + scp) |
 | Review-Einheiten auf eigene Tags importieren | Handy: Bot-`/asis` (Knöpfe antippen) · Terminal: `musik.py asis --pending` |
 | Upgrade-Batches lossy→besser nachladen | Monitor `http://192.168.50.43:8283/monitor` → „⬆️ Upgrades": 🔍 Scan, je Batch ⬇️ Nachladen (≤109 Tracks), je Track 🔇 Behalten; Report: `reports/upgrade-report.md` (Story 3.3) |
+| Laufenden Upgrade-Batch unterbrechen/fortsetzen (browser-only) | Monitor → je laufendem Batch ⏸️ **Pause** (Bot-Prozess endet, systemd startet neu — RestartSec 15; der Boot heilt den Batch auf „wartet", Story 13.4/13.8) → ~30 s warten → ▶️ **Fortsetzen** (holt nur Rest-Import + Auswertung nach, kein Re-Download) |
 | Defekte Tags (Vinyl-Rips, Tribute, Junk-Artists) | automatisch: Reparatur aus Ordner-Identität vor jedem As-is (Story 9.9, Default an; aus: `musik: asis_folder_repair: no`) — kein Handeingreifen nötig |
 | Windows-Bestand nachträglich übernehmen | Phase 5b (SMB + scan + `asis --pending --unit …`) |
 | Plex-Scan manuell anstoßen | `.venv/bin/python musik.py plex` (meldet die konkrete Ursache, falls es hakt) |
@@ -961,7 +962,18 @@ gestempelt (MG-Quellen schreiben teils `Unknown`), dann importiert je
 Datei als Singleton per asis, wo der 2.3/2.8-Dupe-Vergleich rein
 qualitätsbasiert ersetzt/archiviert. Ohne Quelle / nicht besser =
 dokumentiertes Ergebnis; Reststände im Staging → Status `partial`,
-erneutes Anstoßen holt nur Import + Auswertung nach (kein Re-Download).
+erneutes Anstoßen holt nur Import + Auswertung nach. **⏸️ Pause /
+▶️ Fortsetzen (Stories 13.4/13.8, 16.12.):** ein Batch im Status
+`running` bietet ⏸️ Pause an — die Aktion `bot_restart` validiert den
+Status gegen `state/upgrades.json` und beendet den Bot-Prozess
+verzögert per 5.9-Primitiv (exit 75 → systemd Restart=on-failure,
+RestartSec=15); NICHT als Queue-Job, denn der serielle Worker würde
+erst nach dem Batch drankommen. Der Boot heilt den Zombie via
+`reconcile_stale()` auf `ingest-pending` (genau die 13.4-Funktion —
+das ist zugleich die Live-Abnahme des Story-13.4-Szenarios, komplett
+ohne Terminal), der Monitor zeigt den Batch dann mit ▶️ Fortsetzen;
+der Tab refresht Batch-Statusse per Signatur-Vergleich auch OHNE
+neuen Upgrade-Scan.
 Je Track „🔇 Behalten" nimmt ihn aus allen Batches (Entscheidungen
 überleben Rescans); Mehrfach-Treffer werden als `dup_risk` gemeldet.
 Grundlage: datierter Scope-Change 2026-11-18 in SCOPE.md. Das

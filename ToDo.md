@@ -2215,6 +2215,29 @@ Batch" steht noch aus (Nutzer-Playback-Beobachtung beim nächsten
       Baum („Updating/Skipping directory"-Flut), ohne dass ein File neu
       wäre. smoke_ingest_perf_gates Fall 5.
 
+- [x] 13.8 [ready-for-agent] **13.4-Abnahme ohne Terminal: Pause/Resume-
+      Buttons im Import-Monitor** — Nutzer-Vorgabe 16.12.: die
+      Live-Abnahme von 13.4 („Restart mitten im Batch → Batch danach
+      wieder anstoßbar ohne Handgriff") läuft KOMPLETT aus dem Browser,
+      nichts wird im Terminal getippt. Umsetzung: neue Monitor-Aktion
+      `bot_restart` — validiert gegen state/upgrades.json (nur ein
+      Batch im Status `running` ist pausierbar) und beendet den
+      Bot-Prozess nach der HTTP-Antwort per 5.9-Primitiv
+      (os._exit(75) → systemd Restart=on-failure, RestartSec=15).
+      Absichtlich NICHT als Job über die Queue: der serielle Worker
+      würde einen Restart-Auftrag erst NACH dem laufenden Batch
+      ausführen. Beim Boot heilt `reconcile_stale()` den Zombie auf
+      ingest-pending (exakt die 13.4-Funktion); der Batch erscheint
+      dann mit ▶️ Fortsetzen — derselbe vorhandene upgrade_batch-Pfad,
+      kein Re-Download bereits geholter Tracks. Dazu Monitor-Fix: die
+      Batch-Liste aktualisierte Statusse bisher nur bei neuem
+      Upgrade-Scan — jetzt auch bei Statuswechseln (Signatur-Vergleich
+      im 5-s-Poll), sonst bliebe Pause→geheilt→Fortsetzen unsichtbar.
+      smoke_bot_http +6 Fälle. Abnahme (browser-only): B013 Nachladen →
+      ⏸️ Pause → ~30 s warten (Monitor zeigt „Endpoint nicht
+      erreichbar" — normal) → ▶️ Fortsetzen → Batch läuft weiter,
+      Ergebnis-Check bei den Bot-Jobs.
+
 ## EPIC 14 — Performance-Audit Pi (nach 13.5–13.7, Baseline messen)
 
 *Diagnose-Runde nach dem Lastentzug; Reihenfolge nach vermutetem

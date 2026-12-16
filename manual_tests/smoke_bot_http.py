@@ -6,7 +6,8 @@ Starts the real ThreadingHTTPServer on an ephemeral port with a real
 asyncio loop (like the bot would), against a seeded temp state.json and
 patched path bindings. Checks the GET snapshot (counts, review list,
 backlog), the POST actions (asis enqueue + validation, retry enqueue +
-executor flip, ingest trigger, review-Answer 9.5) and error codes.
+executor flip, ingest trigger, review-Answer 9.5, bot_restart-Pause 13.8
+mit Kill-Hook statt echtem os._exit) and error codes.
 """
 
 import asyncio
@@ -25,6 +26,7 @@ import musik.bot_http as BH  # noqa: E402
 import musik.jobs as jobs_mod  # noqa: E402
 import musik.paths as paths_mod  # noqa: E402
 import musik.state as state_mod  # noqa: E402
+import musik.upgrades as upgrades_mod  # noqa: E402
 
 
 def _seed_state(sd: str) -> None:
@@ -232,6 +234,56 @@ def main() -> int:
             assert code == 400, (code, out)
             code, _out, _hdr = _get(port, "/api/nope")
             assert code == 404, code
+
+            # 7) Story 13.8: bot_restart (Pause der 13.4-Abnahme) — nur
+            #    ein Batch im Status `running` ist pausierbar; der Kill
+            #    ist ein verzögerter Prozess-Ende, KEIN Queue-Job
+            #    (der serielle Worker würde ihn erst NACH dem Batch
+            #    ausführen). _KILLER ersetzt den echten os._exit.
+            upgrades_mod.state_dir = lambda: sd  # Module-Bindung
+            BH.RESTART_KILL_DELAY = 0.05
+            fired: list[int] = []
+            BH._KILLER = lambda: fired.append(1)
+            upgrades_mod.save({
+                "scanned_ts": time.time(), "candidates": [],
+                "batches": [
+                    {"id": "upg-1-b013", "n": 3, "status": "running"},
+                    {"id": "upg-1-b014", "n": 2, "status": "queued"}]})
+            code, out = _post(port, "/api/action", {"action": "bot_restart"})
+            assert code == 400 and "batch_id fehlt" in out["error"], \
+                (code, out)
+            code, out = _post(port, "/api/action", {
+                "action": "bot_restart", "batch_id": "upg-1-nope"})
+            assert code == 400 and "unbekannter Batch" in out["error"], \
+                (code, out)
+            code, out = _post(port, "/api/action", {
+                "action": "bot_restart", "batch_id": "upg-1-b014"})
+            assert code == 400 and "laufender Batch" in out["error"], \
+                (code, out)
+            assert fired == [], fired  # Validierung schlägt vor dem Kill
+            code, out = _post(port, "/api/action", {
+                "action": "bot_restart", "batch_id": "upg-1-b013"})
+            assert code == 200, (code, out)
+            assert out.get("queued") is None, out  # kein Job → keine id
+            assert "Fortsetzen" in out.get("text", ""), out
+            time.sleep(0.5)
+            assert fired == [1], fired  # verzögerter Kill, genau einmal
+            assert queue.qsize() == 0, queue.qsize()  # nichts in der Queue
+            # nichts in die Job-Persistenz geschrieben
+            assert not [j for j in jobs_mod.load_jobs()
+                        if "Pause" in (j.get("text") or "")], \
+                "bot_restart darf keinen Job anlegen"
+
+            # 7b) Monitor-Seite enthält die 13.8-Marker (Pause-Knopf,
+            #     Fortsetzen, Status-Signatur-Refresh)
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{port}/monitor")
+            with urllib.request.urlopen(req, timeout=5) as r:
+                page = r.read().decode("utf-8")
+                assert r.status == 200
+            for marker in ("data-upgpause", "Fortsetzen",
+                           "bot_restart", "upgSigOf"):
+                assert marker in page, marker
         finally:
             srv.shutdown()
             loop.call_soon_threadsafe(loop.stop)
