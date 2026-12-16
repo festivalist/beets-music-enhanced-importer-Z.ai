@@ -2600,6 +2600,16 @@ eines Kerns. Bei echten Imports blieb der Walk (11:45–11:48: 5 Trigger
 
 ## Beim Nutzer anfragen (bei nächster Gelegenheit)
 
+- **Pi-Freeze-Muster (Befund 16.12.):** ZWEITER ungeplanter Reboot binnen
+  6 Tagen (10.12. 23:04, 16.12. ~15:08 freeze → 17:37 wieder online).
+  Journal endet beide Male **ohne** Shutdown-/Panic-/OOM-Einträge —
+  hartes Hängen (Power/PSU/SD/Watchdog?), kein Software-OOM. Temperatur
+  unauffällig (57 °C). Bitte: Netzteil/SD-Karte der ArgonEON prüfen
+  (Kabel sitzt? originäres Pi-Netzteil?); falls vorhanden, Hardware-
+  Watchdog aktivieren. Software-seitig robust: alle Dienste (bot, timer,
+  Plex) kamen beide Male sauber zurück, Batches überstehen den Reboot
+  (Status bleibt erhalten, Re-Fire nötig).
+
 - **CI-Status (Stand 16.12.):** der `smokes`-Job ist seit cf230c4
   wieder grün. Er war seit Story 12.1 (04.12.) bei jedem Push rot, und
   niemand las es; nach dem ersten Fix (`smoke_guard.py` gegen das
