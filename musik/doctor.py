@@ -110,12 +110,20 @@ def check_audio(items, ok_cache: dict, quick: bool) -> tuple[list[str], list[str
 
 def find_orphans(directory: str, db_paths: set[str]) -> tuple[list[str], list[str]]:
     """Audio files the DB doesn't know, split into true orphans and
-    files sitting in the `unsorted` drop zone (incoming, not yet imported).
+    files sitting in a staging drop zone (incoming, not yet imported).
+
+    Drop zones (story 5.2): the configured incoming root
+    (`paths.incoming_path()` — everything under it, e.g.
+    `_incoming/windows`, `_incoming/musicgrabber`) plus the legacy
+    `<library>/unsorted`. Derived from config, never hardcoded —
+    otherwise the doctor counts staging files as orphans.
     """
     from .scan import is_audio
+    from .paths import incoming_path
 
     trash = os.path.normcase(os.path.join(directory, "_trash") + os.sep)
-    unsorted_ = os.path.normcase(os.path.join(directory, "unsorted") + os.sep)
+    zones = [os.path.normcase(incoming_path()) + os.sep,
+             os.path.normcase(os.path.join(directory, "unsorted")) + os.sep]
     orphans: list[str] = []
     incoming: list[str] = []
     for dirpath, dirnames, filenames in os.walk(directory):
@@ -123,7 +131,7 @@ def find_orphans(directory: str, db_paths: set[str]) -> tuple[list[str], list[st
         if norm.startswith(trash):
             dirnames[:] = []
             continue
-        bucket = incoming if norm.startswith(unsorted_) else orphans
+        bucket = incoming if any(norm.startswith(z) for z in zones) else orphans
         for name in filenames:
             if not is_audio(name):
                 continue
@@ -343,7 +351,7 @@ def cmd_doctor(fix: bool = False, quick: bool = False, limit: int | None = None)
         ignore_row,
         f"| dead DB rows (file gone) | {len(dead)} |",
         f"| orphan audio files (no DB row) | {len(orphans)} |",
-        f"| incoming files in unsorted\\ (not yet imported) | {len(incoming)} |",
+        f"| incoming files in staging (not yet imported) | {len(incoming)} |",
         f"| corrupt files (decode test) | {len(corrupt)} |",
         f"| albums missing art | {len(missing_art)} |",
         f"| albums missing genre | {len(missing_genre)} |",
@@ -369,9 +377,9 @@ def cmd_doctor(fix: bool = False, quick: bool = False, limit: int | None = None)
     listing("Dead DB rows", dead)
     listing("Orphan audio files", orphans)
     if incoming:
-        lines += ["", f"## Incoming files in unsorted\\ — not yet imported "
+        lines += ["", f"## Incoming files in staging — not yet imported "
                       f"({len(incoming)})", "",
-                  "Run `musik scan --root \"<library>\\unsorted\"` + import to process these."]
+                  "Run `musik scan --root \"<incoming-root>\"` + import to process these."]
         lines += [f"- `{e}`" for e in incoming[:15]]
         if len(incoming) > 15:
             lines.append(f"- ... and {len(incoming) - 15} more")

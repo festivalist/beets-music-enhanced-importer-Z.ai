@@ -653,16 +653,15 @@ drin sein.*
       Staging win-lib leer und entfernt; Endstand **323 Alben /
       4.087 Items / 0 tote Pfade**; smoke_singles_split.py (5 Fälle),
       README-Regel, PI-SETUP 5b nachgezogen.
-- [ ] 5.2 [ready-for-agent] **doctor: Staging-Roots zählen als
-      „incoming", nicht als Orphans** — Befund 15.12. (`doctor --quick`
-      im 14.8-Integritäts-Gate): `find_orphans` kennt nur den Alt-Pfad
-      `unsorted/` als Drop-Zone; die echten Staging-Roots
-      (`_incoming/windows`, `_incoming/musicgrabber`) laufen als „orphan
-      audio files" — 246 der 247 gemeldeten Orphans sind Staging-Dateien
-      (MG-`Singles/Unknown`, offener Posten im EPIC-2-Block), die
-      Überschrift „999 issue(s)" ist damit aufgebläht. Fix: Drop-Zone aus
-      der konfigurierten `incoming_dir()` ableiten; Smoke mit Datei unter
-      `_incoming/<root>/…` gegen eine direkt im Bibliotheks-Root.
+- [x] 5.2 [ready-for-agent] **doctor: Staging-Roots zählen als
+      „incoming", nicht als Orphans** — ERLEDIGT 2026-12-16:
+      `find_orphans` leitet die Drop-Zonen jetzt aus der Config ab
+      (`paths.incoming_path()` inkl. aller Unterordner wie
+      `_incoming/windows`, `_incoming/musicgrabber`) plus Legacy-
+      `<library>/unsorted`; Report-Wording auf „staging" umgestellt.
+      Smoke smoke_doctor_orphans.py (10 Checks: Staging-Routing,
+      Legacy-Zone, echter Orphan, _trash-Skip, Non-Audio, Custom-
+      incoming_dir, DB-Row-Ausschluss).
 - [x] 5.3 [needs-info] **Eine Stray-Datei im Bibliotheksbestand:**
       `The Fratellis/2008 - Here We Stand/18 Look Out Sunshine!.m4a`
       (10.10., 9,9 MB) hat keinen DB-Row (Album-Track 4 ist als FLAC in
