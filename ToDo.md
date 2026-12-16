@@ -2254,6 +2254,14 @@ DB-Stichproben):**
   Import“-Probe für 14.1. Auswertung danach: Falls Analyselast im
   Streaming-Fenster messbar, `GenerateVADBehavior` asap → scheduled;
   Plan-Scan-Intervall entscheidet der Nutzer selbst (14.3).
+- **NEU (Befund 16.12. aus dem doctor --fix-Lauf): lastgenre-Backfill
+  bricht auf dem Pi ab** — `beet lastgenre genre:` → „The 'genre' field
+  is deprecated and will be removed in version 3.0.0. Use 'genres'
+  instead." (beets 2.14: Spalte heißt `genres`; Skill-Fallstrick schon
+  bekannt). 203 fehlende Genres wurden NICHT gefüllt, fetchart lief
+  (Ergebnis offen). Story-Kandidat: Backfill-Query auf `genres:`
+  umstellen + frisch füllen; meanwhile art-Ergebnis nach fetchart-Lauf
+  prüfen.
 - [ ] 14.1 [ready-for-agent] **Plex-Analyse drosseln/planen:** die
       „Plex Media Scanner Analysis"-Prozesse (Loudness + Sonic-Features,
       `GenerateVADBehavior=asap`) laufen als plex-User mit voller
