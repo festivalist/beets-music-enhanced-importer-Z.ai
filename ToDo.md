@@ -662,7 +662,7 @@ drin sein.*
       den Quarantäne-Flow nach `_trash/stray/20261215-204931/` mit
       Manifest-Zeile (außerhalb von `_trash` löscht kein Agent direkt);
       mit dem Leeren der Quarantäne (5.7) endgültig weg.
-- [ ] 5.4 [ready-for-agent] **Plex zeigt `_trash/` und `_incoming/`**
+- [x] 5.4 [ready-for-agent] **Plex zeigt `_trash/` und `_incoming/`**
       (Befund 15.12., Plex-DB gegen beets-DB): die Musik-Section steht
       auf `/mnt/music`; Quarantäne- und Staging-Ordner liegen darin und
       werden mit indiziert — 69.074 Plex-Tracks gegen 46.629 beets-Items,
@@ -679,7 +679,7 @@ drin sein.*
       unverändert, Musik-Scan kürzer. Braucht Owner-Freigabe — Plexamp
       verliert sichtbar rund 22.400 Tracks (s. „Beim Nutzer anfragen").
       **Freigabe 15.12. („ja, _trash/ und _incoming/ ausblenden") —
-      UMGESETZT 2026-12-15, Live-Abnahme folgt, dann abhaken:** Muster
+      UMGESETZT 2026-12-15 (233465f, 610fc97), live abgenommen:** Muster
       werden aus den konfigurierten Ordnern abgeleitet
       (`trash_path()`, `incoming_path()`, `backup_path()` — reine
       Abfragen ohne `makedirs`; ein Ordner außerhalb des Bibliotheks-Roots
@@ -696,6 +696,22 @@ drin sein.*
       abgespeicherte Owner-Datei hätte jeden Ingest-Lauf crashen lassen
       (jetzt byteweise erhalten), verlinkte Systemordner bekamen kein
       Muster, `trash_dir: null` hätte einen Ordner „None" angelegt.
+      **Live-Abnahme 15.12. (Pi):** der 21:00-Ingest legte
+      `/mnt/music/.plexignore` an (Kopfzeilen + `_trash/*`, `_incoming/*`,
+      `_backups/*`) und vermerkte den Scan (Wiedergabe lief); der 21:15-Lauf
+      holte ihn nach. Danach in der Plex-DB: Teile unter `_trash` 22.219 →
+      0, unter `_incoming` 226 → 0, gesamt 69.074 → 46.628 bei 46.629
+      beets-Items — kein Plex-Teil ohne beets-Row, und der eine beets-Row
+      ohne Teil ist die vorbestehende `/mnt/music/_/0000 -/00.mov`;
+      verschwunden sind nur Trash-/Staging-Einträge (Artists 4.389 →
+      4.334, Alben 9.518 → 7.177). Playlists identisch (23 Playlists,
+      2.235 Einträge, gleiche Zeitstempel). `doctor`: „0 pattern(s)
+      missing", Vermerk gelöscht. **Scan-Dauer nicht belegt:** der einzige
+      Leerlauf-Scan im Log (15.12. 16:08, vor der Umstellung, 69.074
+      Teile) dauerte 34 s; alle Scans danach fielen in laufende
+      Upgrade-Batches (21:15: 1.023 s — dabei entfielen 22.445 Teile;
+      23:44: 75 s; 01:03: 897 s) und sind damit nicht vergleichbar. Die
+      Leerlauf-Messung gehört zur 14.1/14.3-Nachmessung.
 - [x] 5.5 [wontfix] **Musik-Section ohne Echtzeit-Erkennung** — Probe
       15.12.: eine neue sichtbare Datei unter `/mnt/music/_incoming/`
       löste in 108 s keinen Scan aus; dieselbe Probe in `Filme`,
@@ -752,7 +768,7 @@ drin sein.*
       Scan im Plex-Log; Bot neu gestartet (16:09:57, Queue leer), Monitor
       200. Damit ist der Weg frei, das Plan-Scan-Intervall hochzusetzen
       (14.3).
-- [ ] 5.7 [ready-for-agent] **Quarantäne leeren — nur über einen
+- [x] 5.7 [ready-for-agent] **Quarantäne leeren — nur über einen
       gegürteten Befehl** (Nutzer 15.12.: „_trash auch mal löschen").
       Die Quarantäne hielt 214,2 GB in 33.593 Dateien (duplicate 170,6 GB,
       source-cleanup 15,2, va-redundant 13,9, orphans-mp3-20261210 10,7
@@ -773,8 +789,54 @@ drin sein.*
       Quarantäne war beim Vorfall 7.7 die Rettungsquelle; wer eine
       Aufbewahrungsregel will, macht dafür eine eigene Story. Smokes:
       smoke_trash_empty (8 Teile), smoke_guard unverändert grün.
-      **UMGESETZT 2026-12-15 — das Live-Leeren auf dem Pi folgt, dann
-      abhaken.**
+      **UMGESETZT 2026-12-15 (352a084), live geleert und abgenommen:**
+      Dry-Run-Liste geprüft, Snapshot `Musik-pre-import-20261215-210139`
+      gezogen, `musik trash --empty --snapshot …` hat 15 Ordner /
+      33.594 Dateien / 214,2 GB in 50 s entfernt (Exit 0); in `_trash`
+      steht nur noch `manifest.csv` mit 15 `purged`-Zeilen. Gate `musik
+      doctor --quick`: 46.629 Items / 3.615 Alben, 0 tote Rows, 0
+      korrupt. Der Platz ist damit noch nicht frei (5.8).
+- [ ] 5.8 [ready-for-human] **Platz der geleerten Quarantäne freigeben
+      (214,2 GB) — kein Druck, 11 TB sind frei.** Die gelöschten Ordner
+      liegen noch in jedem älteren Snapshot, der sie mitgenommen hat:
+      Tages- und Wochen-Snapshots (rotieren von selbst: 7 Tage /
+      4 Wochen) und die zwei `Musik-pre-import-20261210-*` (rotieren
+      nie). Einzeln löschen bringt nichts —
+      `Musik-pre-import-20261215-210139` hält exklusiv 120 KiB (`btrfs
+      filesystem du -s`). Entscheidung des Nutzers: die beiden
+      10.12.-pre-import-Snapshots per `sudo btrfs subvolume delete
+      /srv/dev-disk-by-uuid-*/.snapshots/<Name>` löschen oder behalten.
+      Der RO-Snapshot `Musik-2026-12-03-manual-ro` bleibt davon
+      unberührt.
+- [ ] 5.9 [ready-for-agent] **Bot läuft nach einem Pull mit gemischtem
+      Code** — der Bot importiert viele Module erst bei Gebrauch. Vier
+      Pulls am 15.12. (20:45–21:34) ohne Neustart, weil die Queue nie
+      leer war: als b012 um 22:00 anlief, lud der seit 16:09 laufende
+      Prozess die neue `ingest.py` in den alten Stand und starb an
+      `ImportError: cannot import name 'ensure_plexignore' from
+      'musik.plex'` — Batch auf „error". Behoben durch Requeue am 16.12.
+      um 05:38 (Job 18867871; ein erneutes Anstoßen bucht nur nach, kein
+      Re-Download). Die Regel „nach Pull Bot neu starten" (PI-SETUP
+      5.7d Punkt 2) hängt am Menschen und an einer leeren Queue — genau
+      die fehlt während einer Batch-Nacht. Fix: der Bot merkt sich beim
+      Start den Codestand (`mtime` je `musik/*.py`) und vergleicht ihn vor
+      jedem Job; bei Abweichung führt er den Job nicht im Mischbestand
+      aus, sondern startet sich geordnet neu (wie nach einem Absturz)
+      und nimmt den Job danach wieder an. Akzeptanz: ein Pull bei
+      laufender Queue führt nie zu Misch-Code; ein Job geht dabei nicht
+      verloren. Smoke mit angefasster `.py` zwischen zwei Jobs.
+- [ ] 5.10 [ready-for-agent] **Ingest-Timer meldet „failed", wenn das
+      Ingest-Lock belegt ist** — `ExecStart` der Unit ist `flock -n …
+      musik.py ingest`; bei belegtem Lock endet `flock` mit Exit 1 und
+      die Unit steht auf `failed` (16.12. 05:00/05:15/05:30 während
+      Batch b011): kein Fehler, sondern der vorgesehene Ausfall, weil der
+      Bot-Job dasselbe Lock hält. Es sieht aber wie ein Defekt aus und
+      übertönt echte Fehler. Fix in `install.d/60-musik.sh`: `flock -n
+      -E 75`, Exit 75 wird zu einer Journal-Zeile („ingest: Lock belegt
+      — Bot-Job läuft, Lauf übersprungen") mit Exit 0, jeder andere
+      Exit-Code bleibt erhalten. Akzeptanz: während ein Batch läuft,
+      bleibt die Unit aktiv bzw. clean; ein echter Fehler (Exit ≠ 0 ≠
+      75) steht weiter auf failed. Smoke für den Wrapper.
 - [ ] Offene Testfälle aus PI-SETUP Phase 8 (mobiler Netz-Test, 256-kbps-
       ffprobe-Check)
 - [ ] SCOPE §8 unverändert: retag --apply, Deezer-Plugin, slskd/Soulseek,
@@ -2164,6 +2226,10 @@ DB-Stichproben):**
       14.8 melden die inotify-Watches keine Fehler mehr — Hinweis, dass
       der Plan-Scan verzichtbar sein könnte; vor dem Hochsetzen prüfen,
       ob neue Imports trotzdem ohne Verzögerung in Plex landen).
+      **Nutzer 15.12.: das Plan-Scan-Intervall stellt er selbst ein**
+      (Plex Web, s. PI-SETUP 5.7d Punkt 1) — kein Agenten-Eingriff in die
+      Plex-Konfiguration; offen bleiben die 24-h-Nachmessung und die
+      Leerlauf-Scan-Dauer nach `.plexignore` (5.4).
 - [ ] 14.4 [needs-info] **Hardware-Scope-Change:** Pi 5 / Musik-Storage-
       Entkopplung — kostet Geld; zurückgestellt, bis die Software-Hebel
       (14.5–14.8) nachgemessen sind, dann Entscheidung des Nutzers
@@ -2296,15 +2362,22 @@ eines Kerns. Bei echten Imports blieb der Walk (11:45–11:48: 5 Trigger
 
 ## Beim Nutzer anfragen (bei nächster Gelegenheit)
 
-- **CI-Status:** Der `smokes`-Job war seit Story 12.1 (04.12.) bei jedem
-  Push rot — `smoke_guard.py` lief gegen den Setup-Gate der CLI (frischer
-  Checkout ohne `config.yaml`); behoben 15.12. (Helfer
-  `manual_tests/_smoke_support.py` leiht sich eine). Der `install`-Job
-  scheitert weiter an „Run install.sh" (laut Workflow-Kommentar known:
-  offen gehaltene Module plex/musicgrabber) — damit bleibt jeder Run
-  insgesamt rot und ein echter Fehler im Smoke-Job fällt nicht auf.
-  Bewusst so? Sonst `continue-on-error` für den Install-Job oder den
-  Fix; und Push-Gate: nach jedem Push den Run lesen (Agenten-Pflicht).
+- **CI-Status (Stand 16.12.):** der `smokes`-Job ist seit cf230c4
+  wieder grün. Er war seit Story 12.1 (04.12.) bei jedem Push rot, und
+  niemand las es; nach dem ersten Fix (`smoke_guard.py` gegen das
+  Setup-Gate der CLI, 5ff1e41) kamen drei weitere CI-only-Fehler zum
+  Vorschein: `smoke_ingest_perf_gates` schrieb eine echte
+  `.plexignore` in echte Bibliotheks-Roots (Runner-Isolation mit
+  temporärem HOME, 0fc0b4e), das Setup-Gate prüfte einen fest
+  verdrahteten Pfad (d2e40a1), `smoke_playlist_recovery` brauchte
+  ffmpeg (cf230c4). Seitdem läuft die Suite lokal wie in CI, und
+  „nach jedem Push den Run lesen" steht in musik-testdaten. **Offen ist
+  der Nutzer-Entscheid:** der `install`-Job scheitert weiter in „Run
+  install.sh" an den Modulen `musicgrabber` (MG-Web-UI nicht
+  erreichbar) und `plex` (plexmediaserver-Installation) — das Modul
+  `musik` ist dort grün. Damit bleibt jeder Run insgesamt rot, und ein
+  neuer Fehler in `install` fällt nicht auf. Bewusst so? Sonst
+  `continue-on-error` für den Install-Job oder der Fix.
 - Pi: SSH-Zugang/Host bekannt geben für Ferndeployment von Phase 9 — oder
   Bestätigung, dass die Phase selbst ausgeführt wird
 - Testdaten für Story 1.3, falls nicht present: Spotify-Playlist-Link,

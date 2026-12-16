@@ -64,6 +64,19 @@ pre-import`. Nach jedem Batch: Integritäts-Check (`doctor --quick` /
 `report --verify`), bei der ersten toten Row sofort stoppen. Details:
 PI-SETUP.md „Datenverlust-Wiederherstellung & Batch-Sicherheitsregeln".
 
+## Pi-Deploy: gezogener Code und laufender Bot (2026-12-16)
+
+Der Bot (`musik-bot`) importiert viele Module erst bei Gebrauch. Nach
+jedem Pull auf dem Pi, der `musik/*.py` ändert, den Bot neu starten,
+sobald kein Job läuft (`/api/status`: `running: 0`) — nicht aufschieben,
+auch nicht weil Jobs queued sind (sie überleben den Neustart, ein
+laufender Job nicht). Sonst lädt der alte Prozess beim nächsten Job die
+neuen Module in den alten Stand: 16.12. starb Batch b012 an
+`ImportError: cannot import name 'ensure_plexignore'` nach vier Pulls
+ohne Neustart. Vor jedem Commit `git fetch` (parallele Sessions teilen
+den Checkout); laufende Batches und Skripte anderer Sitzungen nicht
+anfassen. Dauerhafte Lösung: ToDo 5.9.
+
 ## Scope
 
 Der gültige Scope steht in SCOPE.md. Erweiterungen werden — wie 2026-09-17,

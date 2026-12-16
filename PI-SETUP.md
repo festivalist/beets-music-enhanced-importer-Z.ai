@@ -472,9 +472,19 @@ vermuteten Symptome „Plex-Analyse" und „PMS zu langsam":
    State dauert **55 s / 27 s CPU** (vorher 66–85 min / 32–43 CPU-min,
    back-to-back); nach einem Import oder anderen DB-Schreibzugriff baut
    der nächste Lauf die Watchlists neu (rund 2 min).
-   **Nach einem Pull `musik-bot` neu starten**, wenn keine Job läuft —
-   der Bot ruft den Ingest prozessintern auf und läuft sonst mit dem
-   alten Code weiter.
+   **Nach jedem Pull, der `musik/*.py` ändert, `musik-bot` neu starten**
+   — nicht aufschieben, auch nicht weil „ein Job queued ist": der Bot
+   importiert viele Module erst bei Gebrauch, ein Prozess, der vor dem
+   Pull lief, lädt beim nächsten Job also die **neuen** Module in den
+   **alten** Stand. 16.12., Batch b012: der seit dem Vortag laufende Bot
+   lud die neue `ingest.py` und starb an `ImportError: cannot import
+   name 'ensure_plexignore' from 'musik.plex'` — Batch auf „error",
+   nach dem Neustart erneut anstoßen. Sicher ist der Neustart, sobald
+   **kein Job läuft** (Monitor bzw. `/api/status`: `running: 0`);
+   queued Jobs überleben ihn (der Bot reiht sie beim Start wieder ein),
+   ein laufender wird abgebrochen. Ein Pull, der nur Doku ändert,
+   betrifft den laufenden Prozess nicht. Dass der Bot geänderten Code
+   selbst erkennt, ist ToDo 5.9.
 3. **Playlist-Matching ist indiziert** (Titel-Anfang + exakter Artist,
    Ergebnis identisch zum Vollscan), die Bibliothek wird pro DB-Zustand
    einmal geladen, Item-Ids kommen per `SELECT id`. Ein Rebuild aller
@@ -494,7 +504,9 @@ vermuteten Symptome „Plex-Analyse" und „PMS zu langsam":
    der Datei (`_trash/*` = der Inhalt von `_trash`, nie ein Artist
    dieses Namens tiefer im Baum); `#` ist Kommentar, `*` der einzige
    Wildcard. Plex wendet die Datei erst beim nächsten Scan der Section
-   an — erst dann verschwinden die Trash-/Staging-Einträge aus Plexamp.
+   an — erst dann verschwinden die Trash-/Staging-Einträge aus Plexamp
+   (15.12.: Teile unter `_trash` 22.219 → 0, unter `_incoming` 226 → 0,
+   Playlists unverändert).
    Weil das die DB nicht ändert, vermerkt `musik` jede Erweiterung der
    Datei als Ausstehenden Plex-Scan: der laufende Befehl fragt den Scan
    ohne Warteschleife an (läuft eine Wiedergabe, bleibt der Vermerk
@@ -758,8 +770,13 @@ echte Ordner der obersten Ebene; `manifest.csv` bleibt und erhält eine
 pre-import`, Namen aus der Ausgabe merken; (2) `musik trash` ansehen,
 dann `musik trash --empty --dry-run`; (3) `musik trash --empty --snapshot
 <Name>`; (4) `musik doctor --quick` (Batch-Integritäts-Gate). Der Platz
-wird erst frei, wenn der Snapshot gelöscht wird — `pre-import`-Snapshots
-rotieren nicht. Zurückholen aus dem Snapshot: Ordner per `cp -a
+wird erst frei, wenn **kein** Snapshot die gelöschten Daten mehr teilt:
+der angegebene `pre-import`-Snapshot (rotiert nie) und jeder ältere
+Tages-/Wochen-Snapshot, der die Ordner noch enthält (rotieren von selbst:
+7 Tage / 4 Wochen) — einzeln löschen bringt nichts. Was ein Snapshot
+allein hält, zeigt die Spalte „Exclusive" von `sudo btrfs filesystem du
+-s /srv/dev-disk-by-uuid-*/.snapshots/<Name>` (16.12. für
+`Musik-pre-import-20261215-210139`: 120 KiB bei 636 GiB). Zurückholen aus dem Snapshot: Ordner per `cp -a
 --reflink=auto` aus `/srv/dev-disk-by-uuid-*/.snapshots/<Name>/_trash/…`
 (das Snapshot-Verzeichnis ist der Bibliotheks-Root).
 
