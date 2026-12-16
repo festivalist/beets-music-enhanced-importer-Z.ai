@@ -2128,8 +2128,16 @@ identisch):** siehe Story-Boxen oben. Abnahme-Testfall „Stream während
 Batch" steht noch aus (Nutzer-Playback-Beobachtung beim nächsten
  Import-Fenster).
 
-- [ ] 13.4 [ready-for-agent] **Batch-Zombie-`running` nach Bot-Kill:
-      Reconcile + TimeoutStopSec** — Befund 14.12. 17:09: systemd-Stop-
+- [x] 13.4 [ready-for-agent] **Batch-Zombie-`running` nach Bot-Kill:
+      Reconcile + TimeoutStopSec** — ERLEDIGT 2026-12-16:
+      `upgrades.reconcile_stale()` flippt beim Bot-Start JEDES
+      `running` auf `ingest-pending` (der Bot ist die einzige
+      Batch-Instanz — Boot heißt: Thread tot; kein X-min-Heuristik-
+      Alter nötig), Journal-Zeile „reconciled zombie batch(es)";
+      Unit-Vorlage bekam `TimeoutStopSec=300`. Smoke
+      smoke_upgrades_reconcile.py (11 Checks) grün; Abnahme live
+      (Pi-Deploy + Restart eines laufenden Batches) steht noch aus.
+      Ursprungsbefund 14.12. 17:09: systemd-Stop-
       Timeout des musik-bot tötete einen laufenden b011-Job; der Batch
       blieb in `state/upgrades.json` als `status: running` ohne lebenden
       Job hängen. Weder `recover_interrupted` (kennt nur Fetch/Playlist-

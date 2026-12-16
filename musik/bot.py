@@ -1050,6 +1050,15 @@ async def _post_init(app) -> None:
     killed, requeued = jobs_mod.recover_interrupted()
     for job in requeued:
         queue.put_nowait(job)
+    # Story 13.4: batches stuck on `running` are zombies at boot (only
+    # this process runs them) — flip them to ingest-pending so retry
+    # chains stop hitting "running — nicht anstoßbar".
+    from . import upgrades as upgrades_mod
+
+    healed = upgrades_mod.reconcile_stale()
+    if healed:
+        print(f"bot: reconciled zombie batch(es) running -> ingest-pending: "
+              f"{', '.join(healed)}")
     app.create_task(_worker(app))
     http_cfg = musik_config().get("bot_http") or {}
     if http_cfg.get("enabled", True):

@@ -495,6 +495,20 @@ vermuteten Symptome „Plex-Analyse" und „PMS zu langsam":
    ein). Der manuelle Neustart nach einem Pull bleibt die erste Wahl
    (er greift sofort statt erst beim nächsten Job) — der Wächter ist
    die Absicherung für Batch-Nächte, in denen die Queue nie leer wird.
+   **Batch-Zombie-Reparatur (Story 13.4, seit 16.12.):** nur der
+   Bot-Prozess führt Upgrade-Batches aus — startet er, ist jedes
+   `running` in `state/upgrades.json` ein Zombie (sein Thread starb mit
+   dem alten Prozess; Befund 14.12.: systemd-Stop-Timeout tötete den
+   Bot während b011, Retry-Ketten bekamen endlos „running — nicht
+   anstoßbar"). Der Bot flippt solche Batches beim Start nach
+   `ingest-pending` (`upgrades.reconcile_stale`, Journal-Zeile
+   „reconciled zombie batch(es)") — erneutes Anstoßen (Monitor/Monitor-
+   Retry) holt nur Import + Auswertung nach, kein Re-Download. Die
+   Unit bekommt dazu `TimeoutStopSec=300` (Default 90 s tötete den
+   Bot mitten im Batch) — bestehende Instanz:
+   `sudo systemctl edit musik-bot` → `[Service]` +
+   `TimeoutStopSec=300`, oder die Zeile per Hand in
+   `/etc/systemd/system/musik-bot.service` + `daemon-reload`.
 3. **Playlist-Matching ist indiziert** (Titel-Anfang + exakter Artist,
    Ergebnis identisch zum Vollscan), die Bibliothek wird pro DB-Zustand
    einmal geladen, Item-Ids kommen per `SELECT id`. Ein Rebuild aller

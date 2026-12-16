@@ -787,6 +787,29 @@ def save(state: dict) -> None:
         raise
 
 
+def reconcile_stale() -> list[str]:
+    """Boot-Zeit-Reparatur für Batch-Zombies (Story 13.4): der Bot-Prozess
+    ist die einzige Instanz, die Upgrade-Batches ausführt (Bot-Job,
+    serieller Worker) — startet er, ist jedes `running` in
+    state/upgrades.json ein Zombie, dessen Thread mit dem alten Prozess
+    gestorben ist (Befund 14.12.: systemd-Stop-Timeout tötete den Bot
+    während b011; der Batch hing endlos auf `running`, Retry-Ketten
+    bekamen „running — nicht anstoßbar"). Flip auf `ingest-pending`:
+    erneutes Anstoßen holt nur Import + Auswertung nach (kein
+    Re-Download), der Pfad ist resümierbar. Gibt die reparierten
+    Batch-IDs zurück."""
+    st = load()
+    healed: list[str] = []
+    for batch in st.get("batches", []):
+        if batch.get("status") == "running":
+            batch["status"] = "ingest-pending"
+            batch["zombie_healed_ts"] = time.time()
+            healed.append(batch.get("id") or "?")
+    if healed:
+        save(st)
+    return healed
+
+
 def summary() -> dict:
     """Leichte Sicht für den 5-s-Snapshot (keine Kandidaten-Liste)."""
     st = load()

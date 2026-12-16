@@ -133,6 +133,9 @@ WorkingDirectory=$PROJECT_DIR
 ExecStart=$PROJECT_DIR/.venv/bin/python -u musik.py bot
 Restart=on-failure
 RestartSec=15
+# Story 13.4: default 90 s killed the bot mid-batch once (b011, 14.12.)
+# — give the shutdown (ingest.lock wait, import finishing) more rope.
+TimeoutStopSec=300
 
 [Install]
 WantedBy=multi-user.target
