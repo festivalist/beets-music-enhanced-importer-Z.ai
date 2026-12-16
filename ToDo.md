@@ -807,18 +807,15 @@ drin sein.*
       steht nur noch `manifest.csv` mit 15 `purged`-Zeilen. Gate `musik
       doctor --quick`: 46.629 Items / 3.615 Alben, 0 tote Rows, 0
       korrupt. Der Platz ist damit noch nicht frei (5.8).
-- [ ] 5.8 [ready-for-human] **Platz der geleerten Quarantäne freigeben
-      (214,2 GB) — kein Druck, 11 TB sind frei.** Die gelöschten Ordner
-      liegen noch in jedem älteren Snapshot, der sie mitgenommen hat:
-      Tages- und Wochen-Snapshots (rotieren von selbst: 7 Tage /
-      4 Wochen) und die zwei `Musik-pre-import-20261210-*` (rotieren
-      nie). Einzeln löschen bringt nichts —
-      `Musik-pre-import-20261215-210139` hält exklusiv 120 KiB (`btrfs
-      filesystem du -s`). Entscheidung des Nutzers: die beiden
-      10.12.-pre-import-Snapshots per `sudo btrfs subvolume delete
-      /srv/dev-disk-by-uuid-*/.snapshots/<Name>` löschen oder behalten.
-      Der RO-Snapshot `Musik-2026-12-03-manual-ro` bleibt davon
-      unberührt.
+- [x] 5.8 [ready-for-human] **Platz der geleerten Quarantäne freigeben
+      (214,2 GB) — ERLEDIGT 2026-12-16:** die gelöschten Ordner
+      liegen in den älteren Snapshots, die sie mitgenommen haben —
+      Tages-/Wochen-Snapshots rotieren von selbst (7 Tage / 4 Wochen);
+      der Nutzer hat am 16.12. die beiden rotier-never
+      `Musik-pre-import-20261210-*` per `btrfs subvolume delete`
+      löschen lassen. Der RO-Snapshot `Musik-2026-12-03-manual-ro`
+      bleibt unberührt, `Musik-pre-import-20261215-210139` (exklusiv
+      120 KiB) bleibt bestehen.
 - [x] 5.9 [ready-for-agent] **Bot läuft nach einem Pull mit gemischtem
       Code** — der Bot importiert viele Module erst bei Gebrauch. Vier
       Pulls am 15.12. (20:45–21:34) ohne Neustart, weil die Queue nie
