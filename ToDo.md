@@ -965,11 +965,12 @@ kein first-class Re-Home → Story 7.2.
       Share-Probe vor dem ersten Kopieren); README „Windows-PC → Pi
       library" + Dateitabelle, PI-SETUP Phase 10; Deploy auf Ziel-Pi
       (config-Roots + Dropzone) im selben Zug.
-- [ ] 7.7 NEU (Nutzer-Entscheidung 2026-10-10 „Importieren"): Alt-Kollek-
+- [x] 7.7 NEU (Nutzer-Entscheidung 2026-10-10 „Importieren"): Alt-Kollek-
       tion im Musik-Share (581 Ordner / 108 GB) über musik importieren —
       scan → Trockenlauf → asis-Echtlauf (stundenlang, nohup) → cleanup →
       doctor → Plex-Scan; Überschneidungen mit dem Bestand klären die
       Qualitätstiers; beets organisiert die Dateien nach config-Regeln um.
+      **ERLEDIGT — Nutzer-Bestätigung 16.12.2026 (Import abgeschlossen).**
       **⚠️ VORFALL 2026-12-03 (Datenverlust, Agent-Schuld — offene
       Wiederherstellung):** Der Agent betrieb 7.7 eigenständig (Batches à
       ~45 Ordner kopieren → Timer importieren → verifizieren → Originale
