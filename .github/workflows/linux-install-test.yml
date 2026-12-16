@@ -45,14 +45,19 @@ jobs:
           if .venv/bin/python manual_tests/run_smokes.py 2>&1 | tee smokes.log; then
             exit 0
           fi
-          # job logs need repo-admin; surface the failure tails as
-          # error annotations (public check-runs API, max 10/step)
-          grep -A 20 "^FAIL" smokes.log | while IFS= read -r line; do
-            printf '::error::%s\n' "${line//'%'/'%25'}"
-          done
-          tail -n 10 smokes.log | while IFS= read -r line; do
-            printf '::error::%s\n' "${line//'%'/'%25'}"
-          done
+          # job logs need repo-admin; surface the cause as error
+          # annotations (public check-runs API, max 10/step): the names of
+          # all failing smokes, then the LAST lines of the first one — the
+          # first lines after FAIL never contain the traceback (15.12.2026:
+          # four pushes to peel one invisible failure after another)
+          failed="$(grep '^FAIL' smokes.log | awk '{print $2}' | tr '\n' ' ')"
+          printf '::error::failed smokes: %s\n' "${failed//'%'/'%25'}"
+          first="$(grep '^FAIL' smokes.log | head -n 1 | awk '{print $2}')"
+          if [ -n "$first" ]; then
+            .venv/bin/python manual_tests/run_smokes.py "$first" 2>&1 | tail -n 9 | while IFS= read -r line; do
+              printf '::error::%s\n' "${line//'%'/'%25'}"
+            done
+          fi
           exit 1
 
   install:
