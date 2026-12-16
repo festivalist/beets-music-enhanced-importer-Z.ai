@@ -483,8 +483,18 @@ vermuteten Symptome „Plex-Analyse" und „PMS zu langsam":
    **kein Job läuft** (Monitor bzw. `/api/status`: `running: 0`);
    queued Jobs überleben ihn (der Bot reiht sie beim Start wieder ein),
    ein laufender wird abgebrochen. Ein Pull, der nur Doku ändert,
-   betrifft den laufenden Prozess nicht. Dass der Bot geänderten Code
-   selbst erkennt, ist ToDo 5.9.
+   betrifft den laufenden Prozess nicht.
+   **Seit 2026-12-16 (Story 5.9) erkennt der Bot geänderten Code
+   selbst:** beim Start merkt er sich den Fingerprint (`mtime_ns` +
+   Größe je `musik/*.py`) und vergleicht ihn vor jedem Job — auch vor
+   Monitor-Jobs (sie laufen im selben Worker). Bei Abweichung führt er
+   den Job nicht aus (er bleibt „queued“ in der Persistenz), schickt
+   dem wartenden Chat eine Notice und startet sich geordnet neu
+   (Exit 75 → systemd `Restart=on-failure`, nach 15 s ist der frische
+   Prozess da und `recover_interrupted` reiht die wartenden Jobs wieder
+   ein). Der manuelle Neustart nach einem Pull bleibt die erste Wahl
+   (er greift sofort statt erst beim nächsten Job) — der Wächter ist
+   die Absicherung für Batch-Nächte, in denen die Queue nie leer wird.
 3. **Playlist-Matching ist indiziert** (Titel-Anfang + exakter Artist,
    Ergebnis identisch zum Vollscan), die Bibliothek wird pro DB-Zustand
    einmal geladen, Item-Ids kommen per `SELECT id`. Ein Rebuild aller

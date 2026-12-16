@@ -17,6 +17,7 @@ This bot is independent of the ZCode desktop Telegram relay.
 import asyncio
 import json
 import os
+import sys
 import threading
 import time
 import traceback
@@ -45,6 +46,75 @@ from .paths import PROJECT_DIR, bootstrap, musik_config
 from .scan import artist_values, tags_complete
 
 MAX_MESSAGE_LEN = 400
+
+# Story 5.9: fingerprint of the on-disk code at process start. The bot
+# imports many modules only when a job needs them — a git pull while the
+# queue keeps running left the old process loading NEW modules into the
+# OLD import state and batch b012 died on `ImportError: cannot import
+# name 'ensure_plexignore'` (four pulls without a restart, 15./16.12.).
+_CODE_STATE_AT_START: dict | None = None
+# Exit code for the ordered self-restart: EX_TEMPFAIL — systemd's
+# `Restart=on-failure` restarts the unit, jobs survive on disk via
+# jobs.recover_interrupted() in the fresh process.
+RESTART_EXIT = 75
+
+
+def code_state() -> dict[str, tuple[int, int]]:
+    """mtime_ns + size of every ``musik/*.py`` — the package whose
+    modules a job can import late (ingest, plex, …). MusicGrabber code
+    lives in its container (HTTP from here), so a git pull can never
+    mix it into this process."""
+    state: dict[str, tuple[int, int]] = {}
+    pkg = os.path.join(PROJECT_DIR, "musik")
+    if not os.path.isdir(pkg):
+        return state
+    for name in sorted(os.listdir(pkg)):
+        if not name.endswith(".py"):
+            continue
+        try:
+            st = os.stat(os.path.join(pkg, name))
+        except OSError:
+            continue
+        state[f"musik/{name}"] = (st.st_mtime_ns, st.st_size)
+    return state
+
+
+def code_changed_since(state: dict | None) -> bool:
+    """True when the on-disk code differs from ``state`` (a pull landed)."""
+    if not state:
+        return False
+    return code_state() != state
+
+
+def _self_restart_now() -> None:
+    """Kill the process so systemd restarts us (Restart=on-failure,
+    RestartSec=15). Deliberately abrupt like a crash (Story 11.6 model):
+    no job is running at the gate, queued jobs keep status 'queued' in
+    the store and are re-enqueued by recover_interrupted()."""
+    print("bot: Selbst-Restart wegen Codewechsel (Story 5.9) …", flush=True)
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(RESTART_EXIT)
+
+
+async def _restart_for_code_update(app, job: dict) -> None:
+    """Ordered self-restart instead of running a job in mixed code:
+    announce, then exit non-zero (systemd takes it from there)."""
+    print("bot: Codestand geändert seit Prozessstart (git pull während "
+          "laufender Queue) — geordneter Selbst-Restart; Job(s) bleiben "
+          "in der Persistenz auf queued (Story 5.9)", flush=True)
+    chat_id = job.get("chat_id")
+    if chat_id:
+        try:
+            await asyncio.wait_for(app.bot.send_message(
+                chat_id=chat_id, text=(
+                    "🔄 Neuer Codestand erkannt (Deploy bei laufender "
+                    "Warteschlange) — der Bot startet geordnet neu und "
+                    "nimmt die wartenden Jobs danach automatisch an."
+                )), timeout=10)
+        except Exception as e:  # never block the restart on a telegram hiccup
+            print(f"bot: restart-notify failed: {e}")
+    _self_restart_now()
 
 
 def _token_file() -> str:
@@ -916,6 +986,15 @@ async def _worker(app) -> None:
     loop = asyncio.get_running_loop()
     while True:
         job = await queue.get()
+        # Story 5.9: a pull that landed while the queue kept running must
+        # never meet this process's old imports halfway (b012 died on
+        # exactly that). Don't run the job — restart cleanly; the job
+        # keeps status 'queued' in the store and is re-enqueued by
+        # recover_interrupted() in the fresh process. This gate sees
+        # every execution path: Telegram links, callbacks and the
+        # Import-Monitor's HTTP jobs all come through this single queue.
+        if code_changed_since(_CODE_STATE_AT_START):
+            await _restart_for_code_update(app, job)
         try:
             await asyncio.to_thread(_run_job, job, app, loop)
         except Exception:
@@ -1323,6 +1402,10 @@ async def _on_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
 def cmd_bot() -> int:
     bootstrap()
+    # Story 5.9: capture BEFORE the polling loop starts — a pull during
+    # the process's lifetime (however early) must look like a change.
+    global _CODE_STATE_AT_START
+    _CODE_STATE_AT_START = code_state()
     token = _load_token()
     if not token:
         print(f"bot: kein Token gefunden.")

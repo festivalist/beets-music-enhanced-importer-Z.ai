@@ -808,7 +808,7 @@ drin sein.*
       /srv/dev-disk-by-uuid-*/.snapshots/<Name>` löschen oder behalten.
       Der RO-Snapshot `Musik-2026-12-03-manual-ro` bleibt davon
       unberührt.
-- [ ] 5.9 [ready-for-agent] **Bot läuft nach einem Pull mit gemischtem
+- [x] 5.9 [ready-for-agent] **Bot läuft nach einem Pull mit gemischtem
       Code** — der Bot importiert viele Module erst bei Gebrauch. Vier
       Pulls am 15.12. (20:45–21:34) ohne Neustart, weil die Queue nie
       leer war: als b012 um 22:00 anlief, lud der seit 16:09 laufende
@@ -825,6 +825,22 @@ drin sein.*
       und nimmt den Job danach wieder an. Akzeptanz: ein Pull bei
       laufender Queue führt nie zu Misch-Code; ein Job geht dabei nicht
       verloren. Smoke mit angefasster `.py` zwischen zwei Jobs.
+      **UMGESETZT 2026-12-16:** `bot.code_state()` = Fingerprint
+      (`mtime_ns`+Größe je `musik/*.py` — bewusst nur diese Package:
+      MusicGrabber läuft im Container, ein Pull kann ihn nicht mit dem
+      Bot-Prozess mischen), aufgenommen in `cmd_bot()` vor dem
+      Polling-Loop; Gate im `_worker` vor JEDEM Job (Telegram-Links,
+      Callbacks und Monitor-HTTP-Jobs laufen alle durch diese eine
+      Queue). Bei Abweichung: Job bleibt „queued" in der Persistenz,
+      Chat-Notice (best effort, timeout 10 s), dann geordneter
+      Selbst-Restart per `os._exit(75)` → systemd `Restart=on-failure`
+      (RestartSec 15), `recover_interrupted()` reiht die Jobs im
+      frischen Prozess wieder ein. Smoke `smoke_bot_code_guard`
+      (4 Fälle: Fingerprint-Erkennung gegen isoliertes Fake-Package,
+      Gate blockt + bleibt queued + Notice, Gate lässt frischen Code
+      durch, Pull zwischen zwei Jobs) lokal grün. PI-SETUP 5.7d
+      Punkt 2: manuelle Restart-Regel bleibt erste Wahl, Wächter
+      dokumentiert.
 - [x] 5.10 [ready-for-agent] **Ingest-Timer meldet „failed", wenn das
       Ingest-Lock belegt ist** — `ExecStart` der Unit ist `flock -n …
       musik.py ingest`; bei belegtem Lock endet `flock` mit Exit 1 und

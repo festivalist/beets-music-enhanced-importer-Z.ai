@@ -73,9 +73,14 @@ auch nicht weil Jobs queued sind (sie überleben den Neustart, ein
 laufender Job nicht). Sonst lädt der alte Prozess beim nächsten Job die
 neuen Module in den alten Stand: 16.12. starb Batch b012 an
 `ImportError: cannot import name 'ensure_plexignore'` nach vier Pulls
-ohne Neustart. Vor jedem Commit `git fetch` (parallele Sessions teilen
-den Checkout); laufende Batches und Skripte anderer Sitzungen nicht
-anfassen. Dauerhafte Lösung: ToDo 5.9.
+ohne Neustart. Rückfallebene seit Story 5.9 (2026-12-16, umgesetzt):
+der Bot vergleicht vor jedem Job einen Code-Fingerprint gegen den
+Stand bei Prozessstart und startet bei Abweichung geordnet neu
+(Exit 75 → systemd-Restart, Job bleibt queued und wird wieder
+eingereiht) — der manuelle Restart bleibt erste Wahl, weil er sofort
+greift statt erst beim nächsten Job. Vor jedem Commit `git fetch`
+(parallele Sessions teilen den Checkout); laufende Batches und
+Skripte anderer Sitzungen nicht anfassen.
 
 ## Scope
 
