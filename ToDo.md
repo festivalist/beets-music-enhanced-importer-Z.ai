@@ -7,15 +7,17 @@ und diese Datei. Ältere Detail-Historie steht in den Story-Einträgen
 unten.*
 
 **Deploy-Stand Pi (192.168.50.43, ArgonEON; geprüft 16.12.):** Checkout
-auf `ece2c9b` — **5.9 (Bot-Selbst-Restart bei geändertem Code) und 5.10
-(Ingest-Timer-Wrapper) sind committed/gepusht, aber NOCH NICHT auf dem
-Pi deployt** (`/usr/local/bin/musik-ingest-timer` fehlt; Unit nutzt noch
-rohes `flock -n`). Rollout-Rezepte: PI-SETUP 5.7d (Pull + geordneter
-Bot-Restart bei leerer Queue) und 9.6 (Timer-Zwei-Zeiler). Achtung: der
-dort LAUFENDE Bot ist Alt-Code ohne Selbst-Restart-Guard — Deploy
-manuell ausführen, nicht auf den Guard verlassen, solange 5.9 nicht
-draußen ist. Bot, ingest-Timer und Snapshots (daily/weekly) laufen
-normal.
+auf `52c9f79` — **5.9 und 5.10 sind deployt + live verifiziert
+(16.12. 07:20):** Pull, geordneter Bot-Restart nach Ende von b011,
+Wrapper unter `/usr/local/bin/musik-ingest-timer` installiert, Unit
+stellt auf den Wrapper um (`daemon-reload`), echter Lauf Exit 0
+(30 s CPU) und Lock-Skip-Maske direkt getestet („ingest: Lock belegt
+… skip statt failed", Exit 0). b011 endete sauber (103/109
+nachgeladen); **Upgrade-Batch b012 ist GEPARKT** (Status `parked` in
+`state/bot-jobs.json`, Vermerk „geparkt auf Nutzer-Wunsch 16.12.") —
+Fortsetzung per Hinweis an den Agenten (Status zurück auf `queued`
+setzen, während der Bot stoppt). Bot, ingest-Timer und Snapshots
+(daily/weekly) laufen normal.
 
 **Sonstiger Betriebsstand 16.12.:**
 - CI: `smokes` grün (seit cf230c4); **`install`-Job weiter rot** — der
