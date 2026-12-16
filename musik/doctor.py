@@ -323,7 +323,10 @@ def cmd_doctor(fix: bool = False, quick: bool = False, limit: int | None = None)
         # no -f: without it lastgenre only fills albums that have NO genre
         # (with -f it force-overwrites and WIPES genres when last.fm has
         # no page for an album — burned us once, see tools/restore_genres…)
-        err = _backfill("lastgenre", ["lastgenre", "genre:"]) if missing_genre else None
+        # `genres:` not `genre:` — beets 2.14 renamed the column
+        # (NUL-separated list); the old query aborted the backfill with
+        # "field is deprecated" (Befund 16.12.)
+        err = _backfill("lastgenre", ["lastgenre", "genres:"]) if missing_genre else None
         if err:
             fixed.append(err)
         elif missing_genre:
