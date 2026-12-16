@@ -2387,12 +2387,14 @@ DB-Stichproben):**
      rollback-journal-Modus (`pragma journal_mode` = `delete`, KEIN
      WAL)** — library_token()s `-wal`-Suffix ist eine totes Relikt; im
      delete-Modus blockiert jeder offene Leser den Schreiber. Story-
-     Kandidaten: (a) WAL umschalten (einmalig, `pragma
-     journal_mode=wal` — Dauerheilung für Lock-Kollisionen inkl.
-     b002-Klassiker), (b) doctor --fix nimmt ingest.lock, (c) Backfill
-     als Retry-Schleife (läuft jetzt: /tmp/backfill_retry.sh auf dem
-     Pi, lastgenre/fetchart ohne Query, 20 Versuche à 4 min Pause,
-     Log /tmp/backfill.log). Story-Kandidat: `doctor --fix` soll das ingest.lock
+     Kandidaten umgesetzt 16.12. 14:52: **(a) ERLEDIGT — DB ist auf WAL
+     umgestellt** (Nutzer-Freigabe; Fenster mit Bot+Ingest gestoppt,
+     `pragma journal_mode=wal` bestätigt, Schreibtest OK, mit Bot-Start
+     verifiziert), dazu **`timeout: 30` in config.yaml** (Backup
+     config.yaml.bak-wal-20261216); (c) Backfill-Retry-Schleife läuft
+     unter WAL neu (/tmp/backfill_retry.sh, Log /tmp/backfill.log +
+     backfill-progress.log). (b) doctor --fix + ingest.lock bleibt als
+     Story offen — unter WAL entspannt, aber sauber wäre es trotzdem. Story-Kandidat: `doctor --fix` soll das ingest.lock
      nehmen (oder bei belegtem Lock abbrechen statt ins Leere zu
      schreiben); Backfill-Erfolg über Probe-Zahlen verifizieren
      (genre_probe: empty_genre/artpath_null vor/nach).

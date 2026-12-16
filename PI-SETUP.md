@@ -1075,6 +1075,22 @@ sudo sed -i 's|^ExecStart=/usr/bin/flock -n |ExecStart=/usr/local/bin/musik-inge
 sudo systemctl daemon-reload
 ```
 
+**beets-DB im WAL-Modus (seit 16.12.):** die Library-DB
+(`/mnt/music/beets-library.db`) läuft auf `journal_mode=wal` und
+`config.yaml` hat top-level `timeout: 30`. Vorher (rollback journal
+`delete`) blockierte jeder gleichzeitige DB-Zugriff — auch rein lesende
+(Audit, Monitor, Backfill) — jeden Schreiber: Upgrade-Batches und
+Ingest-Läufe ließen `beet lastgenre/fetchart`-Commits mit „database is
+locked" sterben (Backfill lief 50 min ins Leere). Unter WAL können
+Leser und ein Schreiber parallel arbeiten; Schreiber untereinander
+warten bis zu 30 s statt sofort zu scheitern. Umschalten nur, wenn
+kein musik-Prozess läuft (Bot + ingest stoppen):
+`python3 -c "import sqlite3; c=sqlite3.connect('/mnt/music/beets-library.db'); print(c.execute('pragma journal_mode=wal').fetchone())"`.
+Der Modus persistiert in der DB-Datei; ein Rollback wäre
+`pragma journal_mode=delete` im selben Fenster. Snapshots/Backup
+beachten: neben der DB entstehen `beets-library.db-wal`/`-shm`, die
+im Betrieb existieren und beim sauberen Schließen geleert werden.
+
 **9.7 Betrieb:**
 
 | Aufgabe | Befehl |
