@@ -547,6 +547,16 @@ Streams (ToDo 14.2).
   der Runde markiert die danach folgende Zeile `Refreshing section <N>
   of type`; CPU-Kosten aus dem Delta der cgroup (`cpu.stat`) über den
   Abschnitt.
+- Dauer eines einzelnen Scans: jede Scan-Aktivität trägt eine UUID
+  (`Activity: updated activity <uuid> - completed 97.3% - Scanning
+  <Section>`); erste Progress-Zeile bis `completed 100.0%`, über alle
+  rotierten Logs hinweg: `sudo grep -a -h -i -E "scanning
+  (the |section|library|musik)|refreshing section" …/Logs/"Plex Media
+  Server"*.log > /tmp/scanlines.txt`, dann die Datei ohne sudo parsen.
+  Nur im Leerlauf vergleichbar (15./16.12., Musik: 34 s im Leerlauf,
+  75 s bis 897 s während eines Upgrade-Batchs). `sudo -n` aus einem
+  Skript heraus erbt den einmal eingegebenen sudo-Zeitstempel nicht
+  (stille Leer-Ausgabe) — sudo-Greps in der Shell ausführen.
 - Kosten einzelner Schritte nie an der Live-DB messen (Lock-Risiko,
   Befund b002): `beets-library.db` nach `/dev/shm` kopieren und den
   Bench auf der Kopie laufen lassen (so entstanden die EPIC-14-Zahlen).

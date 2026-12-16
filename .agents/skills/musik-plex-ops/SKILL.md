@@ -65,6 +65,11 @@ ToDo.md EPIC 5 (5.2–5.4) und EPIC 14.
   der Plan-Scan nur für Änderungen außerhalb von `musik` (fremde
   Prozesse) — etwa dafür, wie lange Plexamp gelöschte/ersetzte Tracks
   zeigt.
+- Scan-Dauer messen (Rezept: PI-SETUP „Mess-Rezepte"): pro Activity-UUID
+  des Logs die erste Progress-Zeile bis 100 % — nur im Leerlauf
+  vergleichbar (15./16.12., Musik: 34 s im Leerlauf, 75 s bis 897 s
+  während eines Upgrade-Batchs). Dass `.plexignore` den Musik-Scan
+  verkürzt, ist damit noch nicht belegt.
 - `[Notify] Failed to add watch … (28: No space left on device)` im
   Plex-Log = `fs.inotify.max_user_watches` erschöpft. Zählen:
   `sudo cat /proc/<PMS-PID>/fdinfo/* | grep -c '^inotify wd:'`.
