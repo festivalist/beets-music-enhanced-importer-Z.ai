@@ -353,6 +353,15 @@ musik-dev-prinzipien):**
       smoke_playlists 3b (beide Matcher-Regeln + Negativfall); Suite
       28/28 auf Win und Pi. PI-SETUP 9.4-Watchlist-Absatz ergänzt.
 
+- [x] 2.13 **P1 Playlist-Treffer gegen Künstlerwiderspruch absichern**
+      **18.12.2026 unter Windows geprüft.** Beta/Quartz wurde vor der
+      Änderung Alpha zugeordnet. Ein gemeinsamer Index bewertet Neuzugänge
+      und Bestand. Künstlerwidersprüche scheiden aus, Gleichstände bleiben
+      offen. Ohne Künstler zählt nur ein eindeutiger exakter Titel.
+      Kollaborationen, Versionen, vertauschte Reihenfolge und Wiederholungen
+      bis zur M3U geprüft. 600 Vergleiche mit der Vollsuche und 44/44
+      Smoke-Tests auf Basis von `38426d3` bestanden. Pi/Plex live offen.
+
 ## EPIC 3 — Beschaffung ohne Nutzerinteraktion
 
 - **3.3-Report-Fall 1 (16.11., Klare Kante):** Playlist vom Nutzer abgenommen

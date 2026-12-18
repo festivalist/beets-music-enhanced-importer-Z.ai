@@ -4,7 +4,7 @@ A downloaded playlist ends up track-by-track in its real album folders —
 which is right for the library, but loses the playlist itself. This module
 rebuilds it: order and title come from spotDL's `--m3u` sidecar (written
 into the job dir before beets moves anything), the final library paths come
-from diffing the beets DB around the import chain, and the result is a
+from matching against the full beets library after import, and the result is a
 plain .m3u with absolute library paths. `musik/plex.py` uploads that file
 to the Plex server, which turns it into a normal playlist (visible in
 Plexamp like any other).
@@ -50,7 +50,7 @@ def is_playlist_query(query: str) -> bool:
 
 
 def _norm(s: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "", (s or "").lower())
+    return re.sub(r"[\W_]+", "", (s or "").casefold())
 
 
 def _parse_sidecar(path: str) -> list[dict]:
@@ -354,20 +354,42 @@ def prepare(job) -> list[dict] | None:
 # item matching (new beets items vs. playlist entries)
 # --------------------------------------------------------------------------
 
+_CREDIT_SEPARATOR = re.compile(r"\s+(?:feat(?:uring)?\.?|ft\.?|with|x|and)\s+|[&,;]", re.I)
+_VERSION = re.compile(r"\b(?:live|remix|mix|edit|demo|acoustic|instrumental|karaoke|cover|dub)\b", re.I)
+
+
+def _credits(artist: str) -> set[str]:
+    return {_norm(part) for part in _CREDIT_SEPARATOR.split(artist)} - {""}
+
+
 def _score(entry: dict, item: dict) -> int:
-    """Similarity of a playlist entry to a library item (artist/title only —
-    beets may have retagged, so 'Remastered 2011' suffixes must not kill a
-    match)."""
-    e_art = _norm(entry.get("artist"))
-    e_tit = _norm(entry.get("title"))
-    i_art = _norm(item.get("artist")) or _norm(item.get("albumartist"))
-    i_tit = _norm(item.get("title"))
+    """Rank title variants only when the artists agree."""
+    artist = entry.get("artist") or ""
+    credit = item.get("artist") or item.get("albumartist") or ""
+    e_art, i_art = _norm(artist), _norm(credit)
+    e_tit, i_tit = _norm(entry.get("title")), _norm(item.get("title"))
     if not e_tit or not i_tit:
         return 0
-    score = 0
+    bonus = 0
+    if e_art and i_art:
+        if e_art == i_art and _credits(artist) == _credits(credit):
+            bonus = 2
+        else:
+            # One side may name only a participant. Different collaborators
+            # on both sides do not establish the same recording.
+            a, b = _credits(artist), _credits(credit)
+            if not a or not b or not (a <= b or b <= a):
+                return 0
+            bonus = 1
     if e_tit == i_tit:
-        score += 3
-    elif (len(e_tit) >= 6 and i_tit.startswith(e_tit)) or \
+        return 3 + bonus
+    if not bonus:
+        return 0
+    versions = _VERSION.findall(entry["title"].casefold())
+    if versions != _VERSION.findall(item["title"].casefold()):
+        return 0
+    score = 0
+    if (len(e_tit) >= 6 and i_tit.startswith(e_tit)) or \
             (len(i_tit) >= 6 and e_tit.startswith(i_tit)):
         score += 2
     elif e_tit in i_tit or i_tit in e_tit:
@@ -392,14 +414,9 @@ def _score(entry: dict, item: dict) -> int:
         # canonical item 'X' (live case 'Amor (feat. CERES)'). The core
         # title is identical, the rest is a credit, not another song.
         score = 3
-    if not e_art or not i_art:
-        return score
-    if e_art == i_art:
-        score += 2
-    elif e_art in i_art or i_art in e_art or \
-            difflib.SequenceMatcher(None, e_art, i_art).ratio() >= 0.8:
-        score += 1
-    return score
+    if versions and score < 3:
+        return 0
+    return min(score, 2) + bonus
 
 
 _PREFIX_LEN = 4
@@ -412,7 +429,7 @@ class _ItemIndex:
     (b) an EXACT artist match — the substring/ratio rules score 1 and need
     the +2 artist bonus. Items by first title characters plus items by
     normalized artist therefore cover every item that could match: the
-    greedy result is identical to the full scan (smoke_playlist_index
+    result is identical to the full scan (smoke_playlist_index
     differential test), at a fraction of its cost — 42k items cost ~10 s
     per permanently-unmatched entry on the Pi, every cycle."""
 
@@ -445,29 +462,23 @@ class _ItemIndex:
 
 def _match_entries(entries: list[dict], items: list[dict],
                    index: _ItemIndex | None = None) -> None:
-    """Fill entry['dest'] greedily in playlist order; each item is used at
-    most once. Unmatched entries keep dest=None (still parked in review,
-    failed download, ...). `index` reuses a _ItemIndex built for the same
-    `items` list across calls (build() matches several playlists against
-    the library); without one it is built here."""
-    used: set[int] = set()
+    """Resolve each position independently. Only a unique best score wins."""
     if index is None:
         index = _ItemIndex(items)
     for entry in entries:
         cands = index.candidates(entry)
         if cands is None:
             cands = range(len(items))
-        best_idx, best_score = -1, 0
+        best_idx, best_score = -1, 2
         for i in cands:
-            if i in used:
-                continue
             s = _score(entry, items[i])
             if s > best_score:
                 best_idx, best_score = i, s
-        if best_idx >= 0 and best_score >= 3:
+            elif s == best_score:
+                best_idx = -1
+        if best_idx >= 0:
             entry["dest"] = items[best_idx]["path"]
             entry["item_id"] = items[best_idx]["id"]
-            used.add(best_idx)
         else:
             entry["dest"] = None
             entry.pop("item_id", None)
@@ -671,42 +682,20 @@ def build(job, specs: list[dict] | None, ids_before: set[int] | None) -> list[di
         return []
     states: list[dict] = []
     try:
-        new_items = _items_since(ids_before) if ids_before is not None else []
-        # 1) freshly imported items (exact-ish), 2) the rest of the
-        # library — a playlist track that was discarded as a duplicate
-        # of an existing copy should reference that copy. Loaded + indexed
-        # once for ALL specs (EPIC 14.6: per spec cost two full library
-        # loads + an unindexed match per spec)
+        # The full snapshot includes new arrivals. Recency cannot establish
+        # identity or resolve a tie. Reuse one index for all playlists.
         lib_items = _items_since(None)
-        new_index = _ItemIndex(new_items)
         lib_index = _ItemIndex(lib_items)
         for spec in specs:
             # one job usually yields one playlist; several sidecars get
             # one state file each (plain job_id would overwrite)
             sf = job.job_id if len(specs) == 1 else (
                 f"{job.job_id}--{_safe_filename(spec['name'])}")
-            # keep earlier matches (item_id) stable across rebuilds; keep
-            # the m3u file path stable even across RENAMES — Plex replaces
-            # a playlist by file path, a new filename would spawn a second
-            # playlist (Story 2.7, 'Umbenennung idempotent')
-            prev = None
-            prev_m3u = None
+            # Recheck prior matches, retaining the path Plex uses for updates.
             old = _load_state(sf)
-            if old:
-                if old.get("name") == spec["name"]:
-                    prev = {t["file"]: t for t in old.get("tracks", [])}
-                prev_m3u = old.get("m3u")
-            tracks = []
-            for e in spec["entries"]:
-                t = dict(e)
-                if prev and prev.get(e["file"], {}).get("dest"):
-                    t["dest"] = prev[e["file"]]["dest"]
-                    t["item_id"] = prev[e["file"]].get("item_id")
-                tracks.append(t)
-            _match_entries([t for t in tracks if not t.get("dest")],
-                           new_items, new_index)
-            _match_entries([t for t in tracks if not t.get("dest")],
-                           lib_items, lib_index)
+            prev_m3u = (old or {}).get("m3u")
+            tracks = [dict(e) for e in spec["entries"]]
+            _match_entries(tracks, lib_items, lib_index)
             pl = {
                 "job_id": job.job_id,
                 "job_dir": job.job_dir,

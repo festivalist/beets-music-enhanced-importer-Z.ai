@@ -40,6 +40,10 @@ uses), so the playlist shows up in Plexamp with original name/order. Still
 out of scope: creating or managing playlists inside Plex/Plexamp itself,
 smart playlists, playlist export.*
 
+*Scope change 2026-12-18 (2.13). Match each playlist position against the
+full library. Reject conflicting artist credits and leave tied matches open.
+One recording may appear at several positions in the same export.*
+
 *Scope change 2026-10-08 (acquisition diversification / MusicGrabber): the
 acquisition stage gets a **second engine** alongside the pinned
 spotDL/SomeDL chain — self-hosted MusicGrabber (GitLab, Unlicense; Docker on

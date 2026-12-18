@@ -206,7 +206,10 @@ After each successful import the bot triggers a section scan; the
 link (not album/track) additionally produces a Plex playlist with the
 original order and name: spotDL writes an m3u8 sidecar into the job dir
 (`--m3u`), after the import the tracks' final library paths are matched
-(beets DB id-diff; tolerant of "Remastered" retags), and the resulting
+against the entire beets library. New arrivals and existing tracks compete
+on equal terms. Conflicting artists rule out a match. Without an artist,
+only a unique exact title qualifies. Tied positions stay open, and repeated
+tracks keep their original positions. The resulting
 `.m3u` in `<library>/_playlists/` is uploaded to PMS (`POST
 /playlists/upload` — the same endpoint python-plexapi uses). The upload
 retries while the scan catches up and then reports the track count in

@@ -330,8 +330,11 @@ Spotify/YouTube, sofort in Plexamp sichtbar. Dazu läuft nach dem Import:
 
 1. spotDL schreibt beim Download eine `.m3u8` (Reihenfolge + Name) in den
    Job-Ordner,
-2. nach dem Import werden die finalen Bibliothekspfade der Tracks ermittelt
-   (beets-DB-Diff) und als `.m3u` nach **`/mnt/music/_playlists/`** geschrieben,
+2. musik vergleicht jeden Eintrag mit Neuzugängen und Bestand in beets.
+   Widersprüchliche Künstler schließen einen Treffer aus. Ohne Künstler
+   genügt nur ein eindeutiger exakter Titel. Gleichstände bleiben offen.
+   Die `.m3u` unter **`/mnt/music/_playlists/`** enthält die zugeordneten
+   Pfade in Quellreihenfolge einschließlich Wiederholungen,
 3. die Datei wird an PMS hochgeladen (`POST /playlists/upload`; der Import
    matcht per Dateipfad und wiederholt sich, bis der gescannte Scan die
    Tracks kennt).

@@ -5,7 +5,7 @@ per-process library snapshot cache in musik/playlists.py.
 Run:  python manual_tests/smoke_playlist_index.py
 No beets, no network. Two parts:
 1) Differential test — the indexed _match_entries must return exactly what
-   the pre-14.6 full scan returned, for seeded random entries/items
+   an exhaustive search returns, for seeded random entries/items
    (remasters, typos, featuring credits, short titles, empty artists).
 2) The snapshot cache loads the library once per DB state; the dead-file
    filter is applied on every call; an unknown token caches nothing.
@@ -16,6 +16,8 @@ import os
 import random
 import sys
 import tempfile
+from types import SimpleNamespace
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -39,24 +41,66 @@ import musik.playlists as P  # noqa: E402
 
 
 # --------------------------------------------------------------------------
-# 1) differential test against the pre-14.6 full scan
+# 1) identity, ambiguity and differential test against a full scan
 # --------------------------------------------------------------------------
 
+def track(i, artist, title="Quartz"):
+    return dict(id=i, artist=artist, title=title, path=os.path.join(tmp, f"{i}.flac"))
+
+
+def check(artist, items, expected, title="Quartz"):
+    for order in (items, items[::-1]):
+        entry = dict(artist=artist, title=title)
+        P._match_entries([entry], order)
+        assert entry.get("item_id") == expected, (entry, order, expected)
+
+
+alpha, beta = track(1, "Alpha"), track(2, "Beta")
+check("Beta", [alpha], None)
+check("Beta", [alpha, beta], 2)
+check("Beta", [track(3, "Betamax")], None)
+check("Artist A", [track(3, "Artist B")], None)
+check("AB", [track(3, "A & B")], None)
+check("Beta", [track(3, "Alpha feat. Beta")], 3)
+check("Beta & Alpha", [beta], 2)
+check("Beta feat. Alpha", [track(3, "Beta feat. Gamma")], None)
+check("東京", [track(3, "京都")], None)
+check("", [alpha], 1)
+check("", [alpha, beta], None)
+check("Beta", [beta, track(3, "Beta")], None)
+check("Beta", [track(3, "Beta", "Quartz (Live)")], None)
+check("Beta", [track(3, "Beta", "Quartz (Dub Remix)")], None, "Quartz (Radio Edit)")
+check("Beta", [track(3, "Beta", "Quartz (2011 Remaster)"), beta], 2)
+check("Beta", [beta, track(3, "Beta", "Quartz (Live)")], 3, "Quartz (Live)")
+
+job = SimpleNamespace(job_id="test", job_dir=tmp, query="")
+spec = dict(name="Repeated", entries=[
+    dict(file=artist, artist=artist, title="Quartz") for artist in ("Beta", "Alpha", "Beta")
+])
+remaster = track(3, "Beta", "Quartz (2011 Remaster)")
+for library in ([alpha, remaster, beta], [beta, remaster, alpha]):
+    for old in ({1}, {2}):
+        def snapshot(ids):
+            return [it for it in library if not ids or it["id"] not in ids]
+
+        with patch.object(P, "_items_since", snapshot), patch.object(P, "_load_state", return_value=None), \
+                patch.object(P, "_save_state"), patch.object(P, "library_token", return_value="test"), \
+                patch.object(P, "m3u_dir", return_value=tmp):
+            pl, = P.build(job, [spec], ids_before=old)
+            assert [t.get("item_id") for t in pl["tracks"]] == [2, 1, 2], pl
+            with open(pl["m3u"], encoding="utf-8") as fh:
+                paths = [line.strip() for line in fh if not line.startswith("#")]
+            assert paths == [beta["path"], alpha["path"], beta["path"]], paths
+
+
 def reference_match(entries, items):
-    """Verbatim pre-14.6 algorithm (full scan over every item) — the oracle."""
-    used = set()
     for entry in entries:
-        best_idx, best_score = -1, 0
-        for i, item in enumerate(items):
-            if i in used:
-                continue
-            s = P._score(entry, item)
-            if s > best_score:
-                best_idx, best_score = i, s
-        if best_idx >= 0 and best_score >= 3:
-            entry["dest"] = items[best_idx]["path"]
-            entry["item_id"] = items[best_idx]["id"]
-            used.add(best_idx)
+        scores = [P._score(entry, item) for item in items]
+        best = max(scores, default=0)
+        if best >= 3 and scores.count(best) == 1:
+            item = items[scores.index(best)]
+            entry["dest"] = item["path"]
+            entry["item_id"] = item["id"]
         else:
             entry["dest"] = None
             entry.pop("item_id", None)
@@ -101,6 +145,10 @@ def _case(rnd, n_items, n_entries):
     entries = [{"file": f"{rnd.choice(ARTISTS)} - {i}",
                 "artist": rnd.choice(ARTISTS),
                 "title": _title(rnd)} for i in range(n_entries)]
+    # Independent random pairs mostly contradict each other. Include a
+    # real library title alongside those negatives in every case.
+    sample = rnd.choice(items)
+    entries.append(dict(file="known", artist=sample["artist"], title=sample["title"]))
     return entries, items
 
 
