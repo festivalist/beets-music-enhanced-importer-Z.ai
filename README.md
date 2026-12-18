@@ -67,7 +67,10 @@ one-shot installer (EPIC 8, 2026-10-12) — OS detection, data disks
 (btrfs/ext4 with typed-confirmation guards, `--add-disk` for disks added
 later), optional OpenMediaVault (Debian only; Ubuntu gets the equivalent
 fstab + Samba path), Docker + Compose, native Plex, the musik tool and
-MusicGrabber, with resume state and `--dry-run`. It survives interruptions:
+MusicGrabber, with resume state and `--dry-run`. A dry run uses a temporary
+copy of the saved answers and log output stays temporary. Add `--fresh` to
+start the preview with no saved answers. Neither mode probes write access
+on the music volume. A real installation survives interruptions:
 every module is idempotent, a re-run continues where it stopped, and the
 final module prints a report card of what works and which manual steps
 (claim, cookies, allowlist) remain. Full walkthrough incl. YouTube-Premium

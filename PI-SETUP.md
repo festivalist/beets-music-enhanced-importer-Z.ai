@@ -75,6 +75,14 @@ Automatisierung, `--core-only` = altes Nur-Repo-Verhalten,
 `--add-disk` = später ausgebaute Platte nachtragen (eigener Mount oder
 `btrfs device add` in den Musik-Pool). State: `/var/lib/musik-installer/`.
 
+Bei `--dry-run` arbeiten alle Module mit einer temporären Kopie des
+Resume-Stands. Mit `--fresh --dry-run` beginnt die Vorschau leer.
+`--answers` und danach `--library` gelten nur für diesen Probelauf.
+State und Log auf dem System bleiben unverändert. Die Vorschau prüft
+keine Schreibrechte auf der Musikplatte. Beim echten Lauf verwenden
+`disks` und `verify` dafür je eine exklusiv angelegte temporäre Datei
+unter dem Benutzerkonto, das die Musik verwaltet.
+
 ### Manuelle Variante: USB-Platte ohne Installer mounten
 
 (ext4 empfohlen; NTFS funktioniert, ist aber langsamer und mäßiger bei

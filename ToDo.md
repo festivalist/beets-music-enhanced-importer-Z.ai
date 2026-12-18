@@ -1297,6 +1297,28 @@ dann 7.4→7.5→7.6 an einem Abend. Rollback bis 7.6: Pi 5 unangetastet.
       Verifikation komplett intakt; **kein Doppelnutzen** — Telegram-
       Long-Polling und MG-Port nur auf EINER Maschine aktiv.
 
+- [x] 8.9 **P1 Installer-Dry-run ohne Verlust des Resume-Stands**
+      18.12.2026 lokal unter Git Bash geprüft. Der Treiber gibt allen
+      Modulen dasselbe temporäre State-Verzeichnis. `disks` und `verify`
+      teilen die exklusive Schreibprobe. `smoke_installer_dry_run.sh`
+      reproduzierte den Verlust und prüft Fresh, Resume, Answers, Library,
+      Abbruch und bestehende Probendateien. `harness_disks.sh` 23/23,
+      `harness_verify.sh` 13/13. Keine Live-Installation auf Linux.
+      `install.sh:175–202,209,300` entfernt bei fresh den State und persistiert
+      Antworten vor der Erfolgsmeldung. Im isolierten Bash-Treiber mit Dummy-Modul,
+      `--fresh --dry-run --library after` ging MOD_check=ok verloren und der
+      Bibliothekspfad änderte sich. Auch `install.d/90-verify.sh:34–35` verwendet
+      eine feste Schreibprobe.
+      **Abnahme** Dry-run ausschließlich mit flüchtigem Antwortstand planen, keine
+      Probe auf dem Ziel erzeugen. Bei echten Prüfungen exklusiv eigene temporäre
+      Datei anlegen. Fresh, Answers, Library, Resume und vorhandene gleichnamige
+      Probe testen. Vorhandener State und Nutzerdaten bleiben beim Dry-run
+      bytegleich.
+      **Umsetzung** Testtreiber wie im Audit mit eigener State-Datei und genau einem
+      wirkungslosen Modul starten. `MOD_check=ok` und `ANSWER_library=before` müssen
+      erhalten bleiben.
+      **Codex** GPT-6.2 Sol · `high` · Test neu `smoke_installer_dry_run.sh`
+
 ## EPIC 9 — Import-Monitor (Grilling 2026-10-19; Scope-Change in SCOPE §2 dokumentiert)
 
 *Alle Stories 9.1–9.11 faktisch erledigt und Pi-deployed (EPIC-9-Sessions + 13.11.: 9.5/9.10 sogar Nutzer-live über die Klare-Kante/QOTSA-Decisions); Boxen nachgetragen 2026-11-16 (Checkbox-Hygiene).*

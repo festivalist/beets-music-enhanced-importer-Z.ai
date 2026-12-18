@@ -150,16 +150,6 @@ set_library_answer() { # /mnt/music als Bibliotheks-Default hinterlegen (nur wen
     fi
 }
 
-write_probe() { # Pfad → 0 wenn RUN_USER dort schreiben darf
-    if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
-        printf '    [dry-run] Schreibprobe als %s in %s\n' "$RUN_USER" "$1"
-        return 0
-    fi
-    as_user "$RUN_USER" touch "$1/.musik-installer-probe" 2>/dev/null \
-        && rm -f "$1/.musik-installer-probe" 2>/dev/null \
-        || { sudocmd rm -f "$1/.musik-installer-probe"; return 1; }
-}
-
 ensure_btrfs_tools() { # btrfs-progs nachinstallieren, falls gewählt/fehlt
     # btrfs-progs ist auf frischem Debian NICHT vorinstalliert — Live-Fund
     # der QEMU-Matrix 2026-10-12; das Paket bringt mkfs.btrfs UND btrfs CLI.

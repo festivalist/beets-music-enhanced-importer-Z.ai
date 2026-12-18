@@ -350,3 +350,8 @@ Servers erschöpfte. Ergebnis: Filmbestand mit unveränderten IDs, 241
 Junk-Einträge aus der Plex-Bibliothek entfernt (Dateien unberührt)
 — Zahlen s. ToDo 14.8. Einzelfall mit Freigabe, keine Regel: `musik`
 schreibt weiterhin nie in die Plex-Konfiguration (14.7).*
+
+*Scope change 2026-12-18 (Story 8.9). Die Generalprobe des Linux-Installers
+isoliert Antworten, Modulfortschritt und Log für den gesamten Lauf.
+Schreibproben auf dem Ziel erfolgen ausschließlich beim echten Lauf
+mit einer eigenen temporären Datei.*

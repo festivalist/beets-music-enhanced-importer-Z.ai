@@ -42,9 +42,6 @@ if [[ ! -f "$MODULE_DIR/lib/common.sh" ]]; then
     echo "FEHLER: $MODULE_DIR/lib/common.sh fehlt — Repo unvollständig?" >&2
     exit 1
 fi
-# shellcheck source=install.d/lib/common.sh
-source "$MODULE_DIR/lib/common.sh"
-
 CORE_ONLY=0; FRESH=0; ADD_DISK=0; ONLY=""; ANSWERS_FILE=""; LIST=0
 LIBRARY_ARG=""; NO_SYSTEMD=0
 while [[ $# -gt 0 ]]; do
@@ -68,6 +65,24 @@ done
 export INSTALLER_NO_SYSTEMD=$NO_SYSTEMD
 export INSTALLER_ADD_DISK=$ADD_DISK
 export INSTALLER_CORE_ONLY=$CORE_ONLY
+
+# common.sh lädt den State schon beim Sourcen. Auch die Modulprozesse
+# müssen vor dem ersten Zugriff dieselbe private Kopie sehen.
+if [[ ${INSTALLER_DRY_RUN:-0} == 1 && $LIST == 0 ]]; then
+    saved_dir=${MUSIK_INSTALLER_STATE:-/var/lib/musik-installer}
+    if [[ -z ${MUSIK_INSTALLER_STATE:-} && ! -f "$saved_dir/state.env" ]]; then
+        saved_dir="$PROJECT_DIR/state/installer"
+    fi
+    preview_dir=$(mktemp -d)
+    readonly preview_dir
+    trap 'rm -f -- "$preview_dir"/{state.env,state.env.tmp,installer.log}; rmdir -- "$preview_dir"' EXIT
+    if [[ $FRESH == 0 && -f "$saved_dir/state.env" ]]; then
+        cat -- "$saved_dir/state.env" > "$preview_dir/state.env"
+    fi
+    export MUSIK_INSTALLER_STATE="$preview_dir"
+fi
+# shellcheck source=install.d/lib/common.sh
+source "$MODULE_DIR/lib/common.sh"
 
 # --- State-Verzeichnis ---------------------------------------------------------
 ensure_state_dir() {
@@ -173,7 +188,7 @@ if [[ $EUID -ne 0 ]] && ! have sudo && [[ ${MUSIK_INSTALLER_TEST:-0} != 1 ]]; th
 fi
 
 ensure_state_dir
-if [[ $FRESH == 1 ]]; then
+if [[ $FRESH == 1 && ${INSTALLER_DRY_RUN:-0} != 1 ]]; then
     rm -f "$INSTALLER_STATE_FILE"
     ok "State verworfen (--fresh) — Antworten müssen neu gegeben werden."
 fi
@@ -277,7 +292,11 @@ for i in "${PLAN_IDX[@]}"; do
         *)  RUNTIME_MOD[$name]=fail; FAILED=$((FAILED+1)); log "TREIBER: $name rc=$rc (unerwartet)"
             if [[ "$req" == "1" ]]; then
                 err "Pflichtmodul '$name' ist unerwartet abgestürzt (rc=$rc) — Lauf stoppt."
-                err "Log: $INSTALLER_LOG_FILE — danach:  bash install.sh --resume"
+                if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
+                    cat "$INSTALLER_LOG_FILE" >&2
+                else
+                    err "Log: $INSTALLER_LOG_FILE — danach:  bash install.sh --resume"
+                fi
                 exit 1
             fi
             warn "Optionalmodul '$name' abgestürzt (rc=$rc) — wird als fehlgeschlagen weitergeführt." ;;
@@ -296,7 +315,14 @@ done
 printf '\n'
 [[ $RESUMED_OK -gt 0 ]] && printf '%d Modul(e) waren bereits ok (Resume).\n' "$RESUMED_OK"
 [[ $SKIPPED  -gt 0 ]] && printf '%d Modul(e) übersprungen.\n' "$SKIPPED"
-[[ $FAILED   -gt 0 ]] && printf '%d Modul(e) fehlgeschlagen — Log: %s\n' "$FAILED" "$INSTALLER_LOG_FILE"
+if [[ $FAILED -gt 0 ]]; then
+    printf '%d Modul(e) fehlgeschlagen.\n' "$FAILED"
+    if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
+        cat "$INSTALLER_LOG_FILE" >&2
+    else
+        printf 'Log: %s\n' "$INSTALLER_LOG_FILE"
+    fi
+fi
 [[ ${INSTALLER_DRY_RUN:-0} == 1 ]] && printf 'Dry-Run — es wurde nichts geändert und kein Fortschritt gespeichert.\n'
 printf 'Festplatte nachtragen:  bash install.sh --add-disk\n'
 printf 'Gesundcheck:            .venv/bin/python musik.py doctor --quick\n'
