@@ -216,6 +216,10 @@ All commands are report-only by default; anything that writes is gated behind
 `--fix` / `--apply` / an explicit command.
 
 - **`musik snapshot`** — rotating backups (see §4.1).
+  *Scope change 2026-12-18 (12.9).* Only publish a uniquely named ZIP
+  after a successful database restore and integrity check. Rotation counts
+  verified archives only. The ZIP covers metadata. Audio, jobs and playlists
+  require separate backups.
 - **`musik doctor`** — library health check: dead DB rows, orphan audio files vs
   still-unimported files in `unsorted\`, FLAC bitrot via decode test (`bin\flac.exe`;
   non-FLAC via `fpcalc`, fingerprint-holding items trusted between changes),

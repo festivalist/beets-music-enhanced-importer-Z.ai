@@ -2197,6 +2197,17 @@ Timer daily 03:30 + weekly So 04:00 aktiv, ingest-timer unberührt.
 Suite 31/31 Win; Pi 30/31 (smoke_album_offer-Timing-Flake unter
 Restore/Backfill-Volllast — Smoke ist monkeypatched, kein Code-Defekt).
 
+- [x] 12.9 **P1 Nur wiederherstellbare ZIP-Snapshots veröffentlichen**
+      **18.12.2026 unter Windows geprüft.** ENOSPC mit identischem Zeitstempel
+      reproduziert. Eindeutige ZIP-Namen, temporäre Erstellung am Ziel,
+      Prüfung der Inhalte und SQLite-Wiederherstellung vor atomarer Freigabe.
+      Defekte Archive bleiben außerhalb von Liste und Rotation erhalten.
+      `smoke_snapshot_restore.py` prüft offene WAL-Daten, Abbruch, ENOSPC,
+      fehlerhafte Archive, alte ZIP-Namen und Rotation. State und vorhandene
+      Quelltokens sind enthalten. Jobs, Playlists und Audio separat sichern.
+      Isolierte Windows-Suite auf Basis von `38426d3` mit 12.9 grün (45/45).
+      Linux/Pi und echte Stromausfälle offen.
+
 ## EPIC 13 — Plex/Ingest-Last-Entzerrung (Diagnose 2026-12-14, Streaming-Ruckler)
 
 *Befund: 14.12. gegen Mittag stockte der Plex-Stream (Simpsons S37E07, Fire TV).

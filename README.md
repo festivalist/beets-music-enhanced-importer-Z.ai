@@ -392,9 +392,19 @@ with `Singles\` and `Compilations\` branches — all configurable in `config.yam
 
 ## Library care & discovery
 
-Once the importing is done, these commands keep the library healthy and
-help it grow. Everything is **report-only by default** — writing happens
-only with `--fix` / `--apply`.
+**Verified metadata backups.** `musik.bat snapshot` creates a uniquely named
+ZIP in `<library>\_backups`. Before publication, musik reads the ZIP back,
+opens the restored beets database and checks SQLite integrity. Allow room
+for one temporary database copy plus the ZIP. `snapshot --list` verifies
+archives using temporary space. Invalid archives stay on disk and do not
+count toward the retention limit.
+
+The ZIP contains `beets-library.db` (including committed WAL changes) and
+`config.yaml`, plus `state.json`, `discogs_token.json` and `beatport_token.json`
+when present. Protect the ZIP like a password and keep an off-device copy.
+Back up audio, bot jobs, playlist state and M3U files, Telegram credentials
+and cookies separately. To check a restore, unpack into an empty directory
+and run `PRAGMA integrity_check` on the extracted database. Expect `ok`.
 
 ```bat
 musik.bat snapshot                          :: zip up DB+config+state+tokens

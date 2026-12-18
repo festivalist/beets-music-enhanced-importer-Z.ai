@@ -1342,9 +1342,18 @@ Location in der UI auf den Filme-Ordner einengen.
   interaktive „Enter the code:"-OAuth-Prompt hatte im kopflosen Ingest
   einmal 6 h blockiert (Vorkommnis 2026-12-10). `tokenfile:` bleibt
   ungenutzt, solange `user_token` gesetzt ist.
-- **Lokal schützen:** `config.yaml`, `discogs_token.json`,
-  `telegram_token.json`, `cookies.txt` sind bewusst nicht in git — bei
-  Neuinstallation sichern (oder `musik snapshot`, das deckt DB+Config+Tokens
-  in einem ZIP unter `<library>/_backups/`).
+- **Metadaten sichern.** `musik snapshot` legt unter `<library>/_backups/`
+  ein ZIP mit beets-DB und `config.yaml` an. Falls vorhanden, enthält es
+  auch `state.json`, `discogs_token.json` und `beatport_token.json`.
+  Platz für eine DB-Kopie und das ZIP einplanen. Vor der Veröffentlichung
+  prüft musik das Archiv und die wiederhergestellte DB. `musik snapshot --list`
+  prüft erneut und braucht temporär Platz für eine DB-Kopie. Fehlerhafte
+  Archive bleiben erhalten und zählen bei der Rotation nicht mit.
+  ZIP vertraulich behandeln und zusätzlich extern sichern.
+- **Separat sichern.** Bot-Jobs, Playlist-Status, M3U-Dateien,
+  `telegram_token.json`, Cookies und Audiodateien gehören nicht zum ZIP.
+  Vor Massenänderungen bleibt `sudo musik-fs-snapshot pre-import` Pflicht.
+  Für die Wiederherstellungsprobe in einen leeren Ordner entpacken und
+  `PRAGMA integrity_check` auf der entpackten DB ausführen. Erwartet wird `ok`.
 - Alles Entscheidete steht in `state/state.json`, Reporte in `reports/`,
   Download-Logs in `reports/fetch/`.
