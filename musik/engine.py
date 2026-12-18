@@ -230,10 +230,9 @@ def run_unit_real(lib, unit: dict, decider: Decider) -> dict:
     setup_beets()
     singletons = bool(unit.get("singleton") or unit.get("split_into_singletons"))
     session = MusikSession(lib, decider, [unit["import_path"]], singletons)
-    try:
-        session.run()
-    finally:
-        pass
+    from .results import latest_id
+    before_id = latest_id(lib)
+    session.run()
 
     # Corrupt files the scan excluded never import; archive them now so
     # their folder can empty out and cleanup can remove it.
@@ -254,6 +253,9 @@ def run_unit_real(lib, unit: dict, decider: Decider) -> dict:
         trash_mod.prune_empty_dirs(present, unit["import_path"])
 
     status, reason = aggregate_unit_status(unit, session.results)
+    if status in ("auto", "asis", "review-apply") and latest_id(lib) <= before_id:
+        status = "duplicate" if session.duplicate_losers else "error"
+        reason = "Kein neuer beets-Eintrag beim Import"
     outcome = {"status": status, "reason": reason, "results": session.results}
     if session.extra_files:
         outcome["unmapped_files"] = list(session.extra_files)

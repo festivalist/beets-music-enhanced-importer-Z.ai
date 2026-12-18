@@ -14,7 +14,7 @@ from .paths import state_dir
 
 _lock = threading.Lock()
 
-# statuses: queued -> running -> done | error
+FINISHED_STATUSES = ("done", "error", "unchanged", "partial", "deferred")
 MAX_REMEMBERED = 100
 
 
@@ -77,6 +77,11 @@ def get_job(job_id: str) -> dict | None:
     return None
 
 
+def status_icon(status):
+    return {"done": "✅", "unchanged": "➖", "partial": "⚠️",
+            "deferred": "⏸", "error": "❌", "running": "🔄"}.get(status, "⏳")
+
+
 def queue_stats() -> dict:
     jobs = load_jobs()
     running = [j for j in jobs if j["status"] == "running"]
@@ -87,7 +92,7 @@ def queue_stats() -> dict:
         "running_job": running[0] if running else None,
         "next_job": queued[0] if queued else None,
         "recent": [
-            j for j in reversed(jobs) if j["status"] in ("done", "error")
+            j for j in reversed(jobs) if j["status"] in FINISHED_STATUSES
         ][:5],
     }
 
@@ -152,7 +157,7 @@ def recover_interrupted() -> tuple[list[dict], list[dict]]:
                                       "— Link erneut schicken.")
                     killed.append(job)
                 changed = True
-            elif job["status"] == "queued":
+            elif job["status"] == "queued" and not job.get("spooled"):
                 requeued.append(job)
         if changed:
             _save(jobs)

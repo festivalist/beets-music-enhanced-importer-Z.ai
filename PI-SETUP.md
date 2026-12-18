@@ -954,6 +954,19 @@ dann Verfall mit Hinweis im Job) — die Kopfzeile zeigt solange
 „⏳ offene Nutzer-Entscheidungen: N". Importierte/erledigte Units
 verbrauchen die Entscheidung; ein Review-Apply, das deterministisch
 wieder in Review landet, wird nicht erneut versucht.
+
+**Jobabschluss (5.16, 2026-12-18)**
+
+Telegram (`/status`), Monitor und Job-Speicher zeigen die Bilanz und die
+Folgeaktion. `queued` bleibt bei ausstehenden Spool-Einträgen bestehen.
+Der Timer verarbeitet nur die offenen Einträge weiter. Bei `deferred`
+die angegebene Folgeaktion beachten, bei `partial` nur die offenen oder
+fehlgeschlagenen Einträge prüfen. `unchanged` umfasst reine Dubletten.
+Ein leerer Download, ein Timeout ohne Zugang oder ein Importfehler ohne
+Teilerfolg führt zu `error`. Unter `jobs_all[].steps` in `/api/status`
+stehen die vier Zähler je Schritt. Ein Download allein bestätigt keinen
+Bibliothekszugang. Beim Update den Bot im Leerlauf neu starten.
+
 **Ehrliche Apply-Buchhaltung + sichtbare Ablehnungen (Stories
 5.11/5.12/5.13, 2026-12-16):** Ein Review-Apply, dessen Ergebnis wieder
 in einen offenen Status zurückfällt (z. B. „forced id not among

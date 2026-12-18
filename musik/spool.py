@@ -29,6 +29,7 @@ import threading
 import time
 
 from .paths import state_dir
+from .results import Result
 
 _lock = threading.Lock()
 
@@ -132,6 +133,24 @@ def flip_retry(paths: list[str]) -> int:
     return n
 
 
+NAMES = {"review": "Review", "asis": "As-is", "retry": "Retry"}
+
+
+def execute(kind, items, progress=None):
+    """Run a monitor action under the caller's lock, directly or from disk."""
+    from . import asis, review
+
+    if kind == "review":
+        return review.apply_decisions_rows(items)
+    if kind == "asis":
+        return asis.import_units(items, progress=progress)
+    if kind == "retry":
+        n = flip_retry(items)
+        return Result(applied=n, unchanged=max(0, len(set(items)) - n),
+                      messages=[f"{n} Unit(s) auf pending"])
+    raise ValueError(f"Unbekannte Aktion {kind!r}")
+
+
 def drain_and_execute(log=print) -> int:
     """Vom Ingest bei ZYKLUSBEGINN aufrufen (wir stehen unter dem
     ingest.lock): alle gespoolten Aktionen ausführen und die zugehörigen
@@ -147,113 +166,48 @@ def drain_and_execute(log=print) -> int:
     if not entries:
         return 0
     log(f"spool: {len(entries)} Aktion(en) aus dem Monitor-Spool")
-    from . import asis as asis_mod
     from . import jobs as jobs_mod
-    from . import review as review_mod
-    from . import state as state_mod
-
-    def respool(e, open_items, key):
-        """Teil des Eintrags mit unerfüllter Voraussetzung zurücklegen.
-        Liefert (versuch, verfall-hinweis)."""
-        attempts = (e.get("attempts") or 0) + 1
-        if attempts > MAX_ATTEMPTS:
-            return None, (
-                f"verfällt nach {MAX_ATTEMPTS} Zyklen ohne Ausführung — "
-                "im Monitor erneut auslösen")
-        payload = dict(e.get("payload") or {})
-        payload[key] = open_items
-        add(e.get("kind"), e.get("job_id"), payload, attempts=attempts)
-        return attempts, None
 
     retried = 0
     for e in entries:
         kind = e.get("kind")
         job_id = e.get("job_id")
         payload = e.get("payload") or {}
+        name = NAMES.get(kind, "Spool")
         try:
-            if kind == "review":
-                rows = payload.get("decisions") or []
-                applied, deferred, msgs = \
-                    review_mod.apply_decisions_rows(rows)
-                summary = (f"📋 Review (nachgereicht): {applied} "
-                           f"angewandt"
-                           + (f", {deferred} zurückgestellt"
-                              if deferred else "")
-                           + "\n" + "\n".join(msgs[:10]))
-                job_status = "done"
-                # Row-Level: Rows für unbekannte/pending Units waren noch
-                # nicht ausführbar (transient) — zurücklegen. Rows, die
-                # der Apply bearbeitet hat (inkl. "nicht reviewbar" in
-                # einem End-Status), sind konsumiert: ihr Ergebnis ist
-                # das apply-Ergebnis, kein Retry (der Forced-Pfad ist
-                # deterministisch).
-                st = state_mod.load()
-                open_rows = [
-                    r for r in rows
-                    if (lambda u: u is None
-                        or u.get("status") == "pending")(
-                        state_mod.get_unit(st, r.get("unit_path") or ""))]
-                if open_rows:
-                    attempts, decay = respool(e, open_rows, "decisions")
-                    if decay:
-                        summary += (f"\n⚠️ {len(open_rows)} Entscheidung(en) "
-                                    f"{decay}")
-                        if not applied and not deferred:
-                            job_status = "error"
-                    else:
-                        retried += 1
-                        summary += (f"\n⏳ {len(open_rows)} Entscheidung(en) "
-                                    f"zurück in den Spool "
-                                    f"(Versuch {attempts}/{MAX_ATTEMPTS})")
-                        job_status = "queued"
-            elif kind == "asis":
-                paths = payload.get("unit_paths") or []
-                lines, failed = asis_mod.import_units(paths)
-                summary = "\n".join(lines)[:1500] or "fertig"
-                job_status = "error" if failed else "done"
-                # Pfad-Level: Units, die das tags_complete/State-Gate
-                # noch abweist (weiterhin review/pending/… oder unbekannt),
-                # leben als Entscheidung weiter — genau der Befund aus
-                # Story 10.10 (Valli): der Import griff nie, die
-                # Entscheidung verfiel lautlos. Importierte Units und
-                # End-Statusse sind konsumiert.
-                st = state_mod.load()
-                open_paths = [
-                    p for p in paths
-                    if (lambda u: u is None
-                        or u.get("status") in state_mod.OPEN_STATUSES)(
-                        state_mod.get_unit(st, p))]
-                done_paths = len(paths) - len(open_paths)
-                if open_paths:
-                    attempts, decay = respool(e, open_paths, "unit_paths")
-                    if decay:
-                        summary += (f"\n⚠️ {len(open_paths)} Unit(s) {decay}")
-                        if not done_paths and job_status == "done":
-                            job_status = "error"
-                    else:
-                        retried += 1
-                        summary += (f"\n⏳ {len(open_paths)} Unit(s) zurück "
-                                    f"in den Spool "
-                                    f"(Versuch {attempts}/{MAX_ATTEMPTS})")
-                        if done_paths == 0:
-                            job_status = "queued"
-            elif kind == "retry":
-                n = flip_retry(payload.get("unit_paths") or [])
-                summary = (f"🔁 {n} Unit(s) auf pending — dieser Lauf "
-                           "versucht sie erneut.")
-                job_status = "done"
+            key = "decisions" if kind == "review" else "unit_paths"
+            result = execute(kind, payload.get(key) or [])
+            prior = payload.get("prior", {})
+            for field in result.counts():
+                setattr(result, field, getattr(result, field) + prior.get(field, 0))
+
+            pending = len(result.retry)
+            attempts = (e.get("attempts") or 0) + 1
+            if pending and attempts <= MAX_ATTEMPTS:
+                # Carry only consumed outcomes. Pending items will be counted
+                # once by their next attempt, including a possible expiry.
+                consumed = result.counts()
+                consumed["deferred"] -= pending
+                add(kind, job_id, {key: result.retry, "prior": consumed}, attempts=attempts)
+                retried += 1
+                fields = result.fields(name, f"Automatischer Versuch {attempts}/{MAX_ATTEMPTS}")
+                fields.update(status="queued", spooled=True)
             else:
-                summary = f"unbekannte Spool-Aktion {kind!r}"
-                job_status = "error"
+                action = ""
+                if pending:
+                    result.deferred -= pending
+                    result.failed += pending
+                    action = "Auftrag verfällt — im Monitor erneut auslösen"
+                fields = result.fields(name, action)
         except Exception as exc:
-            summary = (f"❌ Spool-Aktion fehlgeschlagen: "
-                       f"{type(exc).__name__}: {str(exc)[:200]}")
-            job_status = "error"
+            fields = Result(failed=1, messages=[f"{type(exc).__name__}: {exc}"]).fields(name)
+        fields["summary"] += "\n(nachgereicht)"
+        job_status = fields["status"]
+        if job_status != "queued":
+            fields.update(finished=time.time(), spooled=False)
         if job_id:
-            fields = {"status": job_status, "summary": summary}
-            if job_status != "queued":
-                fields["finished"] = time.time()
             jobs_mod.update_job(job_id, **fields)
+        summary = fields["summary"]
         log(f"spool: [{job_status}] {summary.splitlines()[0][:100]}")
     if retried:
         log(f"spool: [retry] {retried} Aktion(en) zurück in den Spool "

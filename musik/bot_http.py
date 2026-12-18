@@ -129,6 +129,7 @@ def snapshot() -> dict:
          "kind": j.get("kind"),
          "text": (j.get("text") or "")[:80],
          "summary": (j.get("summary") or "")[:200],
+         "steps": j.get("steps", {}),
          "created": j.get("created"), "finished": j.get("finished")}
         for j in jobs_mod.load_jobs()[-30:]
     ]

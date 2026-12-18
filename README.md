@@ -174,6 +174,11 @@ when ignored; taps on stale offers (bot restart) get an alert.
    candidate buttons (K1/K2), as-is, override and ignore — each behind
    a confirmation, executed by the bot under the ingest lock, progress
    visible in the Bot-Jobs block. See `musicgrabber/overlay/README.md`.
+   Fetch, ingest and review actions show four counts in Telegram and the
+   monitor. A job with only duplicates is `unchanged`. Check `deferred`
+   entries in the monitor and inspect failed units before retrying them.
+   A `partial` job applied some changes. A `queued` spool action retries
+   automatically. The job's `steps` field separates downloads from imports.
    The monitor page itself is served by the bot at `:8283/monitor`
    (Story 11.7, same-origin) and carries the "⬆️ Upgrades" section
    (Story 3.3: batch re-downloads + per-track keep decisions).

@@ -313,6 +313,8 @@ def fake_run_fetch(inputs, resume_dir=None, **kw):
     fj = F.FetchJob(job_id=os.path.basename(resume_dir), kind="spotify",
                     tool="spotdl", query=inputs[0], job_dir=resume_dir,
                     log_path=os.path.join(tmp, "fake.log"))
+    fj.returncode = 0
+    fj.files = ["A.mp3"]
     fj.outcomes = [("auto", "A - Eins")]
     return [fj]
 
@@ -321,6 +323,7 @@ F.run_fetch = fake_run_fetch
 
 
 def fake_import(fjob):
+    fjob.gained = 1
     fjob.playlists = []
     return []
 
@@ -330,7 +333,7 @@ F._import_job = fake_import
 sent: list[str] = []
 B.plex_mod.refresh_library = lambda: (True, "Plex aktualisiert")
 msgs = B._deliver_fetch(fake_run_fetch(["q"], resume_dir=live_staging), sent.append)
-assert len(msgs) == 1 and msgs[0].startswith("q"), msgs
+assert msgs["status"] == "done" and "q" in msgs["summary"], msgs
 print("7a) _deliver_fetch shared path OK")
 
 # resume with staging: continues download IN PLACE (no new job dir)

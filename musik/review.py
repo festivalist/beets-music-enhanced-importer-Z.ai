@@ -10,6 +10,7 @@ import csv
 import os
 
 from . import state as state_mod
+from .results import Result
 
 REVIEW_COLUMNS = [
     "unit",               # "Artist - Album (N Tracks)" — identity up front
@@ -143,32 +144,39 @@ def apply_decisions(csv_path: str | None = None) -> int:
     if not os.path.isfile(csv_path):
         print(f"no review csv at {csv_path}")
         return 1
-    apply_decisions_rows(read_decisions(csv_path))
-    return 0
+    return int(bool(apply_decisions_rows(read_decisions(csv_path)).failed))
 
 
-def apply_decisions_rows(rows: list[dict]) -> tuple[int, int, list[str]]:
+def apply_decisions_rows(rows: list[dict]) -> Result:
     """Entscheidungen direkt ausführen (Shape wie read_decisions-Zeilen:
     unit_path/decision/override_*/notes). Der CSV-freie Einstieg für den
     Import-Monitor (Story 9.5) — Aufrufer koordiniert den ingest.lock.
-    Liefert (angewandt, zurückgestellt, Meldungen je Entscheidung).
+    Liefert die Bilanz und Meldungen je Entscheidung.
     Story 5.11: „zurückgestellt" = der Apply lief, aber die Unit fiel in
     einen offenen Status zurück (z. B. forced id not among candidates →
     review) — kein Erfolg, der Queue-Eintrag besteht zu Recht weiter."""
     from . import engine
 
     st = state_mod.load()
-    applied = 0
-    deferred = 0
-    messages: list[str] = []
+    result = Result()
+    messages = result.messages
     for d in rows:
         unit = state_mod.get_unit(st, d["unit_path"])
         if unit is None:
+            result.deferred += 1
+            result.retry.append(d)
             msg = f"unbekannte Unit (übersprungen): {d['unit_path']}"
             print(f"  unknown unit (skipped): {d['unit_path']}")
             messages.append(msg)
             continue
         if unit.get("status") not in ("review", "unmatched", "network"):
+            if unit.get("status") == "pending":
+                result.deferred += 1
+                result.retry.append(d)
+            elif unit.get("status") == "error":
+                result.failed += 1
+            else:
+                result.unchanged += 1
             msg = (f"nicht reviewbar (Status {unit.get('status')}): "
                    f"{os.path.basename(d['unit_path'])}")
             print(f"  not reviewable, current status {unit.get('status')}: {d['unit_path']}")
@@ -180,9 +188,13 @@ def apply_decisions_rows(rows: list[dict]) -> tuple[int, int, list[str]]:
                                  d.get("notes") or "ignored via review")
             state_mod.record_action(unit, "ignore", "ignoriert")
             state_mod.save(st)
-            applied += 1
+            result.applied += 1
             messages.append(f"🔇 ignoriert: "
                             f"{os.path.basename(unit.get('import_path') or d['unit_path'])}")
+            continue
+        if d["decision"] == "unmatched" and unit["status"] == "unmatched":
+            result.unchanged += 1
+            messages.append(f"bereits unmatched: {d['unit_path']}")
             continue
         if d["decision"] == "unmatched":
             state_mod.set_status(unit, "unmatched",
@@ -190,7 +202,7 @@ def apply_decisions_rows(rows: list[dict]) -> tuple[int, int, list[str]]:
             state_mod.record_action(unit, "unmatched",
                                     "auf unmatched gesetzt")
             state_mod.save(st)
-            applied += 1
+            result.applied += 1
             messages.append(f"❓ auf unmatched gesetzt: "
                             f"{os.path.basename(unit.get('import_path') or d['unit_path'])}")
             continue
@@ -211,12 +223,14 @@ def apply_decisions_rows(rows: list[dict]) -> tuple[int, int, list[str]]:
             if d.get("override_album"):
                 forced["album"] = d["override_album"]
             if not forced:
+                result.unchanged += 1
                 msg = (f"override ohne Felder (übersprungen): "
                        f"{os.path.basename(d['unit_path'])}")
                 print(f"  override without fields (skipped): {d['unit_path']}")
                 messages.append(msg)
                 continue
         else:
+            result.unchanged += 1
             msg = f"unbekannte Entscheidung {d['decision']!r} (übersprungen)"
             print(f"  unknown decision '{d['decision']}' (skipped): {d['unit_path']}")
             messages.append(msg)
@@ -227,6 +241,7 @@ def apply_decisions_rows(rows: list[dict]) -> tuple[int, int, list[str]]:
         # reporting "applied".
         if (unit.get("singleton") or unit.get("split_into_singletons")) \
                 and not (forced.get("album_id") or forced.get("track_id")):
+            result.unchanged += 1
             msg = (f"override am Singleton braucht eine MBID: "
                    f"{os.path.basename(d['unit_path'])}")
             print(f"  override on a singleton needs an MBID "
@@ -234,29 +249,37 @@ def apply_decisions_rows(rows: list[dict]) -> tuple[int, int, list[str]]:
             messages.append(msg)
             continue
 
-        engine.setup_beets()
-        lib = engine.open_library()
-        decider = engine.build_decider(unit, forced=forced, lib=lib)
-        engine.netrec.clear()
         try:
+            engine.setup_beets()
+            lib = engine.open_library()
+            decider = engine.build_decider(unit, forced=forced, lib=lib)
+            engine.netrec.clear()
             outcome = engine.run_unit_real(lib, unit, decider)
             engine.merge_result(unit, outcome)
             status = outcome["status"]
             state_mod.set_status(unit, status, outcome.get("reason", ""))
-            if status in state_mod.OPEN_STATUSES:
+            if status == "error":
+                result.failed += 1
+                state_mod.record_action(unit, d["decision"], "fehlgeschlagen", unit.get("reason", ""))
+                msg = f"FEHLER bei {d['unit_path']}: {unit.get('reason', '')}"
+            elif status in state_mod.OPEN_STATUSES:
                 state_mod.record_action(unit, d["decision"],
                                         "zurückgestellt",
                                         outcome.get("reason", ""))
                 # Story 5.11: Zurückfallen in einen offenen Status ist
                 # KEIN Erfolg — die Review-Queue bleibt zu Recht bestehen.
-                deferred += 1
+                result.deferred += 1
                 msg = (f"⤴️ zurückgestellt [{status}] "
                        f"{os.path.basename(unit['import_path'])}: "
                        f"{(outcome.get('reason') or '')[:120]}")
                 print(f"  deferred [{status}] "
                       f"{os.path.basename(unit['import_path'])}")
+            elif status not in ("auto", "asis", "review-apply"):
+                result.unchanged += 1
+                state_mod.record_action(unit, d["decision"], "unverändert", status)
+                msg = f"unverändert [{status}] {d['unit_path']}"
             else:
-                applied += 1
+                result.applied += 1
                 state_mod.record_action(unit, d["decision"],
                                         f"angewandt [{status}]")
                 msg = (f"angewandt [{unit['status']}] "
@@ -269,7 +292,8 @@ def apply_decisions_rows(rows: list[dict]) -> tuple[int, int, list[str]]:
             msg = f"FEHLER bei {os.path.basename(d['unit_path'])}: {exc}"
             print(f"  ERROR applying {d['unit_path']}: {exc}")
             messages.append(msg)
-            applied += 1
+            result.failed += 1
+            state_mod.record_action(unit, d["decision"], "fehlgeschlagen", str(exc))
         state_mod.save(st)
 
     # Refresh the CSVs and report afterwards.
@@ -278,8 +302,8 @@ def apply_decisions_rows(rows: list[dict]) -> tuple[int, int, list[str]]:
     from . import report as report_mod
 
     report_mod.write_import_report(st)
-    print(f"processed {applied} applied, {deferred} deferred decision(s)")
-    return applied, deferred, messages
+    print(result.fields("Review")["summary"].splitlines()[0])
+    return result
 
 
 def cand_id(unit: dict, n: int) -> str:

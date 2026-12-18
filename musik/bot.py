@@ -21,7 +21,6 @@ import sys
 import threading
 import time
 import traceback
-
 from collections import Counter
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
@@ -35,7 +34,7 @@ from telegram.ext import (
     filters,
 )
 
-from . import asis as asis_mod
+from .results import Result, require_success
 from . import engine
 from . import fetch
 from . import jobs as jobs_mod
@@ -268,29 +267,15 @@ def _try_musicgrabber(job: dict, query: str, send) -> bool:
         if quality_note:
             send(quality_note)
         # file is in the MG staging area -> import now, no 15-min-timer wait
-        from . import ingest as ingest_mod
-        from .paths import state_dir
-
         send("📦 geladen — Import & Tagging laufen…")
-        # Same lockfile as the ingest timer (flock -n): a long timer run
-        # (big dropzone batch) and a bot import must never write the
-        # beets DB / state.json concurrently. Wait briefly for the timer
-        # run to finish; if it still holds the lock, hand the work to
-        # the timer (it ingests all roots anyway) instead of stacking.
-        locked = _run_exclusive(ingest_mod.cmd_ingest, patience=120)
-        if not locked:
-            send("⏳ Ein größerer Import läuft gerade — der Timer übernimmt "
-                 "deinen Titel in spätestens 15 Minuten.")
-        prefix = ("✅ via MusicGrabber" if locked
-                  else "📦 via MusicGrabber (Import über Timer)")
-        summary = (f"{prefix} [{pick['source']}{quality}]:\n"
-                   f"{pick['artist'][:50]} - {pick['title'][:70]}")
+        result = _ingest_result(pick)
+        result.messages.append(f"MusicGrabber [{pick['source']}{quality}] "
+                               f"{pick['artist'][:50]} - {pick['title'][:70]}")
         if quality_note:
-            summary = f"{quality_note}\n{summary}"
-        send(summary)
-        jobs_mod.update_job(job["id"], status="done", finished=time.time(),
-                            summary=summary)
-        print(f"bot: job {job['id']} done (musicgrabber)")
+            result.messages.append(quality_note)
+        _finish(job, send, result.fields("MusicGrabber"))
+        if not result.applied:
+            return True
         # "whole album instead?" buttons — after the summary, so the track
         # result reads first; silent best-effort (never breaks the job)
         _maybe_album_offer(job, query, pick, send)
@@ -305,26 +290,61 @@ def _try_musicgrabber(job: dict, query: str, send) -> bool:
         return False
 
 
-def _deliver_fetch(fetch_jobs, send) -> list[str]:
-    """Import + Plex-Refresh + Playlist-Upload for finished fetch jobs
-    (shared by the normal and the resume path, Story 2.7). Returns the
-    per-job summaries (already sent as progress messages)."""
-    summaries = []
+def _finish(job, send, fields):
+    jobs_mod.update_job(job["id"], finished=time.time(), spooled=False, **fields)
+    send(fields["summary"])
+
+
+def _deliver_fetch(fetch_jobs, send):
+    """Report downloads separately. Only the import can fulfil the request."""
+    downloads = Result()
+    imports = Result()
     for fj in fetch_jobs:
+        if fj.ok and fj.files and not fj.errors:
+            downloads.applied += 1
+        else:
+            downloads.failed += 1
         if fj.files:
             send(f"📦 {len(fj.files)} Track(s) geladen — Import & Tagging laufen…")
-            fetch._import_job(fj)
-            ok, note = plex_mod.refresh_library()
-            if ok:
-                send(f"🎧 {note} — neues Album ist gleich in Plexamp sichtbar")
-            elif note:  # configured but failed
-                send(f"⚠️ {note}")
-            # playlist upload waits for the scan it just triggered
-            for msg in playlists_mod.upload(fj.playlists):
-                send(msg)
-        summaries.append(fetch.summarize_job(fj))
-        send(summaries[-1])
-    return summaries
+            try:
+                if not _run_exclusive(lambda: fetch._import_job(fj)):
+                    imports.deferred += 1
+                    imports.messages.append("Import belegt — Staging im Monitor prüfen")
+                    continue
+            except Exception as exc:
+                imports.failed += 1
+                imports.messages.append(f"Import fehlgeschlagen: {exc}")
+                continue
+            if not fj.outcomes and not fj.gained:
+                imports.failed += 1
+                imports.messages.append("Keine importierbare Unit gefunden")
+            else:
+                imports.observe([status for status, _ in fj.outcomes], fj.gained)
+            if fj.gained or fj.playlists:
+                ok, note = plex_mod.refresh_library()
+                if note:
+                    send(f"{'🎧' if ok else '⚠️'} {note}")
+                for msg in playlists_mod.upload(fj.playlists):
+                    send(msg)
+        imports.messages.append(fetch.summarize_job(fj))
+    steps = {"Download": downloads.counts(), "Import": imports.counts()}
+    imports.failed += downloads.failed
+    if not fetch_jobs:
+        imports.failed += 1
+    action = ""
+    if imports.failed and not imports.applied:
+        action = ("Quelle prüfen und erneut senden" if not downloads.applied
+                  else "Importprotokoll und Staging prüfen")
+    label = "Fetch"
+    if len(fetch_jobs) == 1:
+        fj = fetch_jobs[0]
+        if fj.timed_out:
+            label += " (Zeitlimit)"
+        elif fj.returncode:
+            label += f" (RC {fj.returncode})"
+        elif not fj.files:
+            label += " (keine Dateien)"
+    return imports.fields(label, action, steps=steps)
 
 
 def _execute_fetch_resume(job: dict, send) -> None:
@@ -354,12 +374,11 @@ def _execute_fetch_resume(job: dict, send) -> None:
             # exact original request of THIS folder
             resume_query = fj_dir.query or query
             fetch_jobs = fetch.run_fetch([resume_query], resume_dir=staging)
-            summaries = _deliver_fetch(fetch_jobs, send)
-            jobs_mod.update_job(job["id"], status="done",
-                                finished=time.time(),
-                                summary="\n—\n".join(summaries)[:1500])
-            print(f"bot: job {job['id']} resume done")
-            # free text fell back to the spotDL/SomeDL chain (MG could not
+            fields = _deliver_fetch(fetch_jobs, send)
+            _finish(job, send, fields)
+            if fields["status"] != "done":
+                return
+                        # free text fell back to the spotDL/SomeDL chain (MG could not
             # deliver) — the album offer belongs to the REQUEST, so it
             # fires here too (same rule as the normal path)
             if _is_free_text(query):
@@ -450,11 +469,11 @@ def _execute_job(job: dict, send) -> None:
             jobs_mod.update_job(job["id"], status="error", finished=time.time(),
                                 summary=msg)
             return
-        summaries = _deliver_fetch(fetch_jobs, send)
-        jobs_mod.update_job(job["id"], status="done", finished=time.time(),
-                            summary="\n—\n".join(summaries)[:1500])
-        print(f"bot: job {job['id']} done")
-        # free text fell back to the spotDL/SomeDL chain (MG could not
+        fields = _deliver_fetch(fetch_jobs, send)
+        _finish(job, send, fields)
+        if fields["status"] != "done":
+            return
+                # free text fell back to the spotDL/SomeDL chain (MG could not
         # deliver) — the album offer belongs to the REQUEST, not to the
         # engine, so it fires here too (live case 2026-10-09: MG staging
         # ENOENT → fallback import → user wondered about the missing offer)
@@ -469,148 +488,93 @@ def _execute_job(job: dict, send) -> None:
         print(f"bot: job {job['id']} error")
 
 
-def _spool_or_note(kind: str, job: dict, payload: dict, send) -> None:
-    """Lock dauerhaft belegt (Ingest-Dauerbetrieb): Aktion in den Spool
-    — der nächste Ingest-Zyklusstart führt sie aus und setzt das echte
-    Ergebnis in den Job-Record. Der Job bleibt absichtlich 'queued'."""
-    from . import spool as spool_mod
+def _execute_action(kind, job, send):
+    """Use one result contract even if the timer must take over."""
+    from . import spool
 
-    spool_mod.add(kind, job["id"], payload)
-    summary = ("📋 Ingest beschäftigt — Aktion ist eingeplant und wird "
-               "beim nächsten Import-Zyklus ausgeführt.")
-    jobs_mod.update_job(job["id"], status="queued", summary=summary)
-    send(summary)
+    key = "decisions" if kind == "review" else "unit_paths"
+    items = job.get(key) or []
+    name = spool.NAMES[kind]
+    result = None
 
-
-def _execute_asis(job: dict, send) -> None:
-    """Import the job's units as-is (own tags); report per-unit outcomes.
-    Läuft unter dem ingest.lock; bei Dauerbelegung geht die Aktion in
-    den Spool (Story 9.6) statt ohne Koordination zu schreiben."""
-    paths = job.get("unit_paths") or []
-    box: list = []
-
-    def run() -> None:
-        box.append(asis_mod.import_units(paths, progress=send))
+    def run():
+        nonlocal result
+        result = spool.execute(kind, items, progress=send)
 
     try:
-        locked = _run_exclusive(run, patience=120)
-    except Exception as e:
+        if not _run_exclusive(run, patience=120):
+            fields = Result(deferred=len(items) or 1).fields(
+                name, "Ingest belegt — nächster Import-Zyklus")
+            fields.update(status="queued", spooled=True)
+            jobs_mod.update_job(job["id"], **fields)
+            spool.add(kind, job["id"], {key: items})
+            send(fields["summary"])
+            return
+        if result is None:
+            raise RuntimeError("Aktion nicht ausgeführt")
+    except Exception as exc:
         traceback.print_exc()
-        msg = f"❌ as-is fehlgeschlagen: {type(e).__name__}: {str(e)[:200]}"
-        jobs_mod.update_job(job["id"], status="error",
-                            finished=time.time(), summary=msg)
-        send(msg)
-        return
-    if locked and box:
-        lines, failed = box[0]
-        summary = "\n".join(lines)[:1500]
-        jobs_mod.update_job(job["id"],
-                            status="error" if failed else "done",
-                            finished=time.time(),
-                            summary=summary or "fertig")
-        send(summary or "fertig")
-    elif locked:
-        jobs_mod.update_job(job["id"], status="done",
-                            finished=time.time(), summary="nichts zu tun")
-        send("nichts zu tun")
-    else:
-        _spool_or_note("asis", job, {"unit_paths": paths}, send)
+        result = Result(failed=1, messages=[f"{type(exc).__name__}: {exc}"])
+    _finish(job, send, result.fields(name))
 
 
-def _execute_retry(job: dict, send) -> None:
-    """Network/unmatched-Units zurück auf pending setzen — der nächste
-    Ingest-Lauf versucht sie erneut. Dasselbe Koordinationsmuster wie
-    überall im Bot: state.json nur unter dem ingest.lock schreiben;
-    bei Dauerbelegung geht die Aktion in den Spool (Story 9.6)."""
-    from . import spool as spool_mod
+def _execute_asis(job, send):
+    _execute_action("asis", job, send)
 
-    paths = job.get("unit_paths") or []
-    box: list = []
 
-    def flip() -> None:
-        box.append(spool_mod.flip_retry(paths))
+def _execute_retry(job, send):
+    _execute_action("retry", job, send)
+
+
+def _execute_review(job, send):
+    _execute_action("review", job, send)
+
+
+def _ingest_result(pick=None):
+    from . import ingest as ingest_mod
+    from . import state as state_mod
+
+    result = Result()
+
+    def run():
+        previous = state_mod.units(state_mod.load()) if not pick else {}
+        before = playlists_mod.snapshot_ids()
+        require_success("Ingest", ingest_mod.cmd_ingest())
+        if before is None:
+            result.failed += 1
+            result.messages.append("Bibliotheksstand unbekannt")
+            return
+        if pick:
+            def identity(item):
+                return tuple((item.get(key) or "").strip().casefold()
+                             for key in ("artist", "title"))
+
+            target = identity(pick)
+            if all(target) and any(identity(it) == target
+                                   for it in playlists_mod._items_since(before)):
+                result.applied += 1
+            else:
+                result.deferred += 1
+                result.messages.append("Kein passender Zugang — Bestand und Monitor prüfen")
+        else:
+            after = playlists_mod.snapshot_ids()
+            changed = [u["status"] for key, u in state_mod.units(state_mod.load()).items()
+                       if previous.get(key) != u]
+            result.observe(changed, len(after - before) if after is not None else None)
 
     try:
-        locked = _run_exclusive(flip, patience=120)
-    except Exception as e:
-        traceback.print_exc()
-        msg = f"❌ Retry fehlgeschlagen: {type(e).__name__}: {str(e)[:200]}"
-        jobs_mod.update_job(job["id"], status="error",
-                            finished=time.time(), summary=msg)
-        send(msg)
-        return
-    if locked:
-        summary = (f"🔁 {box[0] if box else 0} Unit(s) auf pending — "
-                   "der nächste Ingest versucht sie erneut.")
-        jobs_mod.update_job(job["id"], status="done",
-                            finished=time.time(), summary=summary)
-        send(summary)
-    else:
-        _spool_or_note("retry", job, {"unit_paths": paths}, send)
+        if not _run_exclusive(run, patience=120):
+            result.deferred += 1
+            result.action = "Ingest belegt — nächsten Timerlauf abwarten"
+    except Exception as exc:
+        result.failed += 1
+        result.messages.append(f"Ingest fehlgeschlagen: {exc}")
+    return result
 
 
 def _execute_ingest(job: dict, send) -> None:
-    """Manueller Ingest-Lauf — exakt derselbe Aufruf wie der Timer
-    (cmd_ingest unter dem ingest.lock)."""
-    from . import ingest as ingest_mod
-
-    send("🔄 Ingest-Lauf angestoßen …")
-    try:
-        locked = _run_exclusive(ingest_mod.cmd_ingest, patience=120)
-    except Exception as e:
-        traceback.print_exc()
-        msg = f"❌ Ingest fehlgeschlagen: {type(e).__name__}: {str(e)[:200]}"
-        jobs_mod.update_job(job["id"], status="error",
-                            finished=time.time(), summary=msg)
-        send(msg)
-        return
-    if locked:
-        summary = "✅ Ingest-Lauf abgeschlossen."
-    else:
-        summary = ("⏳ Ein anderer Ingest läuft — dein Auftrag ist damit "
-                   "abgedeckt (der Lauf nimmt alle Units mit).")
-    jobs_mod.update_job(job["id"], status="done", finished=time.time(),
-                        summary=summary)
-    send(summary)
-
-
-def _execute_review(job: dict, send) -> None:
-    """Review-Entscheidungen aus dem Import-Monitor ausführen —
-    apply_decisions_rows unter dem ingest.lock (kann die Bibliothek
-    schreiben, also dieselbe Koordination wie jeder Import)."""
-    from . import review as review_mod
-
-    rows = job.get("decisions") or []
-    box: list = []
-
-    def run() -> None:
-        box.append(review_mod.apply_decisions_rows(rows))
-
-    try:
-        locked = _run_exclusive(run, patience=120)
-    except Exception as e:
-        traceback.print_exc()
-        msg = (f"❌ Review-Apply fehlgeschlagen: {type(e).__name__}: "
-               f"{str(e)[:200]}")
-        jobs_mod.update_job(job["id"], status="error",
-                            finished=time.time(), summary=msg)
-        send(msg)
-        return
-    if locked and box:
-        applied, deferred, messages = box[0]
-        summary = (f"📋 Review: {applied} Entscheidung(en) angewandt"
-                   + (f", {deferred} zurückgestellt" if deferred else "")
-                   + "\n" + "\n".join(messages[:10]))
-        jobs_mod.update_job(job["id"], status="done", finished=time.time(),
-                            summary=summary[:1500])
-        send(summary)
-    elif locked:
-        summary = "📋 Review: 0 Entscheidungen angewandt."
-        jobs_mod.update_job(job["id"], status="done", finished=time.time(),
-                            summary=summary)
-        send(summary)
-    else:
-        _spool_or_note("review", job, {"decisions": rows}, send)
+    result = _ingest_result()
+    _finish(job, send, result.fields("Ingest"))
 
 
 # -- Story 3.3: Track-Upgrades (Scanner, Batch, Entscheidungen) ------------
@@ -882,7 +846,10 @@ def _execute_album(job: dict, send) -> None:
         from . import ingest as ingest_mod
 
         send("📦 geladen — Import & Tagging laufen …")
-        _run_exclusive(ingest_mod.cmd_ingest, patience=120)
+        if not _run_exclusive(lambda: require_success("Ingest", ingest_mod.cmd_ingest()),
+                              patience=120):
+            _finish(job, send, Result(deferred=1).fields("Album", "Timerlauf abwarten"))
+            return
 
         removed = _remove_singleton(a.get("singleton_id"))
         ok, note = plex_mod.refresh_library()
@@ -1277,10 +1244,13 @@ async def _cmd_status(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     if ingest_state:
         lines.append(ingest_state)
     lines.append(f"⏳ in Warteschlange: {stats['queued']}")
+    next_job = stats.get("next_job")
+    if next_job and next_job.get("spooled"):
+        lines.append(next_job["summary"].splitlines()[0][:200])
     for j in stats["recent"]:
-        icon = "✅" if j["status"] == "done" else "❌"
+        icon = jobs_mod.status_icon(j["status"])
         summary = j.get("summary") or ""
-        head = summary.splitlines()[0][:80] if summary else j["text"][:60]
+        head = summary.splitlines()[0][:200] if summary else j["text"][:60]
         lines.append(f"{icon} {head}")
         # the playlist result (🎵 … N/N zugeordnet) lives on a later line —
         # surface it so /status answers "10/30 importiert?" directly

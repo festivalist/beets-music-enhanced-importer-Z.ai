@@ -2,6 +2,13 @@
 
 *Version 0.1 — 2026-09-02 — draft for review*
 
+### 2026-12-18 — Jobabschluss (5.16)
+
+Direkte Bot-Aktionen und der Ingest-Spool verwenden dieselbe Ergebnisbilanz.
+Download, Lock-Erwerb und beets-Zugang werden getrennt bewertet. Eine
+Import-Session darf Erfolg nur bei nachweisbarem Zugang melden. Der
+Spool übernimmt bei Folgeversuchen die Bilanz der erledigten Einträge.
+
 ## 1. Purpose
 
 Build a tool that automatically tags and reorganizes a large personal music library

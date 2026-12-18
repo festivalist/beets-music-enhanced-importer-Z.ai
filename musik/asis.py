@@ -16,6 +16,8 @@ from collections import Counter
 
 import mutagen
 
+from .results import Result, latest_id, require_success
+
 from .scan import (
     artist_present,
     from_fetch,
@@ -267,11 +269,11 @@ def repair_from_folder(unit: dict, dry_run: bool = False) -> tuple[bool, str]:
     return True, f"Tags repariert aus Ordner-Identität: {label}"
 
 
-def import_units(paths: list[str], progress=None) -> tuple[list[str], bool]:
+def import_units(paths: list[str], progress=None) -> Result:
     """Mehrere Units as-is importieren — gemeinsamer Kern der Telegram-
     /asis-Aktion und der Monitor-Aktion (Story 9.6). Pro Unit cmd_asis +
     Statusverifikation, danach Plex-Refresh und Playlist-Rebuild.
-    Liefert (meldungszeilen, fehlgeschlagen?); Aufrufer koordiniert den
+    Liefert die Bilanz pro Auftrag, Aufrufer koordiniert den
     ingest.lock."""
     from . import plex as plex_mod
     from . import playlists as playlists_mod
@@ -281,26 +283,44 @@ def import_units(paths: list[str], progress=None) -> tuple[list[str], bool]:
         if progress:
             progress(m)
 
-    lines: list[str] = []
+    result = Result()
+    lines = result.messages
     for p in paths:
         label = os.path.basename(p) or p
         say(f"📦 as-is-Import läuft:\n{label}")
         try:
-            cmd_asis(only=p, include_pending=True)
+            before = state_mod.get_unit(state_mod.load(), p)
+            if before and before["status"] not in state_mod.OPEN_STATUSES:
+                if before["status"] == "error":
+                    result.failed += 1
+                else:
+                    result.unchanged += 1
+                lines.append(f"{label} bereits {before['status']}")
+                continue
+            require_success("As-is", cmd_asis(only=p, include_pending=True))
         except Exception as e:
             import traceback
             traceback.print_exc()
+            result.failed += 1
             lines.append(f"❌ {label}: {type(e).__name__}: {str(e)[:200]}")
             continue
         fresh_st = state_mod.load()
         fresh = state_mod.get_unit(fresh_st, p)
         status = (fresh or {}).get("status")
         if status == "asis":
+            result.applied += 1
             if fresh is not None:
                 state_mod.record_action(fresh, "asis", "importiert")
                 state_mod.save(fresh_st)
             lines.append(f"✅ {os.path.basename(p) or p} — importiert")
         else:
+            if status == "error":
+                result.failed += 1
+            elif not fresh or status in state_mod.OPEN_STATUSES:
+                result.deferred += 1
+                result.retry.append(p)
+            else:
+                result.unchanged += 1
             why = ((fresh or {}).get("reason") or "")[:120]
             # Story 5.12: die abgelehnte Entscheidung bleibt mit Grund
             # an der Unit hängen — sonst klickt der Nutzer im Kreis.
@@ -309,6 +329,8 @@ def import_units(paths: list[str], progress=None) -> tuple[list[str], bool]:
                 state_mod.save(fresh_st)
             lines.append(f"⚠️ {os.path.basename(p) or p} — Status jetzt "
                          f"„{status}“ {('('+why+')') if why else ''}")
+    if not result.applied:
+        return result
     ok, note = plex_mod.refresh_library()
     if ok:
         lines.append(f"🎧 {note}")
@@ -317,7 +339,7 @@ def import_units(paths: list[str], progress=None) -> tuple[list[str], bool]:
     # tracks that just arrived fill their playlist entries -> re-upload
     for msg in playlists_mod.upload(playlists_mod.rebuild(paths)):
         lines.append(msg)
-    return lines, any(l.startswith("❌") for l in lines)
+    return result
 
 
 def _folder_repair_enabled() -> bool:
@@ -434,7 +456,9 @@ def cmd_asis(only: str | None = None, dry_run: bool = False,
             singletons = bool(unit.get("singleton") or unit.get("split_into_singletons"))
             session = AsisSession(lib, None, [unit["import_path"]], singletons)
             try:
+                before_id = latest_id(lib)
                 session.run()
+                gained = latest_id(lib) > before_id
             except KeyboardInterrupt:
                 state_mod.save(st)
                 print("\ninterrupted — state saved")
@@ -458,6 +482,12 @@ def cmd_asis(only: str | None = None, dry_run: bool = False,
             from . import engine as _engine
 
             _engine.trash_unreadable(unit, "asis")
+
+            if not gained:
+                status = "duplicate" if session.duplicate_losers else "error"
+                state_mod.set_status(unit, status, "Kein neuer beets-Eintrag beim As-is-Import")
+                state_mod.save(st)
+                continue
 
             unit["decision_kind"] = _engine.release_kind(unit)
             unit["decision_type"] = "own-tags"

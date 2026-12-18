@@ -523,7 +523,8 @@ def _ingest_one(root: str, ids_before=None) -> list[dict]:
 
     print(f"ingest: processing {root}")
     _activity("scan", root)
-    scan_mod.cmd_scan(root)
+    from .results import require_success
+    require_success("Scan", scan_mod.cmd_scan(root))
 
     # The staging root persists (keep_root) and MusicGrabber reuses
     # Singles/<Artist>/ — so a decided unit can RECEIVE NEW FILES later.
@@ -581,13 +582,13 @@ def _ingest_one(root: str, ids_before=None) -> list[dict]:
 
     print("ingest: running import (musicbrainz chain)")
     _activity("import", root)
-    engine.cmd_import(only=root)
+    require_success("Import", engine.cmd_import(only=root))
 
     # include_pending: staging must never linger — everything decidable
     # gets decided, tag-complete rest import on their own tags.
     print("ingest: asis fallback for review/unmatched/pending units")
     _activity("asis", root)
-    asis_mod.cmd_asis(only=root, include_pending=True, automatic=True)
+    require_success("As-is", asis_mod.cmd_asis(only=root, include_pending=True, automatic=True))
 
     if os.path.isdir(root):
         # keep_root: the staging root is a docker bind-mount source —

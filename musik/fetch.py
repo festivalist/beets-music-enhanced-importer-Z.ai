@@ -211,6 +211,7 @@ class FetchJob:
     prep_notes: list[str] = field(default_factory=list)  # gap-fill/duplicate notes
     warnings: list[str] = field(default_factory=list)  # bot challenges etc.
     playlists: list[dict] = field(default_factory=list)  # plex playlist states
+    gained: int | None = None  # new beets IDs in this import
 
     @property
     def ok(self) -> bool:
@@ -886,7 +887,8 @@ def _import_job(job: FetchJob) -> list[tuple[str, str]]:
     # gap-fill in prepare_units writes to beets too, so this comes first.
     pl_specs = playlists_mod.prepare(job)
     ids_before = playlists_mod.snapshot_ids()
-    scan_mod.cmd_scan(root)
+    from .results import require_success
+    require_success("Scan", scan_mod.cmd_scan(root))
 
     # Gap-aware pre-pass: album already in the library -> only missing
     # tracks stay in the unit; single-track units (no such album) become
@@ -897,9 +899,9 @@ def _import_job(job: FetchJob) -> list[tuple[str, str]]:
         print(f"import: {note}")
 
     print("import: running import (musicbrainz chain)")
-    engine.cmd_import(only=root)
+    require_success("Import", engine.cmd_import(only=root))
     print("import: asis fallback for review/unmatched units")
-    asis_mod.cmd_asis(only=root, automatic=True)
+    require_success("As-is", asis_mod.cmd_asis(only=root, automatic=True))
     # beets already removes emptied source dirs after the move; cleanup
     # only has work left when files remained (corrupt leftovers, .nfo junk).
     if os.path.isdir(root):
@@ -941,6 +943,9 @@ def _import_job(job: FetchJob) -> list[tuple[str, str]]:
     for status, label in outcomes:
         print(f"  [{status}] {label}")
     job.outcomes = outcomes
+    ids_after = playlists_mod.snapshot_ids()
+    if ids_before is not None and ids_after is not None:
+        job.gained = len(ids_after - ids_before)
     # map playlist entries to their final library paths -> m3u + state
     # (never fails the import; bot/cli upload it after the plex refresh)
     job.playlists = playlists_mod.build(job, pl_specs, ids_before)
@@ -986,16 +991,21 @@ def summarize_job(job: "FetchJob") -> str:
     failed = len(job.errors)
     if failed:
         lines.append(f"{failed} Fehler/fehlgeschlagene Track(s) — Log: {job.log_path}")
+    if job.returncode:
+        lines.append(f"Download RC {job.returncode}")
     if job.timed_out:
         lines.append("Zeitlimit erreicht, Job wurde abgebrochen")
     lines.extend(f"⚠️ {w}" for w in job.warnings)
     lines.extend(job.prep_notes)
+    claimed = sum(status in ("auto", "asis", "review-apply") for status, _ in job.outcomes)
     for status, label in job.outcomes:
         note = {
             "auto": "importiert (MusicBrainz-Match)",
             "asis": "importiert (eigene Tags)",
             "duplicate": "Duplikat — bessere Kopie existierte schon",
         }.get(status, f"Status {status} — liegt weiter in _incoming")
+        if status in ("auto", "asis", "review-apply") and claimed > (job.gained or 0):
+            note = "Zugang nicht eindeutig bestätigt"
         lines.append(f"• {label}: {note}")
     if not job.outcomes and not job.prep_notes:
         lines.append("kein Import (nichts Klassifizierbares heruntergeladen)")
