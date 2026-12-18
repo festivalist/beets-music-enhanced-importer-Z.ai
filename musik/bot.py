@@ -619,8 +619,8 @@ def _execute_upgrade_batch(job: dict, send) -> None:
             send(f"⬆️ Upgrade-Batch ({idx}/{total}):\n{line}")
 
     try:
-        lines, failed = upgrades_mod.cmd_batch(bid, progress=progress,
-                                               lock_runner=_run_exclusive)
+        lines, code = upgrades_mod.cmd_batch(bid, progress=progress,
+                                             lock_runner=_run_exclusive)
     except Exception as e:
         traceback.print_exc()
         msg = f"❌ Upgrade-Batch fehlgeschlagen: {type(e).__name__}: {str(e)[:300]}"
@@ -628,10 +628,8 @@ def _execute_upgrade_batch(job: dict, send) -> None:
                             finished=time.time(), summary=msg)
         send(msg)
         return
-    summary = "\n".join(lines)[:1500]
-    jobs_mod.update_job(job["id"], status="error" if failed else "done",
-                        finished=time.time(), summary=summary)
-    send(summary)
+    _finish(job, send, dict(status=upgrades_mod.BatchCode(code).job_status,
+                            summary="\n".join(lines)[:1500]))
 
 
 def _execute_upgrade_decide(job: dict, send) -> None:

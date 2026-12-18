@@ -1017,6 +1017,23 @@ Playlist-Einträge behalten ID und Reihenfolge. Erst nach der Umstellung
 der Pfade folgt die Quarantäne der bisherigen Datei. Alte Pläne ohne
 Zielbindung benötigen einen neuen Scan.
 
+**Ergebnisprüfung (5.17)**
+
+Für `replaced` vergleicht musik die Ziel-ID, Aufnahme und Albumposition,
+die SHA-256-Werte der alten, gelieferten und fertig getaggten Datei sowie
+die geprüfte Qualität mit dem gespeicherten Wechselbeleg. Der Beleg gehört
+zu genau einem Batch und MusicGrabber-Auftrag. Im Monitor zeigt die
+Trackliste das Ergebnis je Position. Alte Wechsel ohne ausreichenden Beleg
+zählen bei einer erneuten Prüfung als unbelegt.
+
+| Batch | Bot-Auftrag | Folgeaktion |
+|---|---|---|
+| `done` | `done` | Zähler der bestätigten Wechsel lesen. Auch null Wechsel sind möglich. |
+| `partial` | `partial` | Verbliebene Staging-Dateien durch erneutes Anstoßen prüfen lassen. |
+| `ingest-pending` | `deferred` | Nach Freigabe des Locks erneut anstoßen. |
+| `paused` | `deferred` | Im Monitor fortsetzen. |
+| `parked` | `error` | Fehlende Zielzeile oder ungeklärten Wechsel anhand von `state/upgrades.json` prüfen. |
+
 Ohne Quelle / nicht besser =
 dokumentiertes Ergebnis; Reststände im Staging → Status `partial`,
 erneutes Anstoßen prüft verbliebene Dateien vor dem Import erneut. **⏸️ Pause /
@@ -1032,7 +1049,7 @@ in „Frühere Batches (N abgeschlossen)" — deren Aufklapp-Zustand
 wartende Batches nach unten und die Sektion schloss sich beim
 Re-Render selbst).
 Je Track „🔇 Behalten" nimmt ihn aus allen Batches (Entscheidungen
-überleben Rescans); Mehrfach-Treffer werden als `dup_risk` gemeldet.
+überleben Rescans). Gleichnamige Tracks mit anderer ID bleiben unberührt.
 Grundlage: datierter Scope-Change 2026-11-18 in SCOPE.md. Das
 Upstream-Backend bleibt unangetastet; unsere
 UI-Stellen sind mit `musik-monitor`-Markern geflaggt. Bump-Prozedur mit

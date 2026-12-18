@@ -275,7 +275,7 @@ def main() -> int:
             mg_mod=mg, apply_fn=fake_apply,
             lib=Lib([
                 It(100, "LoArt", "LoTitle", "FLAC", 900, 200.0)]))
-        assert failed == 0, lines
+        assert failed == U.BatchCode.ERROR, lines
         st = U.load()
         b = next(x for x in st["batches"] if x["id"] == bid)
         res = b["results"]
@@ -284,7 +284,7 @@ def main() -> int:
         assert res["kept_user"] == 1, res          # 7 → Behalten nach Planung
         assert res["staged"] == 0, res             # 8s Datei wurde getrasht,
         # 1s Datei vom Fake-Import entfernt → keine Reststände
-        assert b["status"] == "done", b["status"]
+        assert b["status"] == "parked", b["status"]
         assert any("in Quarantäne" in l for l in lines), lines
         assert gate_calls == [1, 8], gate_calls    # 7 wurde nie geladen
         assert len(apply_runs) == 1, apply_runs
@@ -302,9 +302,11 @@ def main() -> int:
         assert code == 400 and "nicht anstoßbar" in out["error"], (code, out)
 
         # -- 8) staged → partial → Wiederaufnahme OHNE Re-Download ----------
-        U.cmd_scan(lib=Lib(lib1.items()
-                           + [It(20, "GoneArt", "GoneTitle", "MP3",
-                                 150, 200.0)]))
+        # The parked IDs remain reserved. Use three independent fresh targets.
+        U.cmd_scan(lib=Lib(lib1.items() + [
+            It(20, "GoneArt", "GoneTitle", "MP3", 150),
+            It(21, "NewArt", "First", "MP3", 150),
+            It(22, "OtherArt", "Second", "MP3", 150)]))
         st = U.load()
         bid2 = next(b["id"] for b in st["batches"] if b["status"] == "queued")
 
@@ -332,10 +334,10 @@ def main() -> int:
         st = U.load()
         b2 = next(x for x in st["batches"] if x["id"] == bid2)
         assert b2["results"].get("staged") == 1, b2["results"]
-        assert b2["status"] == "partial", b2["status"]
+        assert failed == U.BatchCode.PARTIAL and b2["status"] == "partial", b2
         n_queries_first = len(mg2.queries)
         checked = len(gate_calls)
-        assert n_queries_first >= 3, mg2.queries
+        assert n_queries_first == 3, mg2.queries
 
         lines, failed = U.cmd_batch(
             bid2, progress=lambda l, i, t: None, lock_runner=lock_ok,
@@ -345,7 +347,7 @@ def main() -> int:
         assert gate_calls[checked:] == [20], "staged file must be verified again"
         st = U.load()
         b2 = next(x for x in st["batches"] if x["id"] == bid2)
-        assert b2["status"] == "done", b2["status"]
+        assert failed == U.BatchCode.ERROR and b2["status"] == "parked", b2
         assert b2["results"]["staged"] == 0, b2["results"]
         assert b2["results"]["gone"] >= 1, "GoneArt-Datei weg, Lib leer"
 
@@ -359,7 +361,7 @@ def main() -> int:
             return False
 
         lines, failed = U.cmd_batch(bid3, lock_runner=lock_busy, mg_mod=mg3)
-        assert failed == 0, lines
+        assert failed == U.BatchCode.PENDING, lines
         assert mg3.queries == [], "Download darf ohne Lock nicht starten"
         st = U.load()
         b3 = next(x for x in st["batches"] if x["id"] == bid3)

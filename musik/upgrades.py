@@ -23,6 +23,7 @@ import threading
 import time
 import uuid
 from collections import defaultdict
+from enum import IntEnum
 
 from .paths import musik_config, reports_dir, state_dir
 
@@ -331,9 +332,22 @@ def _uncertain(batch):
     return None
 
 
+class BatchCode(IntEnum):
+    DONE = 0
+    ERROR = 1
+    PARTIAL = 2
+    PENDING = 3
+    PAUSED = 4
+
+    @property
+    def job_status(self):
+        return {self.DONE: "done", self.ERROR: "error", self.PARTIAL: "partial",
+                self.PENDING: "deferred", self.PAUSED: "deferred"}[self]
+
+
 def cmd_batch(batch_id: str, progress=None, lock_runner=None,
               mg_mod=None, apply_fn=None,
-              lib=None) -> tuple[list[str], int]:
+              lib=None) -> tuple[list[str], BatchCode]:
     """Einen Batch abarbeiten — alles unter dem ingest.lock:
     (1) je Kandidat MG-Suche + Download mit dauerhaftem Dateibeleg,
     (2) Identitäts-Gate je Datei: Dauer ±5 s gegen den Bestands-Track
@@ -350,21 +364,23 @@ def cmd_batch(batch_id: str, progress=None, lock_runner=None,
                   if b.get("id") == batch_id), None)
     if batch is None:
         return [f"❌ Upgrade-Batch {batch_id!r} unbekannt (Rescan? "
-                "Neuen Batch-Plan im Monitor holen)"], 1
+                "Neuen Batch-Plan im Monitor holen)"], BatchCode.ERROR
     if batch.get("status") == "parked":
-        return [f"⚠️ Batch {batch_id} geparkt. {batch.get('reason', '')}"], 1
+        return [f"⚠️ Batch {batch_id} geparkt. {batch.get('reason', '')}"], BatchCode.ERROR
     if batch.get("status") not in ("queued", "error", "ingest-pending", "paused",
                                    "partial"):
         return [f"ℹ️ Batch {batch_id} läuft bereits oder ist fertig "
-                f"({batch.get('status')})."], 0
+                f"({batch.get('status')})."], BatchCode.ERROR
 
     if reason := _uncertain(batch):
         _park(batch, reason)
         save(st)
-        return [f"⚠️ Batch {batch_id} geparkt. {reason}"], 1
+        return [f"⚠️ Batch {batch_id} geparkt. {reason}"], BatchCode.ERROR
     items = batch.get("items", [])
     batch["checkpoint_version"] = 1
-    batch["status"] = "running"
+    batch.update(status="running", results={}, finished_ts=None)
+    for c in items:
+        c.pop("outcome", None)
     batch["started_ts"] = batch.get("started_ts") or time.time()
     save(st)
 
@@ -382,7 +398,7 @@ def cmd_batch(batch_id: str, progress=None, lock_runner=None,
 
     def body() -> None:
         boundary()
-        box.append(_batch_body(st, items, progress, mg_mod, apply_fn, lib, lines, boundary))
+        box.append(_batch_body(st, batch, progress, mg_mod, apply_fn, lib, lines, boundary))
 
     try:
         with _pause_lock:
@@ -391,10 +407,12 @@ def cmd_batch(batch_id: str, progress=None, lock_runner=None,
                         patience=float(upgrades_config()["ingest_patience"]))
         if not locked:
             boundary()
+        elif not box:
+            raise RuntimeError("Batch nicht ausgeführt")
     except _Paused:
         batch.update(status="paused", paused_ts=time.time())
         save(st)
-        return [f"⏸️ Batch {batch_id} sicher pausiert. Fortsetzen im Monitor."], 0
+        return [f"⏸️ Batch {batch_id} sicher pausiert. Fortsetzen im Monitor."], BatchCode.PAUSED
     except Exception as e:
         batch["status"] = "error"
         reason = _uncertain(batch)
@@ -403,30 +421,38 @@ def cmd_batch(batch_id: str, progress=None, lock_runner=None,
         batch["finished_ts"] = time.time()
         save(st)
         return [f"❌ Batch {batch_id} fehlgeschlagen. {batch.get('reason', '')} "
-                f"{type(e).__name__}: {str(e)[:200]}"], 1
+                f"{type(e).__name__}: {str(e)[:200]}"], BatchCode.ERROR
     finally:
         with _pause_lock:
             _pauses.pop(batch_id, None)
     if not locked:
         batch["status"] = "ingest-pending"
         save(st)
-        lines.append("⏳ ingest.lock belegt. Batch als ingest-pending vorgemerkt. "
+        lines.append(f"⏳ Batch {batch_id} — ingest.lock belegt. Batch als ingest-pending vorgemerkt. "
                      "Erneut anstoßen setzt die offenen Schritte fort.")
-        return lines, 0
+        return lines, BatchCode.PENDING
 
-    results = box[0] if box else {}
+    results = box[0]
     batch["results"] = results
-    batch["status"] = "partial" if results.get("staged") else "done"
     batch["finished_ts"] = time.time()
+    if results["staged"] and not results["unverified"]:
+        batch["status"] = "partial"
+        code = BatchCode.PARTIAL
+        action = "⚠️ Unvollständig — erneut anstoßen"
+    elif results["gone"] or results["unverified"]:
+        _park(batch, "Ziel oder Wechselbeleg fehlt. Bestand und Auftrag prüfen.")
+        code = BatchCode.ERROR
+        action = "❌ Geparkt — Bestand und Auftrag prüfen"
+    else:
+        batch["status"] = "done"
+        code = BatchCode.DONE
+        action = "✅ Abgeschlossen"
     save(st)
-    lines.append(_results_line(batch_id, len(items), results))
-    if results.get("staged"):
-        lines.append("ℹ️ Reststände im Staging — Batch erneut anstoßen "
-                     "holt nur Import + Auswertung nach.")
-    return lines, 0
+    lines.insert(0, f"{action} · {_results_line(batch_id, len(items), results)}")
+    return lines, code
 
 
-def _batch_body(st, items, progress, mg_mod, apply_fn, lib, lines, boundary) -> dict:
+def _batch_body(st, batch, progress, mg_mod, apply_fn, lib, lines, boundary) -> dict:
     """Der eigentliche Batch-Ablauf — läuft UNTER dem ingest.lock."""
     from . import track_upgrade
     from . import trash as trash_mod
@@ -434,6 +460,7 @@ def _batch_body(st, items, progress, mg_mod, apply_fn, lib, lines, boundary) -> 
 
     from .trash_journal import digest, pending as pending_switch, switch_path
 
+    items = batch["items"]
     incoming = Path(incoming_dir()).resolve()
     if lib is None:
         from . import engine
@@ -464,13 +491,20 @@ def _batch_body(st, items, progress, mg_mod, apply_fn, lib, lines, boundary) -> 
         _release_marker(*(c["delivery"].get("fence") for c in items
                           if c.get("status") == "downloaded"))
     used_jobs = set()
-    for batch in st["batches"]:
-        for item in batch.get("items", []):
+    for other in st["batches"]:
+        for item in other.get("items", []):
             job_id = (item.get("delivery") or {}).get("job_id")
             if job_id:
                 if str(job_id) in used_jobs:
                     raise _Uncertain(f"MG-Auftrag mehrfach beansprucht: {job_id}")
                 used_jobs.add(str(job_id))
+
+    # Missing targets must not trigger a new MG request. Keep any existing
+    # delivery isolated and report the absent row in the same batch result.
+    if apply_fn is None:
+        for c in items:
+            if c.get("status") in (None, "downloaded", "ready") and lib.get_item(c["id"]) is None:
+                c["status"] = "gone"
 
     # -- 1) Downloads --------------------------------------------------------
     boundary()
@@ -546,6 +580,9 @@ def _batch_body(st, items, progress, mg_mod, apply_fn, lib, lines, boundary) -> 
             c["status"] = "ready"
             # Mutagen can rewrite the file on save. Bind the post-tag bytes.
             c["delivery"]["sha256"] = digest(path)
+            if apply_fn is None:
+                c["recording"] = {"reference": references[c["id"]],
+                                  "accepted": c["delivery"]["sha256"]}
             ready.append(c)
         c.pop("step")
         save(st)
@@ -590,7 +627,7 @@ def _batch_body(st, items, progress, mg_mod, apply_fn, lib, lines, boundary) -> 
             lines.append(note)
         lines.extend(playlists.upload(list(touched.values())))
     boundary()
-    return _reconcile(lib, items)
+    return _reconcile(lib, items, batch["id"])
 
 
 def _title_conflict(cand, path):
@@ -841,23 +878,28 @@ def _stamp_tags(path: str, cand: dict) -> None:
             raise ValueError(f"{field} nach dem Schreiben abweichend")
 
 
-def _reconcile(lib, items):
+def _reconcile(lib, items, batch_id=None):
     """Only the committed target can count as a replacement."""
-    counts = dict.fromkeys(("replaced", "kept", "namesake", "staged",
+    from .track_upgrade import verified_change
+
+    counts = dict.fromkeys(("unchanged", "unverified", "replaced", "kept", "namesake", "staged",
                             "no_source", "gone", "kept_user"), 0)
     counts.update(dup_risk=[], staged_names=[])
     for c in items:
-        status = (c.get("status") or "gone").replace("-", "_")
+        status = (c.get("status") or "unchanged").replace("-", "_")
+        if status == "unchanged" and lib.get_item(c["id"]) is None:
+            status = "gone"
         if status == "replaced":
-            current = lib.get_item(c["id"])
-            if (not current or os.fsdecode(current.path) != c["replacement_path"]
-                    or not os.path.isfile(c["replacement_path"])):
+            if lib.get_item(c["id"]) is None or not os.path.isfile(c.get("replacement_path") or ""):
                 status = "gone"
+            elif not verified_change(lib, c, batch_id or c.get("batch")):
+                status = "unverified"
         elif status in ("downloaded", "ready"):
             status = "gone"
             if os.path.isfile(c.get("staged_path") or ""):
                 status = "staged"
                 counts["staged_names"].append(f"{c['artist']} - {c['title']}")
+        c["outcome"] = status
         counts[status] += 1
     return counts
 
@@ -870,11 +912,15 @@ def _results_line(batch_id: str, total: int, res: dict) -> str:
     if res.get("kept_user"):
         parts.append(f"{res['kept_user']} behalten (Nutzer)")
     parts.append(f"{res.get('no_source', 0)} ohne Quelle")
+    if res.get("unchanged"):
+        parts.append(f"{res['unchanged']} unverändert")
+    if res.get("unverified"):
+        parts.append(f"{res['unverified']} Wechsel unbelegt")
     if res.get("gone"):
         parts.append(f"{res['gone']} nicht mehr auffindbar")
     if res.get("staged"):
         parts.append(f"{res['staged']} noch im Staging")
-    line = (f"✅ Batch {batch_id}: " + " · ".join(parts)
+    line = (f"Batch {batch_id}: " + " · ".join(parts)
             + f" / {total} Tracks")
     if res.get("dup_risk"):
         line += (f"\n⚠️ prüfen ({len(res['dup_risk'])} Mehrfach-Kopien):\n"

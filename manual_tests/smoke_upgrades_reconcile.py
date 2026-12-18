@@ -2,8 +2,7 @@
 """Smoke test for `upgrades.reconcile_stale` (Story 13.4).
 
 Run:  python manual_tests/smoke_upgrades_reconcile.py
-Pure logic against a temp state dir — no bot import (works without the
-`telegram` package), no network.
+Uses temporary state, a fake MG and the bot executor without network access.
 
 Checks durable per-track receipts, cooperative pause, restart and legacy batches.
 """
@@ -13,6 +12,7 @@ from pathlib import Path
 import sys
 import tempfile
 from unittest.mock import patch
+from types import SimpleNamespace
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -103,6 +103,59 @@ def interrupt(fn):
     raise AssertionError("fault injection missed")
 
 
+# 5.17: the same title/duration already exists at both bitrates.
+reset()
+pair = [SimpleNamespace(id=i, artist="Alpha", title="One", length=180,
+                        bitrate=kbps * 1000, path=Path(tmp) / f"{i}.mp3")
+        for i, kbps in ((1, 128), (2, 320))]
+for row in pair:
+    row.path.write_bytes(str(row.bitrate).encode())
+library = SimpleNamespace(items=lambda: pair, get_item=lambda i: pair[i-1])
+low = dict(batch()["items"][0], kbps=128, length=180, path=str(pair[0].path))
+before = U._reconcile(library, [low])
+assert before["replaced"] == 0 and U._reconcile(library, [low]) == before
+for row in pair:
+    claim = dict(low, status="replaced", replacement_path=str(row.path))
+    assert U._reconcile(library, [claim])["unverified"] == 1
+
+
+def via_bot(lock, expected, code, job_status, *, lib=library, apply=lambda files: applied.extend(files)):
+    from musik import bot, jobs
+
+    results = []
+    sent = []
+
+    def execute(bid, **kwargs):
+        outcome = cmd_batch(bid, mg_mod=mg, lib=lib, apply_fn=apply, **kwargs)
+        results.append(outcome)
+        return outcome
+
+    with patch.object(jobs, "state_dir", U.state_dir), \
+            patch.object(U, "cmd_batch", execute), patch.object(bot, "_run_exclusive", lock), \
+            patch.object(U, "_gate_file", return_value=("ready", "")):
+        job = jobs.add_job("Upgrade", 0)
+        job.update(kind="upgrade_batch", batch_id="batch")
+        bot._execute_job(job, sent.append)
+        saved = jobs.get_job(job["id"])
+        assert saved["status"] == job_status, saved
+        assert jobs.queue_stats()["recent"][0] == saved
+        assert sent[-1] == saved["summary"] == "\n".join(results[0][0])
+        assert results[0][1] == code and batch()["status"] == expected, results
+        assert not saved["summary"].startswith("✅")
+
+
+reset()
+via_bot(lambda fn, patience: False, "ingest-pending", U.BatchCode.PENDING, "deferred")
+assert not mg.started
+via_bot(lambda fn, patience: (fn(), True)[1], "partial", U.BatchCode.PARTIAL, "partial")
+assert batch()["results"]["staged"] == 2 and not batch()["results"]["replaced"]
+assert mg.started == ["One", "Two"]
+
+reset()
+via_bot(lambda fn, patience: (fn(), True)[1], "parked", U.BatchCode.ERROR, "error",
+        lib=SimpleNamespace(get_item=lambda i: None), apply=None)
+assert batch()["results"]["gone"] == 2 and not mg.started
+
 reset()
 def fail_receipt(st):
     if st["batches"][0]["items"][0].get("delivery"):
@@ -127,7 +180,7 @@ interrupt(lambda: run(between))
 assert not U.delivery_marker().exists()
 assert reconcile_stale() == ["batch"] and batch()["status"] == "paused"
 assert not reconcile_stale()
-assert run()[1] == 0 and mg.started == ["One", "Two"] and len(applied) == 2
+assert run()[1] == U.BatchCode.PARTIAL and mg.started == ["One", "Two"] and len(applied) == 2
 
 reset()
 def during_wait(job):
@@ -138,10 +191,10 @@ def during_wait(job):
 
 
 with patch.object(mg, "wait_for_job", side_effect=during_wait):
-    assert run()[1] == 0
+    assert run()[1] == U.BatchCode.PAUSED
 assert batch()["status"] == "paused" and mg.started == ["One"] and not applied
 assert not U.request_pause("batch")
-assert run()[1] == 0 and mg.started == ["One", "Two"] and len(applied) == 2
+assert run()[1] == U.BatchCode.PARTIAL and mg.started == ["One", "Two"] and len(applied) == 2
 
 reset()
 interrupt(lambda: run(between))
@@ -156,7 +209,7 @@ with patch.object(U, "_release_marker", side_effect=Crash):
     interrupt(run)
 assert batch()["items"][0]["delivery"]["job_id"] == "One"
 assert U.delivery_marker().exists() and reconcile_stale() == ["batch"]
-assert run()[1] == 0 and mg.started == ["One", "Two"]
+assert run()[1] == U.BatchCode.PARTIAL and mg.started == ["One", "Two"]
 assert not U.delivery_marker().exists()
 
 for damaged in ("{", '{"batch":"other"}'):

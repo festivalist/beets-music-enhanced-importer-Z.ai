@@ -11,16 +11,52 @@ def binding(item):
             ("album_id", "disc", "track", "mb_trackid", "mb_releasetrackid", "mb_albumid")}
 
 
-def target(lib, candidate):
+def target(lib, candidate, *, path=None):
     item = lib.get_item(candidate["id"])
-    if (item is None or binding(item) != candidate.get("target")
-            or Path(os.fsdecode(item.path)) != Path(candidate["path"])
+    if (item is None or item.id != candidate["id"] or binding(item) != candidate.get("target")
+            or Path(os.fsdecode(item.path)) != Path(path or candidate["path"])
             or any((item[k] or "").strip() != candidate[k]
                    for k in ("artist", "title", "albumartist", "album"))
             or not LibraryFiles(lib).identity(item)
             or (item.album_id and lib.get_album(item.album_id) is None)):
         raise ValueError(f"Upgrade-Ziel geändert oder unbelegt: #{candidate['id']}")
     return item
+
+
+def verified_change(lib, candidate, batch_id):
+    """Check the committed switch, never a similarly named library row.
+
+    The gate verified the recording before tagging. Its input hashes and
+    the post-tag hash are linked by the switch journal, even after restart.
+    """
+    proof = candidate.get("switch") or {}
+    delivery = candidate.get("delivery") or {}
+    if not proof or not delivery or not batch_id:
+        return False
+    try:
+        path = candidate["replacement_path"]
+        current = target(lib, candidate, path=path)
+        scores = quality.verified_scores([path], decode=False)
+        return bool(
+            proof["kind"] == "upgrade" and proof["id"]
+            and batch_id == candidate["batch"] == proof["batch"]
+            and proof["item_id"] == current.id
+            and proof["target"] == binding(current)
+            and delivery["owner"] == [batch_id, current.id]
+            and delivery["job_id"] == proof["job"] and proof["job"]
+            and delivery["path"] == candidate["staged_path"] == proof["source"]
+            and delivery["sha256"] == proof["source_hash"]
+            and proof["old"] == candidate["path"] and proof["new"] == path
+            and Path(proof["old"]) != Path(path)
+            and proof["old_hash"] != proof["new_hash"] == journal.digest(path)
+            and proof["recording"] == candidate["recording"] == {
+                "reference": proof["old_hash"], "accepted": proof["source_hash"]}
+            and scores and list(scores[0]) == proof["new_score"]
+            and len(proof["old_score"]) == 4
+            and scores[0] > tuple(proof["old_score"]) > quality.INVALID
+            and proof["row_quality"] == [current.format, current.bitrate])
+    except (KeyError, OSError, TypeError, ValueError):
+        return False
 
 
 def resume(lib, candidate, op, checkpoint, owners=None):
@@ -67,7 +103,7 @@ def resume(lib, candidate, op, checkpoint, owners=None):
     touched = playlists.redirect_item(current.id, str(old), str(new))
     trash.archive_switch(op, old, op["old_hash"])
     trash.archive_switch(op, source, op["source_hash"])
-    candidate.update(status="replaced", replacement_path=str(new))
+    candidate.update(status="replaced", replacement_path=str(new), switch=op)
     checkpoint()
     journal.end_switch(op)
     return touched
@@ -132,11 +168,17 @@ def replace(lib, candidate, staged, old_hash, owners, checkpoint):
         if journal.digest(old) != old_hash:
             raise ValueError("Bestandsdatei seit Prüfung geändert")
         item.mtime = item.current_mtime()
-        if quality.verified_better([str(new)], [str(old)]) is not True:
+        scores = quality.verified_scores([str(new), str(old)])
+        if not scores or scores[0] <= scores[1]:
             raise ValueError("Upgrade-Qualität nach Tagging nicht bestätigt")
+        recording = candidate.get("recording")
+        if recording != {"reference": old_hash, "accepted": candidate["delivery"]["sha256"]}:
+            raise ValueError("Aufnahme nicht für diese Dateiversion bestätigt")
         op = journal.begin_switch(
             "upgrade", item_id=item.id, batch=candidate["batch"],
             job=candidate["delivery"]["job_id"], target=candidate["target"],
+            recording=recording, old_score=list(scores[1]), new_score=list(scores[0]),
+            row_quality=[item.format, item.bitrate],
             source=str(source), source_hash=candidate["delivery"]["sha256"],
             old=str(old), old_hash=old_hash, new=str(new), new_hash=journal.digest(new))
         item.store()

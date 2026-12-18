@@ -1035,6 +1035,27 @@ drin sein.*
       Dubletten, Rückgabecodes, Lock, Resume, Telegram und HTTP-Snapshot.
       Die Teilmatrix prüft Jobzustände unabhängig von Releaseformat und
       Anbieter. Keine Änderung an Tagging oder Kandidatenauswahl.
+- [x] 5.17 [ready-for-agent] **P1 Upgrade-Erfolg je Auftrag verifizieren**
+      `musik/upgrades.py:345–362,679–712` vergleicht den besten Namens- und
+      Dauertreffer mit dem Kandidaten. Ein unveränderter Testbestand mit 128 und 320
+      kbit/s ergab replaced=1 trotz Mehrfachtreffer. Partial und ingest-pending
+      liefern RC 0, den `musik/bot.py:652–668` in done übersetzen kann.
+      **Abnahme** Vorher und nachher Ziel-ID, überprüfte Aufnahme, Dateiversion,
+      Qualität und Batch-Bezug vergleichen. Unverändertes Paar muss null Ersetzungen
+      ergeben. Echten Einzelwechsel, fehlende Row, staged, partial und Lock-Timeout
+      im Batch und Auftrag konsistent anzeigen.
+      **Umsetzung** `_reconcile` vor und nach unverändertem Bestand aufrufen.
+      `cmd_batch` und Bot-Abschluss auch bei `partial` und `ingest-pending` gemeinsam
+      prüfen.
+      **Umgesetzt 2026-12-18** Der gespeicherte Wechselbeleg verbindet die
+      Identitätsprüfung mit Auftrag, Quelle, Dateihashes und Qualitätswerten.
+      Fehlende Ziele und unbestätigte Wechsel erfordern Klärung. Eigene
+      Rückgabecodes für Teilabschluss, Lock-Timeout und Pause.
+      Offline geprüft mit unverändertem 128/320-Paar, WAV-zu-FLAC-Wechsel
+      im Testalbum, Wiederanlauf, fehlender Row und verfälschten Belegen.
+      Bot und Batch gemeinsam mit simuliertem MusicGrabber geprüft.
+      48/48 Smokes unter Windows grün. Der Test für den Einzelwechsel
+      prüft den Abschluss nach Wiederanlauf auch über den Bot.
 - [ ] Offene Testfälle aus PI-SETUP Phase 8 (mobiler Netz-Test, 256-kbps-
       ffprobe-Check)
 - [ ] SCOPE §8 unverändert: retag --apply, Deezer-Plugin, slskd/Soulseek,

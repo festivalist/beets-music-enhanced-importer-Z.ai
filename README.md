@@ -500,7 +500,14 @@ Notes:
   position, recording identifiers and original audio again. A better
   copy is written and verified before updating the same item. Playlist
   entries retain their IDs and order, including repeated positions.
-  The old track goes to quarantine after the update. Plans made before
+  The old track goes to quarantine after the update. A replacement counts only when the
+  batch and MusicGrabber job own the verified recording, the same beets
+  ID points to the new file and its hash and improved quality match the
+  saved switch record. A pre-existing higher-bitrate namesake contributes
+  zero replacements. Missing targets and unverifiable switches require
+  investigation (`parked`). If the lock times out, the batch remains
+  `ingest-pending`. Start it again when the writer is idle.
+  Plans made before
   Story 3.6 lack this binding and need a new scan. Files that cannot
   be improved stay in place (`kept`). A successful
   search without usable results yields `no-source`. Search errors are retryable.

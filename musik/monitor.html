@@ -241,7 +241,7 @@
 
     const UPG_STATUS_LABELS = {
         queued: "bereit", running: "🔄 läuft", done: "✅ fertig",
-        error: "❌ Fehler", "ingest-pending": "⏳ wartet auf Ingest",
+        error: "❌ Fehler", "ingest-pending": "⏳ Ingest belegt — erneut anstoßen",
         partial: "🔁 unvollständig — erneut anstoßen"
     };
 
@@ -252,7 +252,8 @@
         if (res.kept_user) parts.push(`${res.kept_user} behalten (Nutzer)`);
         parts.push(`${res.no_source ?? 0} ohne Quelle`);
         if (res.staged) parts.push(`${res.staged} noch im Staging`);
-        if (res.gone) parts.push(`${res.gone} weg`);
+        if (res.gone) parts.push(`${res.gone} nicht auffindbar`);
+        if (res.unverified) parts.push(`${res.unverified} Wechsel unbelegt`);
         let s = " · " + parts.join(" · ");
         if (res.dup_risk && res.dup_risk.length)
             s += ` · ⚠️ ${res.dup_risk.length} prüfen`;
@@ -264,10 +265,13 @@
         const statusIcon = c.status === "downloaded" ? "⬇️"
             : c.status === "kept-user" || kept ? "🔇"
                 : c.status === "no-source" ? "∅" : "";
+        const outcome = ({replaced: "ersetzt", staged: "im Staging", gone: "nicht auffindbar",
+            unverified: "Wechsel unbelegt", kept: "behalten", namesake: "Quarantäne",
+            unchanged: "unverändert"})[c.outcome];
         const src = c.source ? ` · ${esc(c.source)} ${esc(c.quality || "")}` : "";
         return `<div class="mon-item">` +
             `<span class="mon-mut">${statusIcon} ${esc(c.kbps)}k ${esc(c.format)}</span> ` +
-            `<b>${esc(c.artist)}</b> — ${esc(c.title)} ` +
+            `<b>${esc(c.artist)}</b> — ${esc(c.title)} ${outcome ? " · " + esc(outcome) : ""} ` +
             `<span class="mon-mut">· ${esc(c.album)}${c.track ? " (" + c.track + ")" : ""}${src}</span> ` +
             `<button class="mon-act" data-upgdec="${c.id}" data-cur="${kept ? "keep" : ""}" ` +
             `title="${kept ? "Wieder zum Nachladen freigeben" : "Diesen Track behalten (nicht nachladen)"}">` +

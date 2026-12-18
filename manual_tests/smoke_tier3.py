@@ -193,7 +193,10 @@ with patch.object(state, "load", return_value={"units": {unit["path"]: unit}}), 
                 raise AssertionError("did not reach cleanup")
             assert unit["status"] == "network"
             run.assert_not_called()
-    asis.cmd_asis(only=unit["path"])
+    # The mocked manual session must also provide the new beets ID (5.16).
+    with patch.object(asis, "latest_id", side_effect=[10, 11]) as latest:
+        asis.cmd_asis(only=unit["path"])
+        assert latest.call_count == 2
     run.assert_called_once()
     assert unit["status"] == "asis", unit
 print("smoke_tier3: all assertions passed")

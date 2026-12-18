@@ -74,7 +74,7 @@ with tempfile.TemporaryDirectory() as tmp:
     accepted = []
     with patch.object(U, "_gate_file", return_value=("ready", "")) as gate:
         lines, failed = run(candidate(), MG(), accepted.extend)
-        assert not failed, lines
+        assert failed == U.BatchCode.PARTIAL, lines
         assert len(accepted) == 1 and Path(accepted[0]).name == "Alpha - Quartz.wav"
         assert foreign.exists() and gate.call_count == 1
         assert Path(accepted[0]).parent.name.startswith(".upgrade-")
@@ -174,7 +174,8 @@ with tempfile.TemporaryDirectory() as tmp:
                           (song, songs[1], song, songs[2])])
         playlists.write_m3u(pl)
         playlists._save_state(pl)
-        U.save({"batches": [{"id": "batch1", "items": [c], "status": "queued"}]})
+        U.save({"batches": [{"id": "batch1", "items": [c], "status": "queued"},
+                            {"id": "another", "items": [], "status": "done"}]})
         with patch.object(plex, "refresh_library", return_value=(True, "")), \
                 patch.object(playlists, "upload", return_value=[]), \
                 patch.object(U, "_gate_file", side_effect=stamp):
@@ -220,12 +221,23 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert failed and "second move interrupted" in str(lines), lines
                 assert not old.exists() and Path(op["source"]).exists()
                 assert journal.pending(journal.switch_path()) == op
-            lines, failed = U.cmd_batch("batch1", lock_runner=lambda fn, patience: (fn(), True)[1],
-                                        mg_mod=FlacMG(), lib=lib)
-            assert not failed, lines
+            # Resume the real committed switch through the bot's job executor.
+            from functools import partial
+            from musik import bot, jobs
+
+            sent = []
+            with patch.object(jobs, "state_dir", return_value=tmp), \
+                    patch.object(bot, "_run_exclusive", lambda fn, patience: (fn(), True)[1]), \
+                    patch.object(U, "cmd_batch", partial(U.cmd_batch, mg_mod=FlacMG(), lib=lib)):
+                job = jobs.add_job("Upgrade", 0)
+                job.update(kind="upgrade_batch", batch_id="batch1")
+                bot._execute_job(job, sent.append)
+                finished = jobs.get_job(job["id"])
+                assert finished["status"] == "done", finished
+                assert sent[-1] == finished["summary"] and "1 ersetzt" in sent[-1]
             assert journal.pending(journal.switch_path()) is None
             assert journal.manifest().read_text(encoding="utf-8-sig").count(op["id"]) == 2
-            assert U.load()["batches"][0]["results"]["replaced"] == 1, lines
+            assert U.load()["batches"][0]["results"]["replaced"] == 1, finished
             now = {i.id: i.path for i in album.items()}
             assert set(before) == set(now)
             assert [i for i in now if before[i] != now[i]] == [song.id]
@@ -237,6 +249,24 @@ with tempfile.TemporaryDirectory() as tmp:
                 os.fsdecode(now[t["item_id"]]) for t in pl["tracks"]]
             assert Path(pl["m3u"]).read_text(encoding="utf-8").count(os.fsdecode(now[song.id])) == 2
             assert (singles / "Alpha different.wav").is_file()
+
+            # 5.17: verify the persisted post-tag file, not just its pathname.
+            changed, = U.load()["batches"][0]["items"]
+            assert U._reconcile(lib, [changed], "batch1")["replaced"] == 1
+            assert U._reconcile(lib, [changed], "other")["unverified"] == 1
+            for bad in (dict(changed, switch=None),
+                        dict(changed, recording={}),
+                        dict(changed, target=dict(changed["target"], mb_trackid="other")),
+                        dict(changed, delivery=dict(changed["delivery"], job_id="foreign")),
+                        dict(changed, switch=dict(op, old_score=op["new_score"])),
+                        dict(changed, switch=dict(op, row_quality=["MP3", 128000]))):
+                counts = U._reconcile(lib, [bad], "batch1")
+                assert not counts["replaced"] and counts["unverified"] == 1, counts
+            with patch.object(lib, "get_item", return_value=None):
+                assert U._reconcile(lib, [changed], "batch1")["gone"] == 1
+            with Path(changed["replacement_path"]).open("ab") as stream:
+                stream.write(b"changed")
+            assert U._reconcile(lib, [changed], "batch1")["unverified"] == 1
     finally:
         lib._close()
 
