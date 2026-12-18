@@ -169,11 +169,18 @@ du nach Logout oder Passwortwechsel — ansonsten halten Cookies lange.
 **Cookie refreshen (Story 1.2 tooling, 2026-11-14):** YouTube-Sessions
 sterben serverseitig — die Datei sieht dann noch gut aus, während
 Downloads still auf 128 kbps fallen. Der Bot **prüft deshalb alle 6 h
-aktiv** (GET youtube.com/account mit dem Jar) und schreibt dir bei
-Ablauf eine **Telegram-Warnung**; der Import-Monitor (:8283/monitor)
-zeigt den Status im Kopf („🍪 Cookie frisch" / rot „⚠️ Cookie
-ABGELAUFEN"). Ablauf-Signal im Alltag: Playlist-Kettenlieferungen
-kommen in ~128 kbps statt 256 kbps.
+aktiv** (GET youtube.com/account mit dem Jar). Der Bot folgt keiner
+Umleitung. HTTP 200 bestätigt die Anmeldung, eine Umleitung zu
+`accounts.google.com` zeigt den Ablauf an. Der Import-Monitor
+(`:8283/monitor`) zeigt das aktuelle Prüfergebnis. Bei einem Timeout oder
+einer anderen Umleitung steht dort „Cookie unklar“.
+
+Seit Story 5.18 erhält jeder freigegebene Chat genau eine **Telegram-Warnung**
+beim Wechsel von gültig zu abgelaufen. Unklare Antworten ändern den letzten
+bestätigten Zustand für die Warnung nicht. Zeigt die erste Prüfung nach
+einem Bot-Neustart bereits eine abgelaufene Sitzung, erscheint der Hinweis
+nur im Monitor. Nach erneuter erfolgreicher Anmeldung ist die Warnung
+wieder aktiv.
 
 **Refresh-Prozedur (die 5 Schritte oben erneut — ~5 Minuten):**
 1. Im „musik-bot"-Profil (oder Premium-Account-Profil) auf

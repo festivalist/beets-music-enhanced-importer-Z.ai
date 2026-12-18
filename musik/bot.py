@@ -1025,8 +1025,11 @@ async def _cookie_watch(app) -> None:
         try:
             result = await asyncio.to_thread(cookies_mod.check, path)
             state = result.get("state")
-            if state == "stale" and prev != "stale":
-                for chat in _allowlist():
+            expired = prev == "fresh" and state == "stale"
+            if state in ("fresh", "stale"):
+                prev = state
+            if expired:
+                for chat in dict.fromkeys(_allowlist()):
                     try:
                         await app.bot.send_message(
                             chat_id=chat, text=(
@@ -1035,10 +1038,9 @@ async def _cookie_watch(app) -> None:
                                 "cookies.txt nach ~/musik/cookies.txt legen "
                                 "(Anleitung: PI-SETUP „Cookie refreshen“)."))
                     except Exception as e:
-                        print(f"bot: cookie-notify failed for chat {chat}: {e}")
-        except Exception:
-            traceback.print_exc()
-        prev = (await asyncio.to_thread(cookies_mod.status)).get("state")
+                        print(f"bot: cookie-notify failed for chat {chat}: {type(e).__name__}")
+        except Exception as exc:
+            print(f"bot: cookie check failed: {type(exc).__name__}")
         await asyncio.sleep(cookies_mod.CHECK_INTERVAL)
 
 

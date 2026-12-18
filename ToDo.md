@@ -145,7 +145,7 @@ musik-dev-prinzipien):**
       (musik/cookies.py: Session-Prüfung alle 6 h — GET youtube.com/
       account mit dem Jar, 200=fresh / Google-Redirect=stale;
       Telegram-Warnung an die Allowlist bei fresh→stale-Kante;
-      Monitor-Kopf „🍪 frisch/⚠️ ABGELAUFEN"; smoke_cookies 4 Cases).
+      Monitor-Kopf „🍪 frisch/⚠️ ABGELAUFEN"; siehe auch 5.18).
       cookies.txt vom Nutzer 13.11. erneuert — Live-Check „fresh",
       somedl End-to-End 256 kbps AAC (itag 141) verifiziert; die
       ~130-kbps-Batches von 13.11. waren Stand VOR dem Refresh.
@@ -985,6 +985,16 @@ drin sein.*
       ffprobe-Check)
 - [ ] SCOPE §8 unverändert: retag --apply, Deezer-Plugin, slskd/Soulseek,
       aktive Bestands-Upgrades
+- [x] 5.18 **P2 Abgelaufene Anmeldung bei Redirect erkennen**
+      Der urllib-Opener liefert die blockierte Umleitung als HTTPError.
+      Dadurch meldete die YouTube-Prüfung bei einer abgelaufenen Sitzung
+      „unklar“. Abnahme über simulierte Antworten unterhalb von `_http_get`.
+      **Umgesetzt 2026-12-18** Status und Location der ursprünglichen
+      Antwort auswerten, ohne der Umleitung zu folgen. Nur der bestätigte
+      Wechsel von fresh zu stale löst pro Chat eine Warnung aus.
+      `smoke_cookies.py` prüft Login- und Fremd-Redirects, HTTP 200/429,
+      Timeout, Cache, Warnungen und Schutz der Cookie-Werte. Die Tests
+      verwenden ausschließlich synthetische Antworten und Test-Cookies.
 
 ## EPIC 7 — Plex-Konsolidierung: eine Instanz, Musik auf die OMV-HDDs des Ziel-Pis
 

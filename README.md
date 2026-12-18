@@ -269,6 +269,13 @@ instead of spawning a second one.
   password change (expired cookies simply fall back to anonymous
   downloads with a warning in the log).
 
+  Every six hours the bot checks the YouTube account page without
+  following redirects. HTTP 200 confirms a valid session. A redirect to
+  `accounts.google.com` indicates an expired session. Telegram sends one
+  warning per chat when a previously valid session expires. Timeouts and
+  unrelated redirects leave the last confirmed state unchanged for alerts.
+  The monitor shows the latest check, including an inconclusive result.
+
   Keeping the risk to the account low — what's already built in:
   authenticated runs use at most 2 download threads, SomeDL paces its
   requests (`--sleep`), failed-track retries wait 60 s+, and a detected
