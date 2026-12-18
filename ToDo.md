@@ -490,6 +490,18 @@ musik-dev-prinzipien):**
         theoretisch passieren (Quotenrisiko, Trash reversibel);
         dup_risk-Liste = Alt-Dubletten (dedupe --fingerprint-Territorium).
 
+- [x] 3.7 **P1 Pause und Wiederanlauf am einzelnen Track absichern**
+      **18.12.2026 unter Windows geprüft.** Vor dem Fix verschwand die
+      MG-Sperre vor dem Speichern des Dateibelegs. Der Worker bestätigt
+      Pausen nach gesichertem Fortschritt und lässt den Bot laufen.
+      Auftrag, Job-ID und Pfade werden pro Track gespeichert. Nur geprüfte
+      Lieferungen sind wiederverwendbar. Ungeklärte Abbrüche und alte
+      laufende Batches ohne Belege bleiben zur Klärung geparkt.
+      Tests mit simuliertem MG vor und nach dem Speichern, zwischen zwei
+      Tracks, mit geänderter Datei und fremder oder defekter Sperre.
+      47/47 Smokes auf dem isolierten Branch, 57/57 im gemeinsamen
+      Checkout bestanden. Pi und Live-MusicGrabber offen.
+
 ## EPIC 6 — Code-Health (Audit 2026-10-08: Totcode/Datentypen/Struktur/Konventionen)
 
 *Audit-Grundlage: 3 Parallel-Recherchen über alle 27 musik/-Module; P1-Befunde

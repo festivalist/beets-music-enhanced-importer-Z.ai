@@ -160,12 +160,9 @@ when ignored; taps on stale offers (bot restart) get an alert.
    upgrade_decide}` jobs into the same serial queue the
    Telegram bot uses (`review` carries `decisions` in the review.csv
    vocabulary: accept/accept2/override/unmatched/ignore). The exception
-   is `bot_restart` (Story 13.8, the 13.4-acceptance "Pause" button):
-   it validates that the given batch is `running` and then kills the
-   bot process itself (delayed 5.9-style exit so the HTTP answer still
-   lands) — systemd restarts the unit and `reconcile_stale()` heals the
-   zombie batch on boot; it deliberately does NOT queue a job, because
-   the serial worker would only run it AFTER the running batch. Write-actions
+   is `bot_restart`, the compatibility name for the Pause button.
+   It signals the active batch directly. The worker confirms the pause
+   after saving progress. The bot and monitor stay online. Write-actions
    are never lost: when the ingest lock is occupied (the timer chain
    runs quasi-continuously), the action is **spooled**
    (`state/action-spool.json`) and the **ingest executes it at the
@@ -471,11 +468,12 @@ Notes:
   Monitor's "⬆️ Upgrades" section: "Nachladen" runs the whole batch
   (downloads included) under the ingest lock — the 15-min timer cannot
   sweep staging mid-batch (18.11. lesson). A `running` batch offers
-  **⏸️ Pause** (Story 13.8): the bot restarts mid-batch from the
-  browser (13.4 acceptance — the healed batch then shows **▶️
-  Fortsetzen** and resumes without re-downloading fetched tracks;
-  the monitor refreshes batch statuses via a signature check, since a
-  heal happens without a rescan). Upgrades require a matching artist and
+  **⏸️ Pause**. Wait for **▶️ Fortsetzen** before resuming. The worker
+  finishes the current step and saves progress per track. After a restart
+  it checks the saved receipts. A batch marked `parked` needs investigation
+  before any further downloads, including older interrupted batches without
+  reliable checkpoints. Open batches reserve their track IDs across rescans.
+  Upgrades require a matching artist and
   title and a completed MusicGrabber job naming a new file under
   `/music/Singles`. musik moves it into a private `_incoming/.upgrade-*`
   directory and checks the batch, track, job, path and SHA-256 on reuse.
@@ -500,8 +498,8 @@ Notes:
   The old track goes to quarantine after the update. Plans made before
   Story 3.6 lack this binding and need a new scan. Files that cannot
   be improved stay in place (`kept`). A successful
-  search without usable results yields `no-source`. A failed search or
-  download timeout leaves the batch in `error` for investigation. Leftovers
+  search without usable results yields `no-source`. Search errors are retryable.
+  A download timeout parks the batch for investigation. Leftovers
   in staging mark the batch `partial` and re-triggering resumes without
   re-downloading. A "Behalten" click removes a track from the batches
   (decisions survive rescans). Dated scope basis: SCOPE.md 2026-11-18.

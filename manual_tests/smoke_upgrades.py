@@ -387,13 +387,22 @@ def main() -> int:
         picks = [{"artist": "NoSrc Art", "title": "NoSrc Title", "video_id": str(i),
                   "source": "test"} for i in range(4)]
         for exc, attempts in ((MGJobFailed("rejected"), 3), (MGJobTimeout("timeout"), 1)):
-            with patch.object(mg4, "search", return_value=("tok", picks)), \
+            # Isolate each failed delivery. An unresolved timeout retains
+            # its marker and must never feed the empty-search case below.
+            with tempfile.TemporaryDirectory() as isolated, \
+                    patch.object(U, "state_dir", return_value=isolated), \
+                    patch.object(mg4, "search", return_value=("tok", picks)), \
                     patch.object(mg4, "download", side_effect=["a", "b", "c"]) as start, \
                     patch.object(mg4, "wait_for_job", side_effect=exc):
+                U.save(st)
                 lines, failed = U.cmd_batch(bid4, lock_runner=lock_ok,
                                             mg_mod=mg4, apply_fn=fake_apply, lib=Lib([]))
                 assert failed and str(exc) in str(lines), lines
                 assert start.call_count == attempts
+                if isinstance(exc, MGJobTimeout):
+                    assert U.delivery_marker().exists()
+                    assert U.cmd_batch(bid4, lock_runner=lock_ok, mg_mod=mg4)[1]
+                    assert start.call_count == 1
         lines, failed = U.cmd_batch(bid4, lock_runner=lock_ok, mg_mod=mg4,
                                     apply_fn=fake_apply,
                                     lib=Lib([]))

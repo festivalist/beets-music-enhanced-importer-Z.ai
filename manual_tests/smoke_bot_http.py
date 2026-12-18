@@ -246,15 +246,10 @@ def main() -> int:
             code, _out, _hdr = _get(port, "/api/nope")
             assert code == 404, code
 
-            # 7) Story 13.8: bot_restart (Pause der 13.4-Abnahme) — nur
-            #    ein Batch im Status `running` ist pausierbar; der Kill
-            #    ist ein verzögerter Prozess-Ende, KEIN Queue-Job
-            #    (der serielle Worker würde ihn erst NACH dem Batch
-            #    ausführen). _KILLER ersetzt den echten os._exit.
-            upgrades_mod.state_dir = lambda: sd  # Module-Bindung
-            BH.RESTART_KILL_DELAY = 0.05
-            fired: list[int] = []
-            BH._KILLER = lambda: fired.append(1)
+            # Pause signals the active worker directly, without a queue job.
+            upgrades_mod.state_dir = lambda: sd
+            event = threading.Event()
+            upgrades_mod._pauses["upg-1-b013"] = event
             upgrades_mod.save({
                 "scanned_ts": time.time(), "candidates": [],
                 "batches": [
@@ -271,14 +266,15 @@ def main() -> int:
                 "action": "bot_restart", "batch_id": "upg-1-b014"})
             assert code == 400 and "laufender Batch" in out["error"], \
                 (code, out)
-            assert fired == [], fired  # Validierung schlägt vor dem Kill
+            assert not event.is_set()
             code, out = _post(port, "/api/action", {
                 "action": "bot_restart", "batch_id": "upg-1-b013"})
             assert code == 200, (code, out)
             assert out.get("queued") is None, out  # kein Job → keine id
             assert "Fortsetzen" in out.get("text", ""), out
-            time.sleep(0.5)
-            assert fired == [1], fired  # verzögerter Kill, genau einmal
+            assert event.is_set()
+            assert upgrades_mod.load()["batches"][0]["status"] == "running"
+            upgrades_mod._pauses.clear()
             assert queue.qsize() == 0, queue.qsize()  # nichts in der Queue
             # nichts in die Job-Persistenz geschrieben
             assert not [j for j in jobs_mod.load_jobs()

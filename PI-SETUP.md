@@ -495,15 +495,10 @@ vermuteten Symptome „Plex-Analyse" und „PMS zu langsam":
    ein). Der manuelle Neustart nach einem Pull bleibt die erste Wahl
    (er greift sofort statt erst beim nächsten Job) — der Wächter ist
    die Absicherung für Batch-Nächte, in denen die Queue nie leer wird.
-   **Batch-Zombie-Reparatur (Story 13.4, seit 16.12.):** nur der
-   Bot-Prozess führt Upgrade-Batches aus — startet er, ist jedes
-   `running` in `state/upgrades.json` ein Zombie (sein Thread starb mit
-   dem alten Prozess; Befund 14.12.: systemd-Stop-Timeout tötete den
-   Bot während b011, Retry-Ketten bekamen endlos „running — nicht
-   anstoßbar"). Der Bot flippt solche Batches beim Start nach
-   `ingest-pending` (`upgrades.reconcile_stale`, Journal-Zeile
-   „reconciled zombie batch(es)") — erneutes Anstoßen (Monitor/Monitor-
-   Retry) holt nur Import + Auswertung nach, kein Re-Download. Die
+   **Wiederanlauf (3.7).** Nach einem Neustart prüft der Bot jeden
+   unterbrochenen Batch in `state/upgrades.json`. Nur belegte Zwischenstände
+   lassen sich im Monitor fortsetzen. Ungeklärte und alte unterbrochene
+   Batches ohne Belege erscheinen mit Klärungsbedarf (`parked`). Die
    Unit bekommt dazu `TimeoutStopSec=300` (Default 90 s tötete den
    Bot mitten im Batch) — bestehende Instanz:
    `sudo systemctl edit musik-bot` → `[Service]` +
@@ -752,7 +747,7 @@ Nach kurzer Zeit muss das Album in **Plexamp** auftauchen.
 | Cookies neu (nach Logout/Passwortwechsel) | Phase 3 wiederholen (nur Schritt 4-5 + scp) |
 | Review-Einheiten auf eigene Tags importieren | Handy: Bot-`/asis` (Knöpfe antippen) · Terminal: `musik.py asis --pending` |
 | Upgrade-Batches lossy→besser nachladen | Monitor `http://192.168.50.43:8283/monitor` → „⬆️ Upgrades": 🔍 Scan, je Batch ⬇️ Nachladen (≤109 Tracks), je Track 🔇 Behalten; Report: `reports/upgrade-report.md` (Story 3.3) |
-| Laufenden Upgrade-Batch unterbrechen/fortsetzen (browser-only) | Monitor → je laufendem Batch ⏸️ **Pause** (Bot-Prozess endet, systemd startet neu — RestartSec 15; der Boot heilt den Batch auf „wartet", Story 13.4/13.8) → ~30 s warten → ▶️ **Fortsetzen** (holt nur Rest-Import + Auswertung nach, kein Re-Download) |
+| Laufenden Upgrade-Batch unterbrechen oder fortsetzen | Im Monitor ⏸️ **Pause** anfordern, auf den gesicherten Stand warten und bei Bedarf ▶️ **Fortsetzen** wählen. Der Bot bleibt online. |
 | Defekte Tags (Vinyl-Rips, Tribute, Junk-Artists) | automatisch: Reparatur aus Ordner-Identität vor jedem As-is (Story 9.9, Default an; aus: `musik: asis_folder_repair: no`) — kein Handeingreifen nötig |
 | Windows-Bestand nachträglich übernehmen | Phase 5b (SMB + scan + `asis --pending --unit …`) |
 | Plex-Scan manuell anstoßen | `.venv/bin/python musik.py plex` (meldet die konkrete Ursache, falls es hakt) |
@@ -991,8 +986,8 @@ einzeln. Auch bei Quarantänefehlern bleibt die Datei isoliert.
 Bei ungeklärter Lieferung (etwa Timeout) sperrt `state/upgrade-delivery.json`
 weitere Upgrade-Downloads sowie Ingest-Roots, die MG-Singles einschließen
 oder darin liegen. Vor manueller Freigabe des Markers den Auftragsabschluss
-prüfen und ungeprüfte Lieferungen isolieren. Automatischer Wiederanlauf
-folgt mit 3.7. Seit 3.4 müssen DB-Dauer und beide
+prüfen und ungeprüfte Lieferungen isolieren. Die Freigabe des Markers allein
+entsperrt keinen geparkten Batch. Seit 3.4 müssen DB-Dauer und beide
 Dateilängen innerhalb von fünf Sekunden liegen. Suche, Dateiname und
 ursprüngliche Titel-Tags dürfen der Fassung im Bestand nicht widersprechen
 (z. B. Remix, Edit, Live). pyacoustid vergleicht die Fingerprints beider
@@ -1012,18 +1007,13 @@ Zielbindung benötigen einen neuen Scan.
 Ohne Quelle / nicht besser =
 dokumentiertes Ergebnis; Reststände im Staging → Status `partial`,
 erneutes Anstoßen prüft verbliebene Dateien vor dem Import erneut. **⏸️ Pause /
-▶️ Fortsetzen (Stories 13.4/13.8, 16.12.):** ein Batch im Status
-`running` bietet ⏸️ Pause an — die Aktion `bot_restart` validiert den
-Status gegen `state/upgrades.json` und beendet den Bot-Prozess
-verzögert per 5.9-Primitiv (exit 75 → systemd Restart=on-failure,
-RestartSec=15); NICHT als Queue-Job, denn der serielle Worker würde
-erst nach dem Batch drankommen. Der Boot heilt den Zombie via
-`reconcile_stale()` auf `ingest-pending` (genau die 13.4-Funktion —
-das ist zugleich die Live-Abnahme des Story-13.4-Szenarios, komplett
-ohne Terminal), der Monitor zeigt den Batch dann mit ▶️ Fortsetzen;
-der Tab refresht Batch-Statusse per Signatur-Vergleich auch OHNE
-neuen Upgrade-Scan. Nicht abgeschlossene Batches (queued/running/
-ingest-pending/partial/error) stehen **immer oben**, nur `done` landet
+▶️ Fortsetzen (3.7).** Der Monitor meldet zunächst die Pausenanforderung.
+Der Bot beendet den laufenden Arbeitsschritt und speichert den Fortschritt
+pro Track. Erst dann erscheint `paused` mit der Option **Fortsetzen**.
+Nach Abbruch prüft musik Auftrag, Dateipfad, Besitzer und SHA-256 erneut.
+Bei `parked` den Grund im Monitor und die Angaben zum Track in
+`state/upgrades.json` mit dem MusicGrabber-Auftrag abgleichen. Auch ein
+Rescan plant diese IDs nicht erneut ein. Offene Batches stehen **immer oben**, nur `done` landet
 in „Frühere Batches (N abgeschlossen)" — deren Aufklapp-Zustand
 überlebt den 5-s-Poll (Nutzerrückmeldung 16.12.: vorher rutschten
 wartende Batches nach unten und die Sektion schloss sich beim

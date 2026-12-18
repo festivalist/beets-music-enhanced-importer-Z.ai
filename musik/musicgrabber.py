@@ -232,7 +232,7 @@ def wait_for_job(job_id, timeout: float | None = None,
         time.sleep(5)
 
 
-def reserve_file(job, job_id, existing, pick, section, prefix, incoming):
+def reserve_file(job, job_id, existing, pick, section, prefix, incoming, *, before_move=None):
     """Reserve only the completed job's new file, outside normal ingest."""
     from . import scan
 
@@ -254,6 +254,8 @@ def reserve_file(job, job_id, existing, pick, section, prefix, incoming):
     if before.st_nlink != 1:
         return None
     folder = Path(tempfile.mkdtemp(prefix=prefix, dir=root))
+    if before_move:
+        before_move(local, folder / local.name)
     reserved = local.rename(folder / local.name)
     if not os.path.samestat(before, reserved.stat()) or reserved.resolve() != reserved:
         raise OSError(f"MG delivery changed during reservation: {reserved}")

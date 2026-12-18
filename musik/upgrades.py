@@ -19,7 +19,9 @@ import os
 from pathlib import Path
 import re
 import tempfile
+import threading
 import time
+import uuid
 from collections import defaultdict
 
 from .paths import musik_config, reports_dir, state_dir
@@ -121,8 +123,10 @@ def plan(state: dict) -> dict:
     kept_batches = [b for b in state.get("batches", [])
                     if b.get("status") != "queued"]
     batches = []
+    reserved = {c["id"] for b in kept_batches if b.get("status") != "done"
+                for c in b.get("items", [])}
     free = [c for c in state.get("candidates", [])
-            if c.get("decision") != "keep"]
+            if c.get("decision") != "keep" and c["id"] not in reserved]
     stamp = int(state.get("scanned_ts") or time.time())
     for i in range(0, len(free), size):
         chunk = free[i:i + size]
@@ -282,12 +286,56 @@ def cmd_decide(item_ids: list, decision) -> tuple[list[str], int]:
 # Karaoke-/Tribute-Treffer landeten auto-accepted in der Lib, während der
 # 2.3/2.8-Dupe-Gate (Singleton/Asis-Pfad) gar nicht erst fragen konnte.
 
+class _Paused(Exception):
+    pass
+
+
+class _Uncertain(Exception):
+    pass
+
+
+# The HTTP thread only signals the active worker. It never writes its own
+# (possibly stale) copy of upgrades.json. A restart always stops the run.
+_pauses = {}
+_pause_lock = threading.Lock()
+
+
+def request_pause(batch_id):
+    with _pause_lock:
+        event = _pauses.get(batch_id)
+        if event is None:
+            return False
+        event.set()
+        return True
+
+
+def _park(batch, reason):
+    batch.update(status="parked", reason=str(reason)[:300], finished_ts=time.time())
+
+
+def _uncertain(batch):
+    items = batch.get("items") or []
+    if batch.get("checkpoint_version") != 1 and batch.get("status") != "queued":
+        return "Altbestand ohne gesicherten Fortschritt. MG-Aufträge und Dateien prüfen."
+    if not items or len({c.get("id") for c in items}) != len(items):
+        return "Fehlende oder doppelte Track-Zuordnung."
+    for c in items:
+        if c.get("batch") != batch["id"] or c.get("id") is None:
+            return "Track gehört nicht eindeutig zu diesem Batch."
+        if c.get("request"):
+            return f"MG-Lieferung für #{c['id']} ungeklärt. Auftrag und Datei prüfen."
+        if c.get("status") is None and (c.get("delivery") or c.get("staged_path")):
+            return f"Lieferung ohne Status für #{c['id']}."
+        if c.get("status") in ("downloaded", "ready") and not c.get("delivery"):
+            return f"Dateibeleg für #{c['id']} fehlt."
+    return None
+
+
 def cmd_batch(batch_id: str, progress=None, lock_runner=None,
               mg_mod=None, apply_fn=None,
               lib=None) -> tuple[list[str], int]:
     """Einen Batch abarbeiten — alles unter dem ingest.lock:
-    (1) je Kandidat MG-Suche + Download (best-3-Walk wie der Bot;
-    kein Download = dokumentiertes „ohne Quelle", kein Fehler),
+    (1) je Kandidat MG-Suche + Download mit dauerhaftem Dateibeleg,
     (2) Identitäts-Gate je Datei: Dauer ±5 s gegen den Bestands-Track
     + Audio-Fingerprint-Vergleich (fpcalc/pyacoustid) gegen die ALTE
     Datei — Namensvetter/Karaoke werden verworfen, BEVOR sie importieren
@@ -296,19 +344,26 @@ def cmd_batch(batch_id: str, progress=None, lock_runner=None,
     teils Unknown/Quellen-Tags — die Identität gehört dem Bestand),
     (3) ID-gebundener Wechsel für bestätigte Einzeldateien, inklusive Plex-Refresh,
     (4) statusgetreue Auswertung. Reststände im Staging → Status
-    „partial"; erneutes Anstoßen holt nur Import + Auswertung nach."""
+    „partial". Fortsetzen prüft Belege und lädt nur offene Tracks."""
     st = load()
     batch = next((b for b in st.get("batches", [])
                   if b.get("id") == batch_id), None)
     if batch is None:
         return [f"❌ Upgrade-Batch {batch_id!r} unbekannt (Rescan? "
                 "Neuen Batch-Plan im Monitor holen)"], 1
-    if batch.get("status") not in ("queued", "error", "ingest-pending",
+    if batch.get("status") == "parked":
+        return [f"⚠️ Batch {batch_id} geparkt. {batch.get('reason', '')}"], 1
+    if batch.get("status") not in ("queued", "error", "ingest-pending", "paused",
                                    "partial"):
         return [f"ℹ️ Batch {batch_id} läuft bereits oder ist fertig "
                 f"({batch.get('status')})."], 0
 
+    if reason := _uncertain(batch):
+        _park(batch, reason)
+        save(st)
+        return [f"⚠️ Batch {batch_id} geparkt. {reason}"], 1
     items = batch.get("items", [])
+    batch["checkpoint_version"] = 1
     batch["status"] = "running"
     batch["started_ts"] = batch.get("started_ts") or time.time()
     save(st)
@@ -319,26 +374,44 @@ def cmd_batch(batch_id: str, progress=None, lock_runner=None,
     if runner is None:
         from .bot import _run_exclusive as runner
 
+    pause = threading.Event()
+
+    def boundary():
+        if pause.is_set():
+            raise _Paused()
+
     def body() -> None:
-        if any(c.get("batch") != batch_id for c in items):
-            raise ValueError("Upgrade-Position gehört zu anderem Batch")
-        box.append(_batch_body(st, items, progress, mg_mod, apply_fn, lib, lines))
+        boundary()
+        box.append(_batch_body(st, items, progress, mg_mod, apply_fn, lib, lines, boundary))
 
     try:
+        with _pause_lock:
+            _pauses[batch_id] = pause
         locked = runner(body,
                         patience=float(upgrades_config()["ingest_patience"]))
+        if not locked:
+            boundary()
+    except _Paused:
+        batch.update(status="paused", paused_ts=time.time())
+        save(st)
+        return [f"⏸️ Batch {batch_id} sicher pausiert. Fortsetzen im Monitor."], 0
     except Exception as e:
         batch["status"] = "error"
+        reason = _uncertain(batch)
+        if isinstance(e, _Uncertain) or reason:
+            _park(batch, reason or e)
         batch["finished_ts"] = time.time()
         save(st)
-        return [f"❌ Batch {batch_id} fehlgeschlagen: "
+        return [f"❌ Batch {batch_id} fehlgeschlagen. {batch.get('reason', '')} "
                 f"{type(e).__name__}: {str(e)[:200]}"], 1
+    finally:
+        with _pause_lock:
+            _pauses.pop(batch_id, None)
     if not locked:
         batch["status"] = "ingest-pending"
         save(st)
-        lines.append("⏳ ingest.lock dauerhaft belegt — Batch als "
-                     "ingest-pending gemerkt. Erneut anstoßen holt nur "
-                     "Import + Auswertung nach (kein Re-Download).")
+        lines.append("⏳ ingest.lock belegt. Batch als ingest-pending vorgemerkt. "
+                     "Erneut anstoßen setzt die offenen Schritte fort.")
         return lines, 0
 
     results = box[0] if box else {}
@@ -353,7 +426,7 @@ def cmd_batch(batch_id: str, progress=None, lock_runner=None,
     return lines, 0
 
 
-def _batch_body(st, items, progress, mg_mod, apply_fn, lib, lines) -> dict:
+def _batch_body(st, items, progress, mg_mod, apply_fn, lib, lines, boundary) -> dict:
     """Der eigentliche Batch-Ablauf — läuft UNTER dem ingest.lock."""
     from . import track_upgrade
     from . import trash as trash_mod
@@ -375,10 +448,32 @@ def _batch_body(st, items, progress, mg_mod, apply_fn, lib, lines) -> dict:
         for pl in track_upgrade.resume(lib, c, op, lambda: save(st)):
             touched[pl.get("state_file") or pl["job_id"]] = pl
         recovered = c.get("status") == "replaced"
-    used_jobs = {str(d["job_id"]) for batch in st["batches"] for item in batch["items"]
-                 if (d := item.get("delivery"))}
+    # Validate all surviving receipts before issuing even one new request.
+    claimed = set()
+    for c in items:
+        if c.get("status") in ("downloaded", "ready"):
+            try:
+                owned = _owned_file(c, incoming, claimed)
+                if not owned and apply_fn is None:
+                    raise ValueError(f"Datei für #{c['id']} fehlt")
+            except (OSError, ValueError, KeyError) as exc:
+                raise _Uncertain(str(exc)) from exc
+    if os.path.lexists(delivery_marker()):
+        # A crash can leave the fence in place after the receipt was saved.
+        # Only the exact request with a verified private file may release it.
+        _release_marker(*(c["delivery"].get("fence") for c in items
+                          if c.get("status") == "downloaded"))
+    used_jobs = set()
+    for batch in st["batches"]:
+        for item in batch.get("items", []):
+            job_id = (item.get("delivery") or {}).get("job_id")
+            if job_id:
+                if str(job_id) in used_jobs:
+                    raise _Uncertain(f"MG-Auftrag mehrfach beansprucht: {job_id}")
+                used_jobs.add(str(job_id))
 
     # -- 1) Downloads --------------------------------------------------------
+    boundary()
     if any(i.get("status") is None for i in items):
         if mg_mod is None:
             from . import musicgrabber as mg_mod
@@ -396,13 +491,17 @@ def _batch_body(st, items, progress, mg_mod, apply_fn, lib, lines) -> dict:
         for c in to_dl:
             if dec_now.get(c.get("id")) == "keep":
                 c["status"] = "kept-user"
+        save(st)
         to_dl = [i for i in to_dl if i.get("status") is None]
         for idx, c in enumerate(to_dl, 1):
+            boundary()
             if apply_fn is None:
                 track_upgrade.target(lib, c)
-            note = _acquire_one(c, mg_mod, incoming, used_jobs)
+            note = _acquire_one(c, mg_mod, incoming, used_jobs, lambda: save(st), boundary)
             c.update(note)
             save(st)
+            if note["status"] == "downloaded":
+                _release_marker(note["delivery"]["fence"])
             if progress:
                 progress(f"⬆️ {idx}/{len(to_dl)}: {c['artist']} - "
                          f"{c['title']} · {note['status']}"
@@ -423,6 +522,7 @@ def _batch_body(st, items, progress, mg_mod, apply_fn, lib, lines) -> dict:
     pending = [i for i in items if i.get("status") in ("downloaded", "ready")]
     claimed = set()
     for idx, c in enumerate(pending, 1):
+        boundary()
         path = _owned_file(c, incoming, claimed)
         if path is None:
             continue  # already consumed, reconcile below
@@ -430,10 +530,14 @@ def _batch_body(st, items, progress, mg_mod, apply_fn, lib, lines) -> dict:
         if not why and apply_fn is None:
             track_upgrade.target(lib, c)
             references[c["id"]] = digest(c["path"])
+        c["step"] = "verify"
+        save(st)
         verdict, why = ("namesake", why) if why else _gate_file(path, c)
         if verdict == "skip":
             raise ValueError(why)
         if verdict != "ready":
+            c["step"] = "quarantine"
+            save(st)
             if not trash_mod.trash_files([path], "upgrade-namesake", why):
                 raise OSError(f"Quarantäne nicht bestätigt: {path}")
             c["status"] = "namesake"
@@ -443,6 +547,7 @@ def _batch_body(st, items, progress, mg_mod, apply_fn, lib, lines) -> dict:
             # Mutagen can rewrite the file on save. Bind the post-tag bytes.
             c["delivery"]["sha256"] = digest(path)
             ready.append(c)
+        c.pop("step")
         save(st)
         if progress:
             progress(f"🔍 {idx}/{len(pending)}: {c['artist']} - "
@@ -454,6 +559,7 @@ def _batch_body(st, items, progress, mg_mod, apply_fn, lib, lines) -> dict:
                      f"{rejected} in Quarantäne")
 
     if ready:
+        boundary()
         paths = [_owned_file(c, incoming, set()) for c in ready]
         if not all(paths):
             raise ValueError("Upgrade-Datei vor Import verschwunden")
@@ -464,8 +570,16 @@ def _batch_body(st, items, progress, mg_mod, apply_fn, lib, lines) -> dict:
             for item in lib.items():
                 owners[Path(os.fsdecode(item.path)).resolve()].append(item.id)
             for c, path in zip(ready, paths):
+                try:
+                    boundary()
+                except _Paused:
+                    # Publish already committed redirects before confirming.
+                    break
+                c["step"] = "replace"
+                save(st)
                 changed = track_upgrade.replace(lib, c, path, references[c["id"]], owners,
                                                 lambda: save(st))
+                c.pop("step")
                 save(st)
                 for pl in changed:
                     touched[pl.get("state_file") or pl["job_id"]] = pl
@@ -475,6 +589,7 @@ def _batch_body(st, items, progress, mg_mod, apply_fn, lib, lines) -> dict:
         if note:
             lines.append(note)
         lines.extend(playlists.upload(list(touched.values())))
+    boundary()
     return _reconcile(lib, items)
 
 
@@ -521,10 +636,34 @@ def delivery_marker():
     return Path(state_dir()) / "upgrade-delivery.json"
 
 
-def _acquire_one(cand, mg_mod, incoming, used_jobs):
+def _hold_delivery(request):
+    from .paths import sync_dir
+    marker = delivery_marker()
+    with marker.open("x", encoding="utf-8") as fh:
+        json.dump(request, fh)
+        fh.flush()
+        os.fsync(fh.fileno())
+    sync_dir(marker.parent)
+
+
+def _release_marker(*expected):
+    from .paths import sync_dir
+    marker = delivery_marker()
+    try:
+        actual = json.loads(marker.read_text("utf-8"))
+    except (ValueError, OSError) as exc:
+        raise _Uncertain("Unlesbare MG-Liefersperre") from exc
+    if not actual or actual not in expected:
+        raise _Uncertain("Offene MG-Lieferung. upgrade-delivery.json prüfen.")
+    marker.unlink()
+    sync_dir(marker.parent)
+
+
+def _acquire_one(cand, mg_mod, incoming, used_jobs, checkpoint, boundary):
     """Reserve the new file named by MG before requesting the next job."""
     from . import musicgrabber as mg, scan
     from .gapfill import tokens
+    from .paths import sync_dir
     from .trash_journal import digest
 
     query = f"{cand['artist']} - {cand['title']}"
@@ -537,21 +676,19 @@ def _acquire_one(cand, mg_mod, incoming, used_jobs):
                and tokens(r.get("title") or "") == title]
     singles = incoming / "musicgrabber" / "Singles"
     for attempt, pick in enumerate(matches[:3], 1):
+        boundary()
         existing = set(map(Path, scan.collect_audio_tree(str(singles))))
         # Until the final path is known even a timeout can leave an active
         # download. Do not let a subsequent timer ingest such a delivery.
-        marker = delivery_marker()
-        request = {"batch": cand["batch"], "item": cand["id"],
+        request = {"batch": cand["batch"], "item": cand["id"], "nonce": uuid.uuid4().hex,
                    "source": pick["source"], "video_id": pick["video_id"]}
-        with marker.open("x", encoding="utf-8") as fh:
-            json.dump(request, fh)
-            fh.flush()
-            os.fsync(fh.fileno())
-            job_id = mg_mod.download(pick, token)
-            fh.seek(0)
-            json.dump(dict(request, job_id=job_id), fh)
-            fh.flush()
-            os.fsync(fh.fileno())
+        fence = dict(request)
+        cand["request"] = request
+        checkpoint()
+        _hold_delivery(fence)
+        job_id = mg_mod.download(pick, token)
+        request["job_id"] = job_id
+        checkpoint()
         if not job_id or str(job_id) in used_jobs:
             raise ValueError(f"MG-Auftrag fehlt oder bereits vergeben: {job_id}")
         try:
@@ -561,21 +698,34 @@ def _acquire_one(cand, mg_mod, incoming, used_jobs):
         except mg.MGJobFailed:
             if set(map(Path, scan.collect_audio_tree(str(singles)))) != existing:
                 raise
-            marker.unlink()
+            cand.pop("request")
+            checkpoint()
+            _release_marker(fence)
             if attempt == min(3, len(matches)):
                 raise
             continue
         if job.get("status") != "completed":
             raise ValueError(f"MG-Auftrag nicht abgeschlossen: {job_id}")
-        path = mg.reserve_file(job, job_id, existing, pick, "Singles", ".upgrade-", incoming)
+        request["file_path"] = job.get("file_path")
+        checkpoint()
+
+        def before_move(source, target):
+            request.update(original_path=str(source), staged_path=str(target))
+            checkpoint()
+
+        path = mg.reserve_file(job, job_id, existing, pick, "Singles", ".upgrade-", incoming,
+                               before_move=before_move)
         if not path:
             raise ValueError(f"Keine eindeutige neue MG-Datei für Auftrag {job_id}")
         used_jobs.add(str(job_id))
         delivery = {"owner": [cand["batch"], cand["id"]], "job_id": str(job_id),
                     "source": pick["source"],
                     "video_id": pick["video_id"], "file_path": job["file_path"],
-                    "path": path, "sha256": digest(path)}
-        marker.unlink()
+                    "path": path, "sha256": digest(path), "fence": fence}
+        sync_dir(Path(request["original_path"]).parent)
+        sync_dir(Path(path).parent)
+        sync_dir(incoming)
+        cand.pop("request")
         return {"status": "downloaded", "delivery": delivery, "staged_path": path,
                 "source_title": pick["title"], "job_title": job.get("title"),
                 "source": pick["source"], "quality": pick.get("quality") or ""}
@@ -745,7 +895,7 @@ def load() -> dict:
     try:
         with open(_file(), encoding="utf-8") as fh:
             return json.load(fh)
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return {}
 
 
@@ -770,21 +920,43 @@ def save(state: dict) -> None:
 
 
 def reconcile_stale() -> list[str]:
-    """Boot-Zeit-Reparatur für Batch-Zombies (Story 13.4): der Bot-Prozess
-    ist die einzige Instanz, die Upgrade-Batches ausführt (Bot-Job,
-    serieller Worker) — startet er, ist jedes `running` in
-    state/upgrades.json ein Zombie, dessen Thread mit dem alten Prozess
-    gestorben ist (Befund 14.12.: systemd-Stop-Timeout tötete den Bot
-    während b011; der Batch hing endlos auf `running`, Retry-Ketten
-    bekamen „running — nicht anstoßbar"). Flip auf `ingest-pending`:
-    erneutes Anstoßen holt nur Import + Auswertung nach (kein
-    Re-Download), der Pfad ist resümierbar. Gibt die reparierten
-    Batch-IDs zurück."""
+    """Only runs with per-track checkpoints may resume after process death."""
+    from .paths import incoming_path
+    from . import trash_journal as journal
+
     st = load()
     healed: list[str] = []
     for batch in st.get("batches", []):
         if batch.get("status") == "running":
-            batch["status"] = "ingest-pending"
+            reason = _uncertain(batch)
+            # An old worker may have died before it recorded any job ID.
+            # Its unclaimed Singles must not enter the ordinary timer import.
+            if batch.get("checkpoint_version") != 1 and not os.path.lexists(delivery_marker()):
+                _hold_delivery({"legacy_batch": batch.get("id")})
+            if not reason:
+                claimed = set()
+                for c in batch["items"]:
+                    if c.get("status") not in ("downloaded", "ready"):
+                        continue
+                    try:
+                        if c.get("step") == "replace":
+                            # The switch journal can prove a move even when
+                            # the private source has already been archived.
+                            op = journal.pending(journal.switch_path()) or {}
+                            if (op.get("kind") == "upgrade" and op.get("batch") == batch["id"]
+                                    and op.get("item_id") == c["id"]
+                                    and op.get("job") == c["delivery"]["job_id"]):
+                                continue
+                            raise ValueError("Unterbrochener Wechsel ohne Beleg")
+                        if not _owned_file(c, Path(incoming_path()).resolve(), claimed):
+                            raise ValueError("Reservierte Datei fehlt")
+                    except (OSError, KeyError, ValueError, TypeError) as exc:
+                        reason = f"Track #{c['id']} prüfen. {exc}"
+                        break
+            if reason:
+                _park(batch, reason)
+            else:
+                batch["status"] = "paused"
             batch["zombie_healed_ts"] = time.time()
             healed.append(batch.get("id") or "?")
     if healed:

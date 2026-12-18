@@ -266,21 +266,19 @@
     }
 
     function upgBatchHtml(b) {
-        const canRun = ["queued", "error", "ingest-pending", "partial"].includes(b.status);
-        // Story 13.8: vom Bot-Neustart geheilter Batch (13.4) = pausiert —
-        // derselbe Anstoß wie Nachladen, aber klare Sprache im Knopf
-        const paused = b.status === "ingest-pending" && !!b.zombie_healed_ts;
-        const statusTxt = paused
-            ? "⏸️ pausiert (Bot-Neustart) — bereit zum Fortsetzen"
+        const canRun = ["queued", "error", "ingest-pending", "partial", "paused"].includes(b.status);
+        const paused = b.status === "paused";
+        const statusTxt = paused ? "⏸️ Sicher pausiert"
+            : b.status === "parked" ? "⚠️ Klärung erforderlich. " + (b.reason || "")
             : (UPG_STATUS_LABELS[b.status] || b.status);
         const items = b.items || [];
         const rows = items.slice(0, 130).map(upgTrackRow).join("");
         const more = items.length > 130
             ? `<div class="mon-item mon-mut">… ${items.length - 130} weitere (Report: reports/upgrade-report.md)</div>` : "";
         const runBtn = canRun
-            ? ` <button class="mon-act" data-upgbatch="${esc(b.id)}"${paused ? ' data-upgpausec="1"' : ""} title="${paused ? "Batch nach dem Bot-Neustart fortsetzen: geholte Tracks werden nicht erneut geladen, nur Rest-Import + Auswertung (13.4)" : "Batch via MusicGrabber neu nachladen; der Import-Vergleich behält automatisch die bessere Kopie"}">${paused ? "▶️ Fortsetzen" : "⬇️ Nachladen"}</button>` : "";
+            ? ` <button class="mon-act" data-upgbatch="${esc(b.id)}"${paused ? ' data-upgpausec="1"' : ""} title="${paused ? "Gesicherte Dateien prüfen und offene Tracks fortsetzen" : "Batch via MusicGrabber neu nachladen; der Import-Vergleich behält automatisch die bessere Kopie"}">${paused ? "▶️ Fortsetzen" : "⬇️ Nachladen"}</button>` : "";
         const pauseBtn = b.status === "running"
-            ? ` <button class="mon-act" data-upgpause="${esc(b.id)}" title="Bot mitten im Batch beenden (13.4-Abnahme): systemd startet neu, der Boot heilt den Batch auf „wartet“. Auch andere laufende Jobs werden unterbrochen und beim Boot fortgesetzt.">⏸️ Pause</button>` : "";
+            ? ` <button class="mon-act" data-upgpause="${esc(b.id)}" title="Pause am nächsten sicheren Speicherpunkt anfordern">⏸️ Pause</button>` : "";
         const res = b.results && b.results.replaced != null
             ? upgResultsLine(b.results) : "";
         const dup = (b.results && b.results.dup_risk || []).map(d =>
@@ -366,9 +364,6 @@
         }
     }
 
-    // Story 13.8: Pause beendet den Bot-Prozess — es gibt keinen Job in
-    // der Queue (und damit keine job-id), die Antwort ist der Text; danach
-    // ist der Endpoint für ~15–30 s weg (RestartSec=15 + Boot)
     async function pauseBot(batchId) {
         try {
             const r = await fetch("/api/action", {
@@ -380,10 +375,7 @@
             const out = await r.json().catch(() => ({}));
             if (!r.ok) throw new Error(out.error || "HTTP " + r.status);
             setError(null);
-            setMsg("⏸️ " + (out.text ||
-                "Bot endet und startet neu …") +
-                " — der Monitor ist ~30 s nicht erreichbar, danach " +
-                "erscheint der Batch mit ▶️ Fortsetzen.");
+            setMsg("⏸️ " + (out.text || "Pause angefordert."));
         } catch (e) {
             setError("Pause fehlgeschlagen: " + e.message);
         }
@@ -481,15 +473,15 @@
         box.querySelectorAll(".mon-act[data-upgbatch]").forEach(b =>
             b.addEventListener("click", () => {
                 const conf = b.dataset.upgpausec
-                    ? `Batch ${b.dataset.upgbatch} fortsetzen? Bereits geholte Tracks werden nicht erneut geladen — nur Rest-Download, Import + Auswertung (13.4).`
-                    : `Batch ${b.dataset.upgbatch} jetzt nachladen? MusicGrabber lädt die Tracks neu; der Import behält automatisch die bessere Kopie (Verlierer nach _trash). Läuft länger — Fortschritt bei den Bot-Jobs.`;
+                    ? `Batch ${b.dataset.upgbatch} fortsetzen? Die gespeicherten Lieferungen werden erneut geprüft.`
+                      : `Batch ${b.dataset.upgbatch} jetzt nachladen?`;
                 if (confirm(conf)) {
                     postAction({ action: "upgrade_batch", batch_id: b.dataset.upgbatch });
                 }
             }));
         box.querySelectorAll(".mon-act[data-upgpause]").forEach(b =>
             b.addEventListener("click", () => {
-                if (confirm(`⏸️ Pause: Batch ${b.dataset.upgpause} mitten im Lauf unterbrechen?\n\nDer Bot-Prozess wird beendet und startet per systemd neu (~30 s offline). Der Batch bleibt als Zombie stehen und wird beim Boot auf „wartet“ geheilt (Story 13.4) — danach ▶️ Fortsetzen klicken. Andere laufende Jobs werden ebenfalls unterbrochen und beim Boot fortgesetzt.`)) {
+                if (confirm(`Batch ${b.dataset.upgpause} nach dem laufenden Schritt pausieren? Der Bot bleibt erreichbar.`)) {
                     pauseBot(b.dataset.upgpause);
                 }
             }));
