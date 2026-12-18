@@ -981,6 +981,27 @@ drin sein.*
       „letzte Unit-Änderung" (die Lauf-Phase steht weiterhin am
       Ingest-Status). Smoke_bot_http: open==2 gegen seeded State +
       „ing.open"-Marker auf der Seite.
+- [x] 5.16 [ready-for-agent] **P1 Jobabschluss an erreichte Ergebnisse koppeln**
+      Folge zu 5.11/5.12. `musik/bot.py:169–205,280–297,434–458,552–573,598–609`
+      unterscheidet Lock-Erwerb, Rückgabecode und Erfolg unvollständig. Fetch-Double
+      mit Timeout, RC 1 und null Dateien endete als done. Nach simuliertem
+      Read-only-Fehler erhöhte `musik/review.py:267–273` applied und der Job meldete
+      done bei Unit-Status error. Auch `musik/asis.py:459–478` verlangt keinen
+      nachgewiesenen Zugang.
+      **Abnahme** Pro Schritt angewandt, unverändert, zurückgestellt und
+      fehlgeschlagen zählen. Timeout, busy, Import-RC ungleich null, Review-Ausnahme
+      und nur Dubletten ohne Zugang im direkten und im Spool-Pfad prüfen. Job,
+      Telegram und Monitor zeigen dasselbe Ergebnis und die mögliche Folgeaktion.
+      **Umsetzung** `apply_decisions_rows` einmal direkt und einmal über
+      `drain_and_execute` mit demselben Fehler prüfen. Für Fetch zusätzlich einen
+      `FetchJob` mit Timeout und leerer Dateiliste verwenden.
+      **Codex** GPT-6.2 Astra · `high` · Test `smoke_review_apply_rows.py`
+      **Umgesetzt 2026-12-18** Gemeinsame Bilanz für Direkt- und Spool-Pfad,
+      Nachweis neuer beets-IDs und Status mit Folgeaktion. Offline geprüft mit
+      temporärer beets-DB, simulierten Spotify-/YouTube-Downloads, Review,
+      Dubletten, Rückgabecodes, Lock, Resume, Telegram und HTTP-Snapshot.
+      Die Teilmatrix prüft Jobzustände unabhängig von Releaseformat und
+      Anbieter. Keine Änderung an Tagging oder Kandidatenauswahl.
 - [ ] Offene Testfälle aus PI-SETUP Phase 8 (mobiler Netz-Test, 256-kbps-
       ffprobe-Check)
 - [ ] SCOPE §8 unverändert: retag --apply, Deezer-Plugin, slskd/Soulseek,

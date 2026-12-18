@@ -91,10 +91,11 @@ def main() -> int:
         state_mod.save(st)
 
         # 1) accept → Kandidat 1; accept2 → Kandidat 2
-        applied, deferred, msgs = review_mod.apply_decisions_rows([
+        result = review_mod.apply_decisions_rows([
             {"unit_path": r"C:\r\alpha", "decision": "accept"},
             {"unit_path": r"C:\r\beta", "decision": "accept2"},
         ])
+        applied, deferred, msgs = result.applied, result.deferred, result.messages
         assert applied == 2 and deferred == 0, (applied, deferred, msgs)
         assert CALLS[0]["forced"]["album_id"] == "cand-1", CALLS
         assert CALLS[1]["forced"]["album_id"] == "beta-2", CALLS
@@ -104,8 +105,9 @@ def main() -> int:
 
         # 2) ignore → Statuswechsel ohne Engine-Aufruf
         calls_before = len(CALLS)
-        applied, deferred, msgs = review_mod.apply_decisions_rows(
+        result = review_mod.apply_decisions_rows(
             [{"unit_path": r"C:\r\gamma", "decision": "ignore"}])
+        applied, deferred, msgs = result.applied, result.deferred, result.messages
         assert applied == 1 and deferred == 0 \
             and len(CALLS) == calls_before, (applied, deferred, msgs)
         gamma = state_mod.get_unit(state_mod.load(), r"C:\r\gamma")
@@ -116,14 +118,15 @@ def main() -> int:
 
         # 3) Abfänger: unbekannte Unit, falsches Vokabular, nicht
         #    reviewbarer Status, Singleton-Override ohne MBID
-        applied, deferred, msgs = review_mod.apply_decisions_rows([
+        result = review_mod.apply_decisions_rows([
             {"unit_path": r"C:\r\fehlt", "decision": "accept"},
             {"unit_path": r"C:\r\delta", "decision": "accept"},
             {"unit_path": r"C:\r\epsilon", "decision": "hokuspokus"},
             {"unit_path": r"C:\r\zeta", "decision": "override",
              "override_artist": "X", "override_album": "Y"},
         ])
-        assert applied == 0 and deferred == 0, (applied, deferred, msgs)
+        applied, deferred, msgs = result.applied, result.deferred, result.messages
+        assert applied == 0 and deferred == 1 and result.unchanged == 3, (applied, deferred, msgs)
         assert len(msgs) == 4, msgs
         assert any("unbekannte Unit" in m for m in msgs), msgs
         assert any("nicht reviewbar" in m for m in msgs), msgs
@@ -137,10 +140,11 @@ def main() -> int:
         #    die Unit stand weiter in der Queue (Untouchables-Befund).
         RESULT["status"] = "review"
         RESULT["reason"] = "forced id x not among candidates"
-        applied, deferred, msgs = review_mod.apply_decisions_rows([
+        result = review_mod.apply_decisions_rows([
             {"unit_path": r"C:\r\epsilon", "decision": "override",
              "override_mbid": "some-mbid"}])
         RESULT["status"], RESULT["reason"] = "auto", ""
+        applied, deferred, msgs = result.applied, result.deferred, result.messages
         assert applied == 0 and deferred == 1, (applied, deferred, msgs)
         assert any("zurückgestellt" in m for m in msgs), msgs
         fresh = state_mod.get_unit(state_mod.load(), r"C:\r\epsilon")
@@ -150,6 +154,36 @@ def main() -> int:
         assert la["action"] == "override" and la["result"] == \
             "zurückgestellt", la
         assert "not among candidates" in la["note"], la
+
+        # 5.16: identical failure in the API, bot and timer.
+        from musik import bot, jobs, spool
+        from unittest.mock import patch
+        jobs.state_dir = spool.state_dir = lambda: sd
+        rows = [{"unit_path": fresh["path"], "decision": "accept"}]
+        with patch.object(engine_mod, "run_unit_real", side_effect=OSError("read-only")), \
+                patch.object(bot, "_run_exclusive", side_effect=lambda fn, **kw: (fn(), True)[1]):
+            for route in ("api", "bot", "spool"):
+                state_mod.set_status(fresh, "review", "")
+                state_mod.put_unit(st, fresh)
+                state_mod.save(st)
+                job = jobs.add_job(route, 0)
+                job.update(decisions=rows, kind="review")
+                if route == "api":
+                    result = review_mod.apply_decisions_rows(rows)
+                    assert result.failed == 1 and result.applied == 0
+                else:
+                    if route == "bot":
+                        sent = []
+                        bot._execute_job(job, sent.append)
+                    else:
+                        spool.add("review", job["id"], {"decisions": rows})
+                        assert spool.drain_and_execute() == 1
+                    saved = jobs.get_job(job["id"])
+                    assert saved["status"] == "error" and "read-only" in saved["summary"], saved
+                    assert saved["steps"]["Review"]["failed"] == 1
+                    assert saved["summary"].splitlines()[0] == sent[-1].splitlines()[0]
+                unit = state_mod.get_unit(state_mod.load(), fresh["path"])
+                assert unit["status"] == "error" and unit["last_action"]["result"] == "fehlgeschlagen"
 
         # 4) CSVs/Report wurden nach beiden Läufen geschrieben
         assert os.path.isfile(os.path.join(rd, "review.csv")), rd

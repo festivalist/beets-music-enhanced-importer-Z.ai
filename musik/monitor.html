@@ -195,6 +195,11 @@
         return `<div class="mon-rev"><h3>⚠️ Review-Queue: ${review.length} Unit(s) warten auf eine Entscheidung</h3>${items}${more}</div>`;
     }
 
+    function jobIcon(status) {
+        return ({done:"✅", unchanged:"➖", partial:"⚠️", deferred:"⏸",
+            error:"❌", running:"🔄"})[status] || "⏳";
+    }
+
     function jobsHtml(jobs) {
         if (!jobs) return "";
         const parts = [];
@@ -204,9 +209,13 @@
             parts.push('<div class="mon-item">💤 keine Bot-Jobs aktiv</div>');
         }
         parts.push(`<div class="mon-item mon-mut">⏳ wartend: ${jobs.queued ?? 0}</div>`);
+        if (jobs.next_job?.spooled) {
+            const head = String(jobs.next_job.summary || "").split("\n")[0].slice(0, 200);
+            parts.push(`<div class="mon-item mon-mut">${esc(head)}</div>`);
+        }
         for (const j of (jobs.recent || []).slice(0, 5)) {
-            const icon = j.status === "done" ? "✅" : "❌";
-            const head = String(j.summary || j.text || "").split("\n")[0].slice(0, 110);
+            const icon = jobIcon(j.status);
+            const head = String(j.summary || j.text || "").split("\n")[0].slice(0, 200);
             const age = j.finished ? ` · ${esc(relAge(j.finished))}` : "";
             parts.push(`<div class="mon-item mon-mut">${icon} ${esc(head)}${age}</div>`);
         }
@@ -415,11 +424,9 @@
                 return `<div class="mon-item mon-mut">⏳ ${esc(id)} ` +
                     "(wartet auf Ausführung…)</div>";
             }
-            const icon = j.status === "done" ? "✅"
-                : j.status === "error" ? "❌"
-                    : j.status === "running" ? "🔄" : "⏳";
+            const icon = jobIcon(j.status);
             const head = String(j.summary || j.text || "")
-                .split("\n")[0].slice(0, 120);
+                .split("\n")[0].slice(0, 200);
             const age = j.created ? ` · ${esc(relAge(j.created))}` : "";
             return `<div class="mon-item">${icon} ${esc(head)}${age}</div>`;
         }).join("");

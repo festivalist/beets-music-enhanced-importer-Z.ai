@@ -94,13 +94,14 @@ def main() -> int:
         import beets.library as beets_library
         beets_library.Library = lambda *a, **k: SimpleNamespace()
 
+        from musik.results import Result
+
         def _import_ok(paths, progress=None):
             for p in paths:
                 seed_unit(p, "asis")
-            return [f"✅ {p} — importiert" for p in paths], False
+            return Result(applied=len(paths), messages=["importiert"])
 
-        review_mod.apply_decisions_rows = lambda rows: (
-            1, 0, [f"angewandt für {rows[0]['unit_path']}"])
+        review_mod.apply_decisions_rows = lambda rows: Result(applied=1)
         asis_mod.import_units = _import_ok
 
         jobs_mod.add_job("Monitor-Review", 0)   # id unbekannt → via add
@@ -139,7 +140,7 @@ def main() -> int:
         seed_unit(stuck, "review")
 
         def _import_gate_fail(paths, progress=None):
-            return [f"⚠️ {p} — Status jetzt „review“" for p in paths], False
+            return Result(deferred=len(paths), retry=paths)
 
         asis_mod.import_units = _import_gate_fail
         jid_stuck = jobs_mod.add_job("Monitor-Asis stuck", 0)["id"]
@@ -178,14 +179,13 @@ def main() -> int:
         assert unit_status(stuck) == "review"  # unangetastet
 
         # 7) gemischter asis-Batch: Import greift nur für einen Pfad —
-        #    Job done (partial), nur der offene Pfad kehrt zurück
+        #    Job queued, nur der offene Pfad kehrt zurück
         seed_unit(r"C:\r\ok2", "review")
         seed_unit(stuck, "review")
 
         def _import_mixed(paths, progress=None):
             seed_unit(paths[0], "asis")
-            return ([f"✅ {paths[0]} — importiert",
-                     f"⚠️ {paths[1]} — Status jetzt „review“"], False)
+            return Result(applied=1, deferred=1, retry=paths[1:])
 
         asis_mod.import_units = _import_mixed
         jid_mix = jobs_mod.add_job("Monitor-Asis mix", 0)["id"]
@@ -195,14 +195,17 @@ def main() -> int:
         again = spool_mod.take()
         assert len(again) == 1, again
         assert again[0]["payload"]["unit_paths"] == [stuck], again
-        assert jobs_mod.get_job(jid_mix)["status"] == "done"
+        assert jobs_mod.get_job(jid_mix)["status"] == "queued"
+        spool_mod.add("asis", jid_mix, again[0]["payload"], attempts=1)
+        asis_mod.import_units = _import_ok
+        spool_mod.drain_and_execute()
+        assert jobs_mod.get_job(jid_mix)["steps"]["As-is"]["applied"] == 2
         assert unit_status(r"C:\r\ok2") == "asis"
 
         # 8) review-Row auf pending-Unit (transient): Row kehrt zurück;
         #    applied=0 → Job queued. Danach wird die Unit reviewable
         #    → Apply läuft, konsumiert.
-        review_mod.apply_decisions_rows = lambda rows: (
-            0, 0, [f"nicht reviewbar (Status pending): {rows[0]['unit_path']}"])
+        review_mod.apply_decisions_rows = lambda rows: Result(deferred=1, retry=rows)
         seed_unit(r"C:\r\pen", "pending")
         jid_pen = jobs_mod.add_job("Monitor-Review pending", 0)["id"]
         spool_mod.add("review", jid_pen,
@@ -216,16 +219,14 @@ def main() -> int:
         spool_mod.add(again[0]["kind"], again[0]["job_id"],
                       again[0]["payload"], attempts=1)
         seed_unit(r"C:\r\pen", "review")
-        review_mod.apply_decisions_rows = lambda rows: (
-            1, 0, [f"angewandt für {rows[0]['unit_path']}"])
+        review_mod.apply_decisions_rows = lambda rows: Result(applied=1)
         assert spool_mod.drain_and_execute(log=logs6.append) == 1
         assert spool_mod.take() == []
         assert jobs_mod.get_job(jid_pen)["status"] == "done"
 
         # 9) review-Row, deren Apply deterministisch wieder in review
         #    landet: KEIN Retry (Forced-Pfad ist deterministisch)
-        review_mod.apply_decisions_rows = lambda rows: (
-            1, 0, [f"angewandt für {rows[0]['unit_path']}"])
+        review_mod.apply_decisions_rows = lambda rows: Result(deferred=1)
         seed_unit(r"C:\r\back", "review")
         jid_back = jobs_mod.add_job("Monitor-Review back-to-review", 0)["id"]
         spool_mod.add("review", jid_back,
@@ -233,7 +234,7 @@ def main() -> int:
                                       "decision": "accept"}]})
         assert spool_mod.drain_and_execute(log=logs6.append) == 1
         assert spool_mod.take() == [], "deterministisches Ergebnis re-spooled"
-        assert jobs_mod.get_job(jid_back)["status"] == "done"
+        assert jobs_mod.get_job(jid_back)["status"] == "deferred"
 
         # 10) open_actions() liefert die Snapshot-Sicht; der Monitor
         #     zeigt den Zähler

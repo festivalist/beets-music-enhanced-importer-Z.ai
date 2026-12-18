@@ -216,6 +216,13 @@ def main() -> int:
                                        r"C:\lib\error2-album")
             assert fresh["status"] == "error", fresh
 
+            _, snapshot, _ = _get(port, "/api/status")
+            retry = next(j for j in snapshot["jobs_all"] if j["id"] == bjob["id"])
+            assert retry["status"] == "unchanged", retry
+            assert retry["steps"]["Retry"]["applied"] == 0
+            assert sent[-1].startswith(retry["summary"])
+            assert "jobIcon(j.status)" in page and "unchanged:" in page
+
             # 5) ingest-Trigger nur enqueue (kein Echtlauf im Test)
             code, out = _post(port, "/api/action", {"action": "ingest"})
             assert code == 200, (code, out)
