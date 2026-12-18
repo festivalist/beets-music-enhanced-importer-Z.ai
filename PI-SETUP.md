@@ -587,6 +587,10 @@ Streams (ToDo 14.2).
 
 ## Phase 5b — Bestand vom Windows-PC übernehmen (Migration)
 
+Bei der Prüfung unter Windows kann die Quelle ein Laufwerk oder eine
+UNC-Freigabe wie `\\server\Musik` sein. Das Langpfadpräfix ergänzt
+musik bei Bedarf selbst. Auf dem Pi weiterhin den Linux-Mountpfad verwenden.
+
 > **AUSGEFÜHRT 2026-10-09 (per Agent/SSH, Protokoll im ToDo):** SMB+rsync
 > wurde durch **tar-over-ssh** ersetzt (SMB-Freigabe ist ohne Admin-Rechte
 > nicht skriptbar; tar-Streams laufen über plink, pro Ordner chunked und

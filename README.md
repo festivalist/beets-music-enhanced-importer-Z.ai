@@ -36,6 +36,11 @@ workflow*. So musik:
   recommended (get one: https://www.discogs.com/settings/developers → *Generate
   new token*, scope `database`)
 
+Windows accepts local drive paths and UNC shares such as
+`\\server\Music`. For paths longer than 240 UTF-16 code units, musik
+uses the extended Windows path format provided by beets. Enter the
+ordinary path in your configuration.
+
 ## Install (one click)
 
 1. Download/clone this repo and extract it anywhere (e.g. `C:\Tools\musik`).

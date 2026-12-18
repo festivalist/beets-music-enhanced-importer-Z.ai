@@ -50,11 +50,16 @@ def is_audio(name: str) -> bool:
 
 
 def openable(path: str) -> str:
-    """Windows long-path-safe path (mirrors beets' util.syspath)."""
-    p = os.path.abspath(path)
-    if os.name == "nt" and len(p) > 240 and not p.startswith("\\\\?\\"):
-        p = "\\\\?\\" + p
-    return p
+    """Make paths absolute and let beets prefix long Windows paths, including UNC."""
+    path = os.fsdecode(path)
+    if os.name == "nt" and path.startswith("\\\\?\\"):
+        return path  # extended paths are already absolute and must stay verbatim
+    absolute = os.path.abspath(path)
+    if os.name == "nt" and len(absolute.encode("utf-16-le", "surrogatepass")) > 240 * 2:
+        from beets.util import syspath
+
+        return syspath(absolute)
+    return absolute
 
 
 def audio_files_in(d: str) -> list[str]:

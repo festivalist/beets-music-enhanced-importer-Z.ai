@@ -653,6 +653,14 @@ drin sein.*
       smoke_error_retire.py (Seed mit normcase-Keys — die Pipeline
       normcased Unit-Keys, mixed-case-Seeds matchen nie).
 
+- [x] 6.15 **P1 Lange Windows-Netzpfade korrekt auflösen**
+      **18.12.2026 unter Windows geprüft.** Fehlenden UNC-Teil reproduziert.
+      `openable` verwendet für absolute Langpfade `beets.util.syspath`.
+      `smoke_scan_paths.py` prüft Laufwerk und UNC, 240/241/300 UTF-16-Einheiten,
+      Unicode, bereits präfixierte Namen und wiederholte Konvertierung.
+      Sieben gezielte Smokes im gemeinsamen Checkout und 45/45 auf isolierter
+      Basis von `38426d3` grün. Datei- und Tagzugriff auf isolierter Freigabe offen.
+
 ## EPIC 5 + Späteres
 
 - [x] 5.1 Routing umstellen (MG primär, spotDL/SomeDL Fallback) + README-
