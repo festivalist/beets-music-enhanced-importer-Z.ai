@@ -1297,6 +1297,29 @@ dann 7.4→7.5→7.6 an einem Abend. Rollback bis 7.6: Pi 5 unangetastet.
       Verifikation komplett intakt; **kein Doppelnutzen** — Telegram-
       Long-Polling und MG-Port nur auf EINER Maschine aktiv.
 
+- [x] 8.11 **P1 Windows-Übergabe erst nach vollständiger Kopie**
+      Lokal umgesetzt am 18.12.2026. **Pi-Einsatz erst mit 12.5** und
+      Prüfung über SMB. `smoke_windows_drop.py` reproduzierte RC 8 mit
+      sichtbarem Fragment und falschem Gesamterfolg. Geprüft mit echter
+      lokaler Robocopy-Kopie, simulierten Codes 0–9, parallelem Scan und
+      Cleanup-Plan, Namenskollision und Fehlern je Import-Schritt über zwei
+      Ordner. `report --verify` vor jedem Ordnerwechsel. Auch
+      `smoke_cleanup_staging.py` und `smoke_ingest_dotdirs.py` grün.
+      Formatunabhängiger Batch-Ablauf, keine Änderung an Tags oder Matching.
+      `drop-here.bat:47–67` erstellt das sichtbare Ziel vor Robocopy und endet auch
+      bei Kopierfehler mit 0. Ein überlappender Timer-Lauf kann unfertige Dateien
+      sehen. `import-here.bat:31–74` fährt nach fehlgeschlagenen Schritten bis
+      Cleanup fort.
+      **Abnahme** Erst in einen vom Ingest ausgeschlossenen Geschwisterordner
+      kopieren und nach Erfolg am selben Volume veröffentlichen. Fehlerstatus
+      aggregieren, abhängige Schritte sperren. Bei Robocopy 8, abgebrochener Kopie,
+      parallel laufendem Scan und gescheitertem Import kein sichtbares Fragment und
+      kein Folge-Cleanup. Robocopy 0–7 als Kontrollen.
+      **Umsetzung** Die Batch-Einstiege mit temporärer Dropzone und simulierten
+      Rückgabecodes testen. Den Zwischenordner auch gegen die Filter von Scan und
+      Cleanup aus 12.5 prüfen.
+      **Codex** GPT-6.2 Sol · `high` · Test neu `smoke_windows_drop.py`
+
 ## EPIC 9 — Import-Monitor (Grilling 2026-10-19; Scope-Change in SCOPE §2 dokumentiert)
 
 *Alle Stories 9.1–9.11 faktisch erledigt und Pi-deployed (EPIC-9-Sessions + 13.11.: 9.5/9.10 sogar Nutzer-live über die Klare-Kante/QOTSA-Decisions); Boxen nachgetragen 2026-11-16 (Checkbox-Hygiene).*

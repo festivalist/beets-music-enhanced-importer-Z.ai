@@ -303,8 +303,10 @@ prefix, so a whole drive path or a single album folder both work.
 
 **Drag & drop:** the quickest way is to drag a folder of new music onto
 **`import-here.bat`** (in the tool folder) — several folders at once work
-too and are processed one after another. It runs the full cycle and pauses
-at the end — scan → import → interactive review → cleanup → report. For
+too and are processed one after another. Each folder runs through scan,
+import, interactive review, cleanup and `report --verify`. Any failing
+command stops the batch with exit code 1. Keep the sources and check the
+last command's output before retrying. A failed import skips cleanup. For
 hard-doubt albums it stops and asks per unit with the usual beets-style
 options: accept a candidate, search again, apply a MusicBrainz ID,
 import as-is anyway, skip, ignore forever, or abort the rest. Every imported
@@ -332,6 +334,10 @@ write into a dead local copy. Instead drag folders onto **`drop-here.bat`**
 (on any Windows machine that has this repo checked out): it COPIES each
 folder to the dropzone `\\<pi>\Musik\_incoming\windows\` (override the
 share with a `MUSIK_DROP` environment variable), sources stay untouched.
+Use a Pi with the hidden-folder cleanup protection from story 12.5.
+Each copy starts in a private `.drop-*` folder. Robocopy codes 0–7 allow
+a rename into view. Failed copies stay hidden and a retry starts fresh.
+Other folders still run. Exit code 1 means at least one folder failed.
 The Pi's ingest timer (every 15 min) imports the dropzone like any other
 staging root and empties it — same chain, same auto-accept rules, same
 duplicate quality comparison, Plex refresh included. The dropzone is a

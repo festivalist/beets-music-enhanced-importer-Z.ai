@@ -1299,7 +1299,13 @@ der Konsolidierung nur noch Quelle — `import-here.bat` würde in die tote
 lokale Kopie schreiben. Auf jedem Windows-Rechner mit Repo-Checkout:
 Ordner auf **`drop-here.bat`** ziehen (kopiert nach
 `\\<pi>\Musik\_incoming\windows\`, Share-Override per `MUSIK_DROP`-
-Umgebungsvariable; Quellen bleiben unangetastet). Der Ingest-Timer
+Umgebungsvariable, Quellen bleiben unangetastet). Vor dem Einsatz muss
+Cleanup auf dem Pi Punktordner ausschließen (Story 12.5). Windows kopiert
+zunächst in einen eigenen `.drop-*`-Ordner unter `windows` und benennt
+ihn erst bei Robocopy-Code 0–7 im selben Verzeichnis um. Bei Abbruch
+bleiben Reste verborgen. Die Quelle behalten und den betroffenen Ordner
+erneut ablegen. Ein neuer Versuch verwendet einen frischen Ordner.
+Der Ingest-Timer
 verarbeitet die Ablage automatisch — dafür muss sie als Root in der
 config.yaml stehen (ohne den Key bleibt alles beim MG-Staging-Default):
 

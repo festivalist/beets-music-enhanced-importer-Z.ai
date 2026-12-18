@@ -11,7 +11,7 @@ are never touched.
 
 import os
 
-from .scan import is_audio
+from .scan import is_audio, is_hidden
 
 
 def _guard(root: str) -> str | None:
@@ -54,6 +54,9 @@ def cmd_cleanup(root: str, dry_run: bool = False,
             break
         changed = False
         for dirpath, dirnames, filenames in os.walk(root, topdown=False):
+            # Windows and downloader staging may contain packaging before audio.
+            if any(is_hidden(part) for part in dirpath.split(os.sep)):
+                continue
             if os.path.normcase(dirpath) == os.path.normcase(root):
                 continue
             try:

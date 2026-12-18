@@ -350,3 +350,8 @@ Servers erschöpfte. Ergebnis: Filmbestand mit unveränderten IDs, 241
 Junk-Einträge aus der Plex-Bibliothek entfernt (Dateien unberührt)
 — Zahlen s. ToDo 14.8. Einzelfall mit Freigabe, keine Regel: `musik`
 schreibt weiterhin nie in die Plex-Konfiguration (14.7).*
+
+*Scope change 2026-12-18 (Story 8.11). Windows veröffentlicht jede
+Kopie per Umbenennung innerhalb der Dropzone. Bis dahin schützen die
+Punktordner-Filter von Scan und Cleanup die Übergabe. Beim lokalen Import
+stoppt ein fehlgeschlagener Schritt die Verarbeitung der gesamten Auswahl.*
