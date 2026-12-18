@@ -986,6 +986,34 @@ drin sein.*
 - [ ] SCOPE §8 unverändert: retag --apply, Deezer-Plugin, slskd/Soulseek,
       aktive Bestands-Upgrades
 
+- [x] 5.20 **Context Mode für lange Diagnosen auf Windows erproben**
+      Bei wiederholten Suchen in großen Ausgaben aus Ingest, Bot und Plex kann
+      der lokale Index das erneute Einlesen vermeiden. Windows-MCP-Stichprobe
+      vom 18.12.2026 mit v2.2.21: Drei Befunde in 501 kB synthetischen Logs
+      wiedergefunden. Indexierung und Suche lieferten zusammen 4,4 kB Text.
+      `rg` lieferte bei bekannten Suchbegriffen dieselben Befunde in 0,9 kB.
+      **Abnahme** Bei wiederkehrender Log-Friktion dieselbe mehrstufige Diagnose
+      mit bereinigten Logs in einer separaten Codex-Sitzung mit und ohne das
+      Plugin durchführen. Gleiche Befunde nach Kontextkomprimierung wiederfinden
+      und weniger Tool-Ausgabe oder Wiederholungsaufrufe messen. PowerShell,
+      PortableGit und die Koexistenz mit bestehenden Hooks im jeweiligen Client
+      prüfen. Der ZCode-Desktop ist upstream nicht getestet. Der Versuch bleibt
+      auf der Dev-Box und verwendet keine Zugangsdaten oder Live-Bibliothek.
+      [Upstream und Installationshinweise](https://github.com/mksglu/context-mode/tree/v2.2.21/docs/install).
+      **Erledigt 2026-12-18, keine Einführung.** Zwei getrennte Codex-CLI-Sitzungen
+      auf Windows mit GPT-6.2 Sol und 559 kB identisch bereinigten lokalen Logs
+      (nur Ereignisklassen und ursprüngliche Zeilennummern). Codex bestätigte in
+      beiden die manuelle Kontextkomprimierung. Alle Sollbefunde stimmten davor
+      und danach. Ohne Plugin 935 B bei 9 Tool-Aufrufen vor und 410 B bei 2
+      danach. Mit Plugin 1.647 B bei 10 Aufrufen vor und 159 B bei 3 danach.
+      Die Hauptdiagnose nutzte nach der Komprimierung in beiden Fällen `rg`.
+      Im gezielten Nachtest fand `ctx_search` nach der Komprimierung den Befund
+      aus dem bestehenden Sitzungsindex (821 B, ein Aufruf). `rg` lieferte denselben
+      Befund mit 42 B in einem Aufruf. PowerShell, PortableGit und ein zusätzlicher
+      Test-Hook liefen mit dem Plugin. `ctx_index` benötigte im Test eine auf
+      diesen Prozess begrenzte Tool-Freigabe. Die Abnahme zeigt funktionierenden
+      Indexabruf, aber keinen Effizienzgewinn für diesen Diagnoseablauf.
+
 ## EPIC 7 — Plex-Konsolidierung: eine Instanz, Musik auf die OMV-HDDs des Ziel-Pis
 
 > **⚠️ VOR START Pflicht-Check (Nutzeranweisung 2026-10-09):** Jüngste
