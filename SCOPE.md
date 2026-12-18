@@ -4,6 +4,12 @@
 
 ## 1. Purpose
 
+*Scope change 2026-12-18 (5.19). A release check advances the saved
+timestamp only after all artists and pages in the regular window have
+been covered and the report has been written. Partial reports preserve
+the previous window. HTTP 429 and server errors allow two retries with
+backoff. A Retry-After beyond 60 seconds defers the remaining work.*
+
 Build a tool that automatically tags and reorganizes a large personal music library
 (~1000+ albums) against **MusicBrainz**, with **Discogs** as fallback, and brings every
 file into the folder layout, naming, and metadata format defined in `config.yaml` —

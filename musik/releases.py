@@ -12,6 +12,7 @@ import os
 import re
 import time
 from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 
 import requests
 
@@ -25,13 +26,13 @@ HEADERS = {"User-Agent": "musik/2.0 ( https://github.com/festivalist )"}
 # (the browse API wants lowercase primary types)
 WANTED_TYPES = {"album", "ep"}
 STATE_KEY = "releases_last_check"
+PAGE_SIZE = 100
+REQUEST_GAP = 1.05
+MAX_RETRY_WAIT = 60
 
 
 def _artist_mbids(lib) -> dict[str, str]:
     """mbid -> name for single, valid-MBID artists (see similar.py)."""
-    import re
-    import uuid as _uuid
-
     from . import engine
     from .similar import VA_RE
 
@@ -56,9 +57,86 @@ def _parse_since(since: str | None, state: dict) -> datetime:
     return datetime.now(tz=timezone.utc) - timedelta(days=90)
 
 
+def _retry_after(value: str | None) -> float:
+    """Retry-After may contain seconds or an HTTP date."""
+    if not value:
+        return 0
+    try:
+        return max(0, int(value))
+    except ValueError:
+        try:
+            return max(0, parsedate_to_datetime(value).timestamp() - time.time())
+        except (ValueError, TypeError, OverflowError, OSError):
+            return 0
+
+
+def _browse_page(params: dict) -> dict:
+    for attempt in range(3):
+        response = requests.get(BROWSE_URL, params=params, headers=HEADERS, timeout=30)
+        code = response.status_code
+        if code == 200:
+            return response.json()
+        if code == 400 and "type" in params and "type" in response.text:
+            # Preserve the existing fallback, including rate limiting.
+            time.sleep(REQUEST_GAP)
+            return _browse_page({k: v for k, v in params.items() if k != "type"})
+        if code != 429 and not 500 <= code < 600:
+            raise ValueError(f"HTTP {code}")
+        headers = getattr(response, "headers", {})
+        wait = max(5 * (attempt + 1), _retry_after(headers.get("Retry-After")))
+        # Don't hammer the same service with requests for the next artist.
+        if attempt == 2 or wait > MAX_RETRY_WAIT:
+            raise requests.HTTPError(f"HTTP {code} — retry later")
+        time.sleep(wait)
+
+
+def _release_groups(mbid: str):
+    """Yield partial results, but only finish after the last browse page."""
+    offset = 0
+    total = None
+    seen = set()
+    while True:
+        data = _browse_page({"artist": mbid, "type": "|".join(sorted(WANTED_TYPES)),
+                             "status": "Official", "fmt": "json",
+                             "limit": PAGE_SIZE, "offset": offset})
+        if not isinstance(data, dict) or not isinstance(data.get("release-groups"), list):
+            raise ValueError("invalid release-group response")
+        groups = data["release-groups"]
+        count = data.get("release-group-count")
+        if (data.get("release-group-offset", offset) != offset
+                or (count is not None and (type(count) is not int or count < offset + len(groups)))
+                or (offset and total != count)):
+            raise ValueError("inconsistent release-group page")
+        total = count
+        for group in groups:
+            if not isinstance(group, dict):
+                raise ValueError("invalid release group")
+            date = group.get("first-release-date")
+            if date is not None and not isinstance(date, str):
+                raise ValueError("invalid first release date")
+            key = group.get("id")
+            if key is not None and not isinstance(key, str):
+                raise ValueError("invalid release-group ID")
+            if key and key in seen:
+                raise ValueError("repeated release group")
+            if key:
+                seen.add(key)
+            # The bare 400 fallback may also return singles.
+            kind = group.get("primary-type")
+            if not kind or str(kind).lower() in WANTED_TYPES:
+                yield group
+        offset += len(groups)
+        if offset == total or (total is None and len(groups) < PAGE_SIZE):
+            return
+        if not groups or len(seen) != offset:
+            raise ValueError("incomplete release-group page")
+        time.sleep(REQUEST_GAP)
+
+
 def cmd_releases(since: str | None = None) -> int:
     from .engine import open_library, setup_beets
 
+    started = time.time()
     setup_beets()
     lib = open_library()
     artists = _artist_mbids(lib)
@@ -67,79 +145,64 @@ def cmd_releases(since: str | None = None) -> int:
         return 0
 
     st = state_mod.load()
-    start = _parse_since(since, st)
+    regular_start = _parse_since(None, st)
+    start = _parse_since(since, st) if since else regular_start
     start_str = start.strftime("%Y-%m-%d")
     print(f"checking {len(artists)} artists for releases since {start_str} "
           "(~1 request/second)")
 
     new_groups: list[dict] = []
     checked = 0
-    for mbid, name in sorted(artists.items()):
-        params = {
-            "artist": mbid,
-            "type": "|".join(sorted(WANTED_TYPES)),
-            "status": "Official",
-            "fmt": "json",
-        }
+    failures = []
+    for index, (mbid, name) in enumerate(sorted(artists.items())):
+        if index:
+            time.sleep(REQUEST_GAP)
         try:
-            r = requests.get(BROWSE_URL, params=params, headers=HEADERS, timeout=30)
-            for attempt in range(2):  # MB 503 hiccups are transient
-                if r.status_code < 500:
-                    break
-                time.sleep(5 * (attempt + 1))
-                r = requests.get(BROWSE_URL, params=params, headers=HEADERS, timeout=30)
-        except requests.RequestException as e:
-            print(f"  {name}: network error ({e.__class__.__name__}) — "
-                  "stopping early; timestamp NOT advanced, re-run resumes")
-            break
-        if r.status_code == 400 and "type" in r.text:
-            # some artists produce odd type unions; retry bare
-            params.pop("type")
-            r = requests.get(BROWSE_URL, params=params, headers=HEADERS, timeout=30)
-        if r.status_code != 200:
-            print(f"  {name}: HTTP {r.status_code} — skipped")
-            checked += 1
-            time.sleep(1)
+            for rg in _release_groups(mbid):
+                first = rg.get("first-release-date") or ""
+                if not first or first < start_str:
+                    continue
+                new_groups.append({
+                    "artist": name,
+                    "title": rg.get("title", "?"),
+                    "date": first,
+                    "type": rg.get("primary-type", "?"),
+                    "mbid": rg.get("id", ""),
+                })
+        except (requests.RequestException, ValueError) as exc:
+            reason = str(exc) or type(exc).__name__
+            failures.append(f"{name} — {reason}")
+            print(f"  {failures[-1]}")
+            if isinstance(exc, requests.RequestException):
+                break
             continue
-        for rg in r.json().get("release-groups", []):
-            first = rg.get("first-release-date") or ""
-            if not first or first < start_str:
-                continue
-            new_groups.append({
-                "artist": name,
-                "title": rg.get("title", "?"),
-                "date": first,
-                "type": rg.get("primary-type", "?"),
-                "mbid": rg.get("id", ""),
-            })
         checked += 1
         if checked % 25 == 0:
             print(f"  ... {checked}/{len(artists)} artists checked, "
                   f"{len(new_groups)} new release groups")
-        time.sleep(1.05)  # musicbrainz ratelimit: 1/s
-
-    if checked == len(artists):
-        st.setdefault("meta", {})[STATE_KEY] = time.time()
-        state_mod.save(st)
 
     new_groups.sort(key=lambda g: (g["date"], g["artist"]), reverse=True)
 
-    lines = [
-        "# New releases of your library artists",
-        "",
-        f"Window: {start_str} → today. "
-        f"{len(new_groups)} release group(s) across {len(artists)} artists.",
+    lines = ["# New releases of your library artists", ""]
+    if failures:
+        note = (f"Partial results — {checked}/{len(artists)} artists fully checked. "
+                f"Timestamp unchanged. Retry with `musik releases --since {start_str}`.")
+        print(note)
+        lines.extend([note, "", *(f"- {failure}" for failure in failures), ""])
+    lines.extend([
+        f"Window: {start_str} → today. {len(new_groups)} release group(s) found.",
         "",
         "| date | artist | release | type | link |",
         "|---|---|---|---|---|",
-    ]
+    ])
     for g in new_groups:
         link = (f"[MB](https://musicbrainz.org/release-group/{g['mbid']})"
                 if g["mbid"] else "-")
         lines.append(f"| {g['date']} | {g['artist']} | {g['title']} "
                      f"| {g['type']} | {link} |")
     if not new_groups:
-        lines.append("| - | (nothing new) | | | |")
+        empty = "no results so far" if failures else "nothing new"
+        lines.append(f"| - | ({empty}) | | | |")
 
     path = os.path.join(reports_dir(), "new-releases.md")
     with open(path, "w", encoding="utf-8") as fh:
@@ -149,6 +212,26 @@ def cmd_releases(since: str | None = None) -> int:
     for g in new_groups[:10]:
         print(f"  {g['date']}  {g['artist']} — {g['title']}")
     print("releases report:", path)
+    if failures:
+        return 1
+
+    # A narrower manual query must not close a gap in the regular window.
+    if start.date() > regular_start.date():
+        print("Custom window only — timestamp unchanged")
+        return 0
+
+    # A long browse can span other imports and midnight. Merge into fresh
+    # state after writing the report and resume from the start of this run.
+    from .paths import ingest_lock
+
+    with ingest_lock(wait=5) as locked:
+        if not locked:
+            print("Ingest busy — timestamp unchanged, re-run the check")
+            return 1
+        current = state_mod.load()
+        meta = current.setdefault("meta", {})
+        meta[STATE_KEY] = max(meta.get(STATE_KEY) or 0, started)
+        state_mod.save(current)
     return 0
 
 

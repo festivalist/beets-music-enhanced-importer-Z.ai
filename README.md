@@ -423,7 +423,7 @@ musik.bat similar                           :: artists you don't have yet, based
                                             ::    ListenBrainz similarity of your MB IDs
                                             ::    -> similar-artists.md (--refresh re-queries)
 musik.bat releases                          :: new album/EP release groups of your library
-                                            ::    artists since the last run -> new-releases.md
+                                            ::    artists since the last complete check -> new-releases.md
 musik.bat retag                             :: re-check as-is albums against the sources
                                             ::    (report only) -> retag-report.md
 musik.bat dedupe --fingerprint              :: same recording under different metadata
@@ -456,6 +456,13 @@ Notes:
 - FLAC integrity is checked by actually decoding every file against its
   internal MD5 — the first full `doctor` run takes a while, `--quick`
   (mtime/size cache) is what the monthly routine uses.
+- **Release checks**. `musik.bat releases` writes `reports\new-releases.md`.
+  If a MusicBrainz request fails, the partial report lists the results
+  already received and the number of fully checked artists. Exit code 1
+  leaves the last successful check unchanged. Run the command again
+  to recover missed releases. For an exact start date, use the
+  `--since YYYY-MM-DD` shown in the report. A narrower date range
+  leaves the regular check window open.
 - **Track-Upgrades (Story 3.3)**: `musik upgrades` scans the library for
   lossy tracks below `musik: upgrades: threshold_kbps` (default 200) and
   writes `reports/upgrade-report.md` plus a batch plan

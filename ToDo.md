@@ -983,6 +983,16 @@ drin sein.*
       „ing.open"-Marker auf der Seite.
 - [ ] Offene Testfälle aus PI-SETUP Phase 8 (mobiler Netz-Test, 256-kbps-
       ffprobe-Check)
+- [x] 5.19 **P2 Release-Prüfzeit bei Quellfehler beibehalten**
+      **Umgesetzt 2026-12-18** `musik releases` bestätigt das Suchfenster
+      erst nach vollständiger Prüfung aller Künstler und Ergebnisseiten
+      sowie geschriebenem Bericht. Bei HTTP 429 und 5xx höchstens zwei
+      Wiederholungen mit Wartezeiten von 5 und 10 Sekunden. Ein längeres
+      Retry-After hat Vorrang, über 60 Sekunden endet der Lauf vorzeitig.
+      Der Teilbericht nennt die Abdeckung und den Wiederholungsbefehl.
+      `smoke_releases.py` prüft zwei Künstler in zwei Läufen, Album und EP,
+      Transportfehler, Retry-After, Seitenwechsel, engeres Zeitfenster und
+      konkurrierende Zustandsänderungen mit simulierten Quellen.
 - [ ] SCOPE §8 unverändert: retag --apply, Deezer-Plugin, slskd/Soulseek,
       aktive Bestands-Upgrades
 
