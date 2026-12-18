@@ -6,8 +6,10 @@ fpcalc.exe. Must run before `import beets` anywhere in the process.
 """
 
 import contextlib
+import errno
 import os
 import socket
+import threading
 import time
 
 PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -106,7 +108,14 @@ def cfg_dir_default_trash() -> str:
     return os.path.join(home, "Music")
 
 
+_writer = threading.local()
+
+
 def state_dir() -> str:
+    # Keep a config reload from moving state.json out from under its lock.
+    owner = getattr(_writer, "owner", None)
+    if owner and owner[0] == os.getpid():
+        return os.path.dirname(owner[1])
     return musik_config()["state_dir"]
 
 
@@ -146,35 +155,47 @@ def incoming_dir() -> str:
     return d
 
 
-@contextlib.contextmanager
-def ingest_lock(wait: float = 0.0):
-    """Hold the ingest lockfile while the block runs — the one the timer
-    wraps `musik ingest` in and the bot takes for its actions, so two
-    writers never touch the library at once. Yields False when the lock
-    stays busy (waited up to `wait` seconds); without fcntl (Windows)
-    there is no lock and nothing competes."""
+def ingest_lock_path(directory=None) -> str:
+    return os.path.abspath(os.path.join(directory or state_dir(), "ingest.lock"))
+
+
+def _try_lock(fh) -> bool:
     try:
-        import fcntl
-    except ImportError:
+        if os.name == "nt":
+            import msvcrt
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as exc:
+        if exc.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+            raise
+        return False
+    return True
+
+
+@contextlib.contextmanager
+def ingest_lock(wait: float = 0.0, *, directory=None):
+    """Single writer for beets and state. Only the owning thread may nest."""
+    path = ingest_lock_path(directory)
+    owner = (os.getpid(), path)
+    if getattr(_writer, "owner", None) == owner:
         yield True
         return
-    lock_path = os.path.join(state_dir(), "ingest.lock")
-    os.makedirs(os.path.dirname(lock_path), exist_ok=True)
-    fh = open(lock_path, "a+")
-    try:
-        deadline = time.monotonic() + wait
-        while True:
-            try:
-                fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except OSError:
-                if time.monotonic() >= deadline:
-                    yield False
-                    return
-                time.sleep(1)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    deadline = time.monotonic() + wait
+    with open(path, "a+b") as fh:
+        while not _try_lock(fh):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                yield False
+                return
+            time.sleep(min(remaining, 0.25))
+        previous = getattr(_writer, "owner", None)
+        _writer.owner = owner
         try:
             yield True
         finally:
-            fcntl.flock(fh, fcntl.LOCK_UN)
-    finally:
-        fh.close()
+            _writer.owner = previous
+            # Closing the descriptor releases flock / the Windows byte lock.

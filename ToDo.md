@@ -986,6 +986,18 @@ drin sein.*
 - [ ] SCOPE §8 unverändert: retag --apply, Deezer-Plugin, slskd/Soulseek,
       aktive Bestands-Upgrades
 
+- [x] 5.15 **P1 Backfill muss Lock und Fehlerstatus beachten**
+      **18.12.2026 unter Windows geprüft.** Falschen Erfolg bei zwei
+      fehlgeschlagenen Schritten und fehlgeschlagener Probe reproduziert.
+      Jeder beets-Versuch hält die konfigurierte Schreibsperre aus 5.14.
+      Zwischen Versuchen ist sie frei. Der Abschluss meldet beide
+      Einzelergebnisse und gibt Fehler einschließlich der optionalen
+      Probe weiter. Probe explizit per `MUSIK_BACKFILL_PROBE` auswählen.
+      `smoke_backfill_retry.py` prüft das Bash-Skript mit beets-Double,
+      konkurrierendem Prozess, Retry, Erfolg und endgültigem Fehler.
+      45/45 isolierte Smokes grün, lokaler Writer-Lock-Test ebenfalls.
+      Linux/Pi offen. Laufende Backfills blieben unberührt.
+
 ## EPIC 7 — Plex-Konsolidierung: eine Instanz, Musik auf die OMV-HDDs des Ziel-Pis
 
 > **⚠️ VOR START Pflicht-Check (Nutzeranweisung 2026-10-09):** Jüngste

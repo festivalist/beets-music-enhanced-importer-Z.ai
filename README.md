@@ -453,6 +453,10 @@ Notes:
   automatically to future imports and was backfilled once over the whole
   library; VLC and Plexamp both pick the tags up. `embedart` embeds the
   fetched cover into every file at import time.
+- For a separate genre and cover backfill on the Pi, use
+  `bash manual_tests/backfill_retry.sh`. Each attempt holds the configured
+  `ingest.lock` only while beets runs. The summary reports both exit codes.
+  See PI-SETUP.md for retries and the optional read-only probe.
 - FLAC integrity is checked by actually decoding every file against its
   internal MD5 — the first full `doctor` run takes a while, `--quick`
   (mtime/size cache) is what the monthly routine uses.

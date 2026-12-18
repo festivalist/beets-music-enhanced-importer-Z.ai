@@ -32,6 +32,10 @@ narrow Plex integration — the bot triggers a library-section refresh via the
 Plex HTTP API after each import (config `musik: plex:`). Still out of scope:
 ripping, transcoding the existing library, and everything else Plexamp-side.*
 
+*Scope change 2026-12-18 (5.15). Standalone genre and cover backfills
+use the configured writer lock per attempt. Release it before waiting,
+report each step separately and propagate any final failure.*
+
 *Scope change 2026-09-21 (Plex playlists): downloaded **playlist** links
 (Spotify `…/playlist/…`, YouTube `…list=…`) additionally become a real
 server-side Plex playlist — m3u from the download sidecar + final library

@@ -1058,6 +1058,25 @@ zuverlässig getagggt und nach config.yaml einsortiert in der Bibliothek
 (MG-`Playlists/*.m3u` folgen mit Story 2.2). Hinweis: Der Timer kollidiert
 selten mit einem laufenden Bot-Import (beide schreiben die beets-DB) — dann
 errors einer Seite, der nächste Timer-Lauf holt nach.
+
+**Separater Genre- und Cover-Backfill (5.15).** Für neue Läufe im
+Projektverzeichnis `bash manual_tests/backfill_retry.sh` verwenden. Einen
+laufenden Backfill erst auslaufen lassen. Jeder Versuch nutzt dieselbe
+`<state_dir>/ingest.lock` wie Bot und Timer. Die Sperre ist während der
+Wartezeit frei. Kein zusätzliches `flock` um das Skript legen.
+
+`lastgenre` und `fetchart` laufen ohne erzwungenes Überschreiben. Bei
+belegtem Lock oder vorübergehenden Fehlern gelten je Schritt höchstens
+20 Versuche mit 240 Sekunden Abstand (`MUSIK_BACKFILL_ATTEMPTS` und
+`MUSIK_BACKFILL_DELAY`). Dauerhafte Fehler beenden den betroffenen Schritt.
+Das Protokoll liegt in `/tmp/backfill.log` (`MUSIK_BACKFILL_LOG`).
+Für die bisherige optionale Leseprobe ein geprüftes Skript explizit mit
+`MUSIK_BACKFILL_PROBE=/tmp/genre_probe.py bash manual_tests/backfill_retry.sh`
+angeben. Die erste Ausgabezeile und der Exitcode der Probe erscheinen
+im Laufprotokoll auf der Konsole. Nur wenn alle ausgeführten Schritte
+erfolgreich waren, endet der Lauf mit Exit 0. Bei durchgehend belegter
+Sperre lautet der Exitcode 75.
+
 **Seit 2026-10-20 (Enrich-Gate):** Der art/genre-Backfill fasst nur noch
 Alben des jeweiligen Laufs an — Zyklen ohne Importe dauern Sekunden statt
 >1 h (Dauerbetrieb behoben, der Lock ist wieder frei für Bot/Monitor-
