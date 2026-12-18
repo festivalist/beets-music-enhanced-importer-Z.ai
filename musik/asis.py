@@ -355,6 +355,8 @@ def cmd_asis(only: str | None = None, dry_run: bool = False,
     for u in state_mod.units(st).values():
         if u.get("status") not in statuses:
             continue
+        if u.get("source") == "upgrade":
+            continue
         if want:
             upath = state_mod.norm_key(u["path"])
             if not state_mod.path_under(upath, want):

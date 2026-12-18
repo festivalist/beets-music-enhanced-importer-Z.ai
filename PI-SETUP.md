@@ -983,17 +983,35 @@ kbps) werden zu Batches à ≤ `batch_size` (Default 109) geplant
 `state/upgrades.json` + `reports/upgrade-report.md`). „⬇️ Nachladen"
 läuft GESAMT unter dem ingest.lock (inkl. Downloads — der 15-min-Timer
 kann das Staging nicht zwischendurch leeren) und schaltet pro Datei ein
-**Identitäts-Gate** vor den Import: Dauer ±5 s gegen den Bestands-Track
-plus Audio-Fingerprint-Vergleich (fpcalc/pyacoustid) gegen die ALTE
-Datei — Namensvetter/Karaoke landen als `upgrade-namesake` im `_trash`,
-BEVOR sie importieren können (Befund 18.11.: Sunfly-Karaoke/Hip-Hop-
-Tribute-Kopien waren sonst über die reine Qualitätsbetrachtung als
-„besser" durchgerutscht). Artist/Title-Tags werden aus dem Bestands-Row
-gestempelt (MG-Quellen schreiben teils `Unknown`), dann importiert je
-Datei als Singleton per asis, wo der 2.3/2.8-Dupe-Vergleich rein
-qualitätsbasiert ersetzt/archiviert. Ohne Quelle / nicht besser =
+**Identitäts-Gate** vor den Import. Seit 3.5 müssen Künstler und Titel
+der Suche passen. Nur der neue Dateipfad eines abgeschlossenen MG-Auftrags
+unter `/music/Singles` kommt nach `_incoming/.upgrade-*`. musik prüft
+Batch, Track, Auftrag, Pfad und SHA-256 bei Wiederaufnahme und importiert
+einzeln. Auch bei Quarantänefehlern bleibt die Datei isoliert.
+Bei ungeklärter Lieferung (etwa Timeout) sperrt `state/upgrade-delivery.json`
+weitere Upgrade-Downloads sowie Ingest-Roots, die MG-Singles einschließen
+oder darin liegen. Vor manueller Freigabe des Markers den Auftragsabschluss
+prüfen und ungeprüfte Lieferungen isolieren. Automatischer Wiederanlauf
+folgt mit 3.7. Seit 3.4 müssen DB-Dauer und beide
+Dateilängen innerhalb von fünf Sekunden liegen. Suche, Dateiname und
+ursprüngliche Titel-Tags dürfen der Fassung im Bestand nicht widersprechen
+(z. B. Remix, Edit, Live). pyacoustid vergleicht die Fingerprints beider
+Aufnahmen vor dem Taggen. Mindestwert 0,70. Dazu muss die native
+Chromaprint-Bibliothek verfügbar sein (Basispaket `libchromaprint-tools`
+inklusive Abhängigkeiten). Nach dem Schreiben prüft musik Künstler,
+Albumkünstler, Titel und Album durch erneutes Einlesen. Bei fehlenden
+Nachweisen oder Fehlern geht die Datei mit Begründung nach
+`_trash/upgrade-namesake`. Scheitert die Quarantäne, bricht der Batch ab.
+Seit 3.6 prüft musik vor dem Wechsel die beets-ID, Albumzugehörigkeit,
+Position, Aufnahme-IDs und bisherige Datei. Bei Qualitätsgewinn schreibt
+beets zuerst eine geprüfte Kopie und aktualisiert dann dieselbe Zeile.
+Playlist-Einträge behalten ID und Reihenfolge. Erst nach der Umstellung
+der Pfade folgt die Quarantäne der bisherigen Datei. Alte Pläne ohne
+Zielbindung benötigen einen neuen Scan.
+
+Ohne Quelle / nicht besser =
 dokumentiertes Ergebnis; Reststände im Staging → Status `partial`,
-erneutes Anstoßen holt nur Import + Auswertung nach. **⏸️ Pause /
+erneutes Anstoßen prüft verbliebene Dateien vor dem Import erneut. **⏸️ Pause /
 ▶️ Fortsetzen (Stories 13.4/13.8, 16.12.):** ein Batch im Status
 `running` bietet ⏸️ Pause an — die Aktion `bot_restart` validiert den
 Status gegen `state/upgrades.json` und beendet den Bot-Prozess

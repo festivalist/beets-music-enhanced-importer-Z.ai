@@ -377,6 +377,8 @@ def _select(state: dict, statuses: list[str] | None, limit: int | None,
     sel = []
     want = state_mod.norm_key(only) if only else None
     for u in state_mod.units(state).values():
+        if u.get("source") == "upgrade":
+            continue
         upath = state_mod.norm_key(u["path"])
         if want:
             ipath = state_mod.norm_key(u.get("import_path") or u["path"])

@@ -2,15 +2,15 @@
 """Smoke test für Story 3.3 (Track-Upgrades lossy → besser).
 
 Run:  python manual_tests/smoke_upgrades.py
-Netzfrei: beets-Lib, MusicGrabber, Scan/Asis/Ingest sind Fakes; der
-Batch-Executor bekommt lock_runner/scan_fn/asis_fn/ingest_fn injiziert
+Netzfrei: beets-Lib, MusicGrabber und Dateiverarbeitung sind Fakes. Der
+Batch-Executor bekommt lock_runner/apply_fn injiziert
 und der Identitäts-Gate (Dauer/Fingerprint/Stamp) wird an den Nahtstellen
 gepatcht. Deckt: Scanner (Schwelle, Format-Filter, Junk-Ausnahme,
 Sortierung), Batch-Planung (Größe, Behalten ausgenommen), Entscheidungen
-(persistieren über Rescan), Batch-Flow (replaced / kept-user / namesake /
+(persistieren über Rescan), Batch-Flow (fremde ID / kept-user / namesake /
 staged → partial → Wiederaufnahme / no-source / gone), Lock-Verweigerung
 (ingest-pending, kein Re-Download), MG-Ausfall (kein Track berührt),
-Gate-Einzellogik (Dauer ±5 s, Fingerprint-Schwelle, fehlende Alt-Datei)
+fehlende Referenz (native Gate-Tests in smoke_upgrade_identity.py)
 und bot_http-Aktionen (Validierung + Enqueue + Executor).
 """
 
@@ -18,6 +18,8 @@ import json
 import os
 import sys
 import tempfile
+import uuid
+import wave
 
 # Windows-Konsolen sind oft cp1252 — Emoji in den Summary-Zeilen dürfen
 # den Lauf nicht killen (dasselbe Reconfigure wie cli.main; die Suite
@@ -33,7 +35,6 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import musik.bot as B  # noqa: E402
 import musik.bot_http as BH  # noqa: E402
 import musik.paths as paths_mod  # noqa: E402
-import musik.state as state_mod  # noqa: E402
 import musik.trash as trash_mod  # noqa: E402
 import musik.upgrades as U  # noqa: E402
 
@@ -56,6 +57,8 @@ class It:
 
 
 class Lib:
+    directory = os.path.abspath("fixture-library")
+
     def __init__(self, items):
         self._items = items
 
@@ -103,13 +106,15 @@ class FakeMG:
         os.makedirs(folder, exist_ok=True)
         safe = "".join(c if c.isalnum() or c in " -_'&()!.+" else "_"
                        for c in result["title"])
-        path = os.path.join(folder, f"{safe}.m4a")
-        with open(path, "wb") as fh:
-            fh.write(b"\x00")
-        return "job-1"
+        name = f"{result['artist']} - {safe}.wav"
+        with wave.open(os.path.join(folder, name), "wb") as fh:
+            fh.setparams((1, 2, 8000, 0, "NONE", ""))
+            fh.writeframes(b"\0\0" * 8000)
+        self.job_path = f"/music/Singles/{result['artist']}/{name}"
+        return uuid.uuid4().hex
 
     def wait_for_job(self, job_id, timeout=None, progress=None):
-        return {"status": "completed"}
+        return {"status": "completed", "id": job_id, "file_path": self.job_path}
 
 
 def _patch_paths(sd, rd, inc):
@@ -118,7 +123,6 @@ def _patch_paths(sd, rd, inc):
     paths_mod.incoming_dir = lambda: inc
     U.state_dir = lambda: sd      # Modul-Bindung in upgrades.py
     U.reports_dir = lambda: rd
-    U._FMT_TIER = {}              # Tier-Cache zurücksetzen (lazy reload)
 
 
 def main() -> int:
@@ -130,8 +134,12 @@ def main() -> int:
             os.makedirs(d, exist_ok=True)
         _patch_paths(sd, rd, inc)
         trash_calls: list = []
-        trash_mod.trash_files = lambda files, reason, detail="": \
+
+        def fake_trash(files, reason, detail=""):
             trash_calls.append((tuple(files), reason))
+            return list(files)
+
+        trash_mod.trash_files = fake_trash
         gate_calls: list = []
         real_gate = U._gate_file   # Original sichern (Sektion 12 restauriert)
 
@@ -239,51 +247,22 @@ def main() -> int:
         assert "candidates" not in s, "Summary muss leicht bleiben"
         assert len(U.detail()["candidates"]) == 3
 
-        # -- 6) Batch-Flow mit Gate: replaced / kept-user / namesake /
+        # -- 6) Batch-Flow mit Gate: fremde ID / kept-user / namesake /
         #       staged → partial --------------------------------------------
         mg = FakeMG(inc)
-        ingests, scans, asis_runs = [], [], []
+        apply_runs = []
 
         def lock_ok(fn, patience=0.0):
             fn()
             return True
 
-        def fake_scan(root):
-            scans.append(root)
-            stx = U.load()
-            for u in state_mod.units(stx).values():
-                for f in (u.get("files") or []):
-                    if os.path.isfile(f):
-                        break
-            # Einheiten je bereitliegender Staging-Datei registrieren
-            for dirpath, _d, files in os.walk(
-                    os.path.join(inc, "musicgrabber", "Singles")):
-                audio = [os.path.join(dirpath, f) for f in files
-                         if f.endswith(".m4a")]
-                if audio:
-                    state_mod.put_unit(stx, {
-                        "path": dirpath, "status": "pending",
-                        "reason": "", "updated": 1.0, "files": audio,
-                        "singleton": True, "import_path": dirpath,
-                    })
-            state_mod.save(stx)
-
-        def fake_asis(unit_paths, progress=None):
-            asis_runs.append(list(unit_paths))
-            stx = state_mod.load()
-            for up in unit_paths:
-                u = state_mod.get_unit(stx, up)
-                if not u:
-                    continue
-                if "LoArt" in (u.get("path") or ""):
-                    for f in (u.get("files") or []):
-                        if os.path.isfile(f):
-                            os.remove(f)  # simuliert Import (Datei weg)
-                    u["status"] = "asis"
-            state_mod.save(stx)
-            return ["✅ fake import"], False
+        def fake_apply(unit_paths):
+            apply_runs.append(list(unit_paths))
+            for path in unit_paths:
+                os.remove(path)  # consumed without proof of the target row
 
         def fake_gate(path, cand):
+            assert cand["source_title"] == cand["title"]
             gate_calls.append(cand["id"])
             if cand["artist"] == "Dup":
                 return "namesake", "Test-Namensvetter"
@@ -291,28 +270,24 @@ def main() -> int:
 
         U._gate_file = fake_gate
 
-        def fake_ingest():
-            ingests.append(1)
-
         lines, failed = U.cmd_batch(
             bid, progress=lambda l, i, t: None, lock_runner=lock_ok,
-            mg_mod=mg, scan_fn=fake_scan, asis_fn=fake_asis,
-            ingest_fn=fake_ingest, lib=Lib([
+            mg_mod=mg, apply_fn=fake_apply,
+            lib=Lib([
                 It(100, "LoArt", "LoTitle", "FLAC", 900, 200.0)]))
         assert failed == 0, lines
         st = U.load()
         b = next(x for x in st["batches"] if x["id"] == bid)
         res = b["results"]
-        assert res["replaced"] == 1, res           # 1 → FLAC in der Fake-Lib
+        assert res["replaced"] == 0 and res["gone"] == 1, res  # foreign ID 100
         assert res["namesake"] == 1, res           # 8 → Gate verwirft
         assert res["kept_user"] == 1, res          # 7 → Behalten nach Planung
         assert res["staged"] == 0, res             # 8s Datei wurde getrasht,
         # 1s Datei vom Fake-Import entfernt → keine Reststände
         assert b["status"] == "done", b["status"]
-        assert any("Namensvetter" in l for l in lines), lines
+        assert any("in Quarantäne" in l for l in lines), lines
         assert gate_calls == [1, 8], gate_calls    # 7 wurde nie geladen
-        assert len(ingests) == 1 and len(scans) == 1, (ingests, scans)
-        assert len(asis_runs) == 1, asis_runs
+        assert len(apply_runs) == 1, apply_runs
         assert any(tr[1] == "upgrade-namesake" for tr in trash_calls), \
             trash_calls
         c1 = next(c for c in b["items"] if c["id"] == 1)
@@ -338,40 +313,36 @@ def main() -> int:
         # GoneArt liegen → partial; der zweite Lauf importiert nach
         # (keine neuen Downloads).
 
-        def fake_asis2(unit_paths, progress=None):
-            # asis_runs enthält bereits Sektion 6 — der ERSTE sec-8-Lauf
-            # ist der zweite Eintrag insgesamt.
-            first_run = len(asis_runs) < 2
-            asis_runs.append(list(unit_paths))
-            stx = state_mod.load()
-            for up in unit_paths:
-                u = state_mod.get_unit(stx, up)
-                if not u or (first_run and "GoneArt" in (u.get("path") or "")):
-                    continue
-                for f in (u.get("files") or []):
-                    if os.path.isfile(f):
-                        os.remove(f)
-                u["status"] = "asis"
-            state_mod.save(stx)
-            return ["✅ fake import"], False
+        def fake_apply2(unit_paths):
+            first_run = len(apply_runs) < 2
+            apply_runs.append(list(unit_paths))
+            for path in unit_paths:
+                if not first_run or "GoneArt" not in path:
+                    os.remove(path)
 
-        U._gate_file = lambda path, cand: ("ready", "")
+        def accept(path, cand):
+            gate_calls.append(cand["id"])
+            return "ready", ""
+
+        U._gate_file = accept
         lines, failed = U.cmd_batch(
             bid2, progress=lambda l, i, t: None, lock_runner=lock_ok,
-            mg_mod=mg2, scan_fn=fake_scan, asis_fn=fake_asis2,
-            ingest_fn=fake_ingest, lib=Lib([]))
+            mg_mod=mg2, apply_fn=fake_apply2,
+            lib=Lib([]))
         st = U.load()
         b2 = next(x for x in st["batches"] if x["id"] == bid2)
         assert b2["results"].get("staged") == 1, b2["results"]
         assert b2["status"] == "partial", b2["status"]
         n_queries_first = len(mg2.queries)
+        checked = len(gate_calls)
         assert n_queries_first >= 3, mg2.queries
 
         lines, failed = U.cmd_batch(
             bid2, progress=lambda l, i, t: None, lock_runner=lock_ok,
-            mg_mod=mg2, scan_fn=fake_scan, asis_fn=fake_asis2,
-            ingest_fn=fake_ingest, lib=Lib([]))
+            mg_mod=mg2, apply_fn=fake_apply2,
+            lib=Lib([]))
         assert len(mg2.queries) == n_queries_first, "kein Re-Download!"
+        assert gate_calls[checked:] == [20], "staged file must be verified again"
         st = U.load()
         b2 = next(x for x in st["batches"] if x["id"] == bid2)
         assert b2["status"] == "done", b2["status"]
@@ -406,7 +377,7 @@ def main() -> int:
         for error in ("HTTP 401", "HTTP 429", "timeout"):
             with patch.object(mg4, "search", side_effect=TimeoutError(error)) as search:
                 lines, failed = U.cmd_batch(bid4, lock_runner=lock_ok,
-                                            mg_mod=mg4, lib=Lib([]))
+                                            mg_mod=mg4, apply_fn=fake_apply, lib=Lib([]))
                 assert failed and error in str(lines), lines
                 assert search.call_count == 1
                 interrupted = next(b for b in U.load()["batches"] if b["id"] == bid4)
@@ -420,12 +391,12 @@ def main() -> int:
                     patch.object(mg4, "download", side_effect=["a", "b", "c"]) as start, \
                     patch.object(mg4, "wait_for_job", side_effect=exc):
                 lines, failed = U.cmd_batch(bid4, lock_runner=lock_ok,
-                                            mg_mod=mg4, lib=Lib([]))
+                                            mg_mod=mg4, apply_fn=fake_apply, lib=Lib([]))
                 assert failed and str(exc) in str(lines), lines
                 assert start.call_count == attempts
         lines, failed = U.cmd_batch(bid4, lock_runner=lock_ok, mg_mod=mg4,
-                                    scan_fn=fake_scan, asis_fn=fake_asis,
-                                    ingest_fn=fake_ingest, lib=Lib([]))
+                                    apply_fn=fake_apply,
+                                    lib=Lib([]))
         assert failed == 0, lines
         st = U.load()
         b4 = next(x for x in st["batches"] if x["id"] == bid4)
@@ -442,7 +413,7 @@ def main() -> int:
                 return False
 
         lines, failed = U.cmd_batch(bid5, lock_runner=lock_ok,
-                                    mg_mod=DownMG(inc))
+                                    mg_mod=DownMG(inc), lib=Lib([]))
         assert failed == 1, lines
         assert any("fehlgeschlagen" in l for l in lines), lines
         st = U.load()
@@ -451,40 +422,13 @@ def main() -> int:
         assert all(i.get("status") is None for i in b5["items"]), \
             "kein Track angefasst"
 
-        # -- 12) Gate-Einzellogik (Dauer, Fingerprint, fehlende Alt-Datei) ---
-        U._gate_file = real_gate  # Original zurücksichern
-        orig_gate = U._gate_file
-        U._audio_length = lambda p: 200.0 if "kurz" not in p else 190.0
-        U._fp_similarity = lambda a, b: 0.9 if b else None
-        U._stamp_tags = lambda p, c: None
-        os.makedirs(os.path.join(inc, "g"), exist_ok=True)
-        gp = os.path.join(inc, "g", "a.m4a")
-        open(gp, "wb").close()
-        oldp = os.path.join(inc, "g", "old.m4a")
-        open(oldp, "wb").close()
-        assert orig_gate(gp, {"length": 200.0, "path": oldp,
-                              "artist": "A", "title": "T",
-                              "album": "A"})[0] == "ready"
-        assert orig_gate(gp.replace("a.m4a", "kurz.m4a"),
-                         {"length": 200.0, "path": oldp, "artist": "A",
-                          "title": "T", "album": "A"})[0] == "namesake"
-        assert orig_gate(gp, {"length": 200.0, "path": oldp,
-                              "artist": "A", "title": "T",
-                              "album": "A"})[0] == "ready"  # fp 0.9
-        U._fp_similarity = lambda a, b: (0.3 if (b and os.path.isfile(b))
-                                         else None)
-        assert orig_gate(gp, {"length": 200.0, "path": oldp,
-                              "artist": "A", "title": "T",
-                              "album": "A"})[0] == "namesake"
-        # Alte Datei fehlt → fp aussetzbar, Dauer entscheidet
-        assert orig_gate(gp, {"length": 200.0, "path": oldp + "weg",
-                              "artist": "A", "title": "T",
-                              "album": "A"})[0] == "ready"
+        # -- 12) Real gate: no duration fallback on a missing reference.
+        # Native audio and the pyacoustid contract live in smoke_upgrade_identity.
+        U._gate_file = real_gate
+        assert U._gate_file(os.path.join(inc, "missing.m4a"),
+                            {"length": 200.0, "artist": "A", "title": "T"})[0] != "ready"
 
-        # -- 13) Token-Overlap (Fuzzy-Match-Regel) ---------------------------
-        assert U._token_overlap("Wonderwall (live at Knebworth Park)",
-                                "Wonderwall")
-        assert not U._token_overlap("Wonderwall", "Champagne Supernova")
+
 
     print("smoke_upgrades: alle Assertionen grün")
     return 0

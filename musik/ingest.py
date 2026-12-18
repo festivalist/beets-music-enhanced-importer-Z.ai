@@ -508,6 +508,15 @@ def _ingest_one(root: str, ids_before=None) -> list[dict]:
     from . import scan as scan_mod
     from .scan import collect_audio_tree
 
+    from .upgrades import delivery_marker
+    from .paths import incoming_path
+    from .guard import _is_under, _norm
+
+    marker = delivery_marker()
+    if os.path.lexists(marker):
+        singles = _norm(os.path.join(incoming_path(), "musicgrabber", "Singles"))
+        if _is_under(singles, _norm(root)) or _is_under(_norm(root), singles):
+            raise RuntimeError(f"Ungeklärte MG-Upgrade-Lieferung: {marker}")
     if not os.path.isdir(root) or not collect_audio_tree(root):
         print(f"ingest: staging empty — nothing to do ({root})")
         return []

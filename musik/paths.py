@@ -26,6 +26,16 @@ DEFAULT_REPORTS_DIR = os.path.join(PROJECT_DIR, "reports")
 _bootstrapped = False
 
 
+def sync_dir(folder):
+    """Make directory entry changes durable where directory fsync is supported."""
+    if os.name != "nt":
+        fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
 def bootstrap() -> None:
     global _bootstrapped
     if _bootstrapped:

@@ -36,6 +36,8 @@ jobs:
 
       - name: venv + deps
         run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends flac libchromaprint-tools
           python3 -m venv .venv
           .venv/bin/pip install -q -r requirements.txt
 

@@ -870,6 +870,49 @@ def rebuild(unit_paths: list[str]) -> list[dict]:
     return out
 
 
+def redirect_item(item_id, old, new, *, previous_id=None):
+    """Keep repeated positions and include already redirected lists on retry."""
+    import tempfile
+    from .state import norm_key
+    from .trash_journal import sync_dir
+
+    touched = []
+    for name in os.listdir(_playlists_state_dir()):
+        if not name.endswith(".json"):
+            continue
+        pl = _load_state(name[:-5])
+        if not pl:
+            raise ValueError(f"Unlesbarer Playlist-Stand: {name}")
+        changed = False
+        redirected = False
+        for track in pl["tracks"]:
+            if track.get("item_id") == item_id and norm_key(track.get("dest") or "") == norm_key(new):
+                redirected = True
+            if norm_key(track.get("dest") or "") != norm_key(old):
+                continue
+            if track.get("item_id") not in (None, previous_id or item_id):
+                raise ValueError(f"Widersprüchliche Playlist-ID: {name}")
+            track.update(dest=new, item_id=item_id)
+            changed = True
+        if changed or redirected:
+            path = pl.get("m3u")
+            if path:
+                with tempfile.TemporaryDirectory(dir=os.path.dirname(path)) as tmp:
+                    replacement = os.path.join(tmp, "playlist.m3u")
+                    write_m3u(pl, replacement)
+                    with open(replacement, "rb+") as stream:
+                        os.fsync(stream.fileno())
+                    os.replace(replacement, path)
+                    sync_dir(os.path.dirname(path))
+                pl["m3u"] = path
+            _save_state(pl)
+            with open(_state_path(pl), "rb+") as stream:
+                os.fsync(stream.fileno())
+            sync_dir(os.path.dirname(_state_path(pl)))
+            touched.append(pl)
+    return touched
+
+
 def repath() -> list[dict]:
     """Re-resolve playlist entries whose dest FILE vanished (Story 2.8):
     quality upgrades replace library files (singleton dedup 2.3/2.8,

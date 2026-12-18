@@ -561,7 +561,8 @@ def parse_playlist(pfile: str, root: str) -> tuple[list[str], list[str]]:
         target = os.path.normpath(
             os.path.join(base, line) if not os.path.isabs(line) else line
         )
-        if os.path.isfile(target) and is_audio(target):
+        if (os.path.isfile(target) and is_audio(target)
+                and not any(p.startswith(".upgrade-") for p in os.path.realpath(target).split(os.sep))):
             found.append(target)
         else:
             missing.append(line)

@@ -4,19 +4,20 @@ Scanner, Batch-Planer und Batch-Executor für Bibliotheks-Tracks unterhalb
 der Qualitätsschwelle. Report-first: der Scan schreibt NIE die Bibliothek —
 er listet Kandidaten, plant Batches und hält Nutzer-Entscheidungen
 (Behalten) fest. Der Batch-Executor beschafft neu (dieselbe MG-Suche wie
-Freitext-Bot-Anfragen, lossless-first, Cover-Guard) und überlässt die
-Entscheidung dem bestehenden Import: der 2.3/2.8-Dupe-Vergleich behält
-automatisch die bessere Kopie und archiviert den Verlierer nach _trash —
-schlechtere Neukopien können die Bibliothek also nicht verschlechtern.
+Freitext-Bot-Anfragen, lossless-first, Cover-Guard). Ein Qualitätsgewinn
+aktualisiert nur die zuvor geprüfte beets-ID. Albumzuordnung bleibt erhalten.
 
 Zuständigkeits-Trennung (wie überall): beets bleibt die einzige
-schreibende Instanz der Bibliothek; dieses Modul schreibt nur
-state/upgrades.json und reports/upgrade-report.md. Entscheidungen (Batch
+schreibende Instanz der Bibliothek. Der Batch reserviert neue Dateien im
+Staging und dokumentiert ihre Zuordnung in upgrades.json. Entscheidungen (Batch
 anstoßen, Track behalten) liegen beim Nutzer — im Import-Monitor.
 """
 
 import json
+import math
 import os
+from pathlib import Path
+import re
 import tempfile
 import time
 from collections import defaultdict
@@ -35,22 +36,7 @@ DEFAULTS = {
 LOSSY_FORMATS = {"MP3", "AAC", "MP4", "Opus", "Ogg", "OGG", "Vorbis",
                  "WMA", "MPC", "ASF"}
 
-_FMT_TIER: dict | None = None
 
-
-def _fmt_tier(fmt: str) -> int:
-    """Format-String → Qualitätstier (aus quality.FORMAT_TIER abgeleitet),
-    für den Reconcile-Vergleich neu vs. alt, ohne die (evtl. getrashte)
-    alte Datei lesen zu müssen. Lazy: quality zieht mutagen."""
-    global _FMT_TIER
-    if _FMT_TIER is None:
-        from .quality import FORMAT_TIER
-
-        _FMT_TIER = {ext[1:].upper(): tier
-                     for ext, tier in FORMAT_TIER.items()}
-        _FMT_TIER.setdefault("MP4", 3)
-        _FMT_TIER.setdefault("M4A", 3)
-    return _FMT_TIER.get((fmt or "").upper(), 0)
 
 
 def upgrades_config() -> dict:
@@ -95,6 +81,7 @@ def scan_candidates(lib=None, threshold_kbps: int | None = None):
         lib = engine.open_library()
     threshold_kbps = int(threshold_kbps
                          or upgrades_config()["threshold_kbps"])
+    from .track_upgrade import binding
     cands: list[dict] = []
     junk = 0
     for it in lib.items():
@@ -109,6 +96,7 @@ def scan_candidates(lib=None, threshold_kbps: int | None = None):
             continue
         cands.append({
             "id": int(it.id),
+            "target": binding(it),
             "artist": artist,
             "albumartist": (it.albumartist or "").strip(),
             "album": (it.album or "").strip(),
@@ -117,7 +105,7 @@ def scan_candidates(lib=None, threshold_kbps: int | None = None):
             "format": fmt,
             "kbps": kbps,
             "length": round(float(getattr(it, "length", 0) or 0), 1),
-            "path": os.fsdecode(it.path),
+            "path": os.path.join(os.fsdecode(lib.directory), os.fsdecode(it.path)),
         })
     cands.sort(key=lambda c: (c["kbps"], c["artist"].lower(),
                               c["album"].lower(), c["track"]))
@@ -164,6 +152,10 @@ def cmd_scan(lib=None, progress=None) -> tuple[list[str], int]:
     überleben den Rescan. Liefert (Summary-Zeilen, failed 0/1)."""
     cfg = upgrades_config()
     try:
+        from . import trash_journal as journal
+        if op := journal.pending(journal.switch_path()):
+            raise ValueError(f"Zuerst offenen Wechsel abschließen: {op['kind']} "
+                             f"{op.get('batch', '')}")
         cands, meta = scan_candidates(lib, cfg["threshold_kbps"])
     except Exception as e:
         return ([f"❌ Upgrade-Scan fehlgeschlagen: "
@@ -291,7 +283,7 @@ def cmd_decide(item_ids: list, decision) -> tuple[list[str], int]:
 # 2.3/2.8-Dupe-Gate (Singleton/Asis-Pfad) gar nicht erst fragen konnte.
 
 def cmd_batch(batch_id: str, progress=None, lock_runner=None,
-              mg_mod=None, scan_fn=None, asis_fn=None, ingest_fn=None,
+              mg_mod=None, apply_fn=None,
               lib=None) -> tuple[list[str], int]:
     """Einen Batch abarbeiten — alles unter dem ingest.lock:
     (1) je Kandidat MG-Suche + Download (best-3-Walk wie der Bot;
@@ -302,10 +294,8 @@ def cmd_batch(batch_id: str, progress=None, lock_runner=None,
     können; danach werden Artist/Title-Tags aus dem Kandidaten (= dem
     Bestands-Track) in die Datei geschrieben (KK-Lektion: MG schreibt
     teils Unknown/Quellen-Tags — die Identität gehört dem Bestand),
-    (3) je Datei ein eigenes Staging-Unterordner + asis-Import über den
-    Singleton-Pfad, wo der 2.3/2.8-Dupe-Vergleich qualitätsbasiert
-    ersetzt/archiviert, (4) cmd_ingest für Cleanup/Enrich/Plex,
-    (5) statusgetreue Auswertung. Reststände im Staging → Status
+    (3) ID-gebundener Wechsel für bestätigte Einzeldateien, inklusive Plex-Refresh,
+    (4) statusgetreue Auswertung. Reststände im Staging → Status
     „partial"; erneutes Anstoßen holt nur Import + Auswertung nach."""
     st = load()
     batch = next((b for b in st.get("batches", [])
@@ -330,8 +320,9 @@ def cmd_batch(batch_id: str, progress=None, lock_runner=None,
         from .bot import _run_exclusive as runner
 
     def body() -> None:
-        box.append(_batch_body(st, items, progress, mg_mod, scan_fn,
-                               asis_fn, ingest_fn, lib, lines))
+        if any(c.get("batch") != batch_id for c in items):
+            raise ValueError("Upgrade-Position gehört zu anderem Batch")
+        box.append(_batch_body(st, items, progress, mg_mod, apply_fn, lib, lines))
 
     try:
         locked = runner(body,
@@ -362,15 +353,30 @@ def cmd_batch(batch_id: str, progress=None, lock_runner=None,
     return lines, 0
 
 
-def _batch_body(st, items, progress, mg_mod, scan_fn, asis_fn, ingest_fn,
-                lib, lines) -> dict:
+def _batch_body(st, items, progress, mg_mod, apply_fn, lib, lines) -> dict:
     """Der eigentliche Batch-Ablauf — läuft UNTER dem ingest.lock."""
-    from . import scan as scan_mod
-    from . import state as state_mod
+    from . import track_upgrade
     from . import trash as trash_mod
     from .paths import incoming_dir
 
-    mg_staging = os.path.join(incoming_dir(), "musicgrabber")
+    from .trash_journal import digest, pending as pending_switch, switch_path
+
+    incoming = Path(incoming_dir()).resolve()
+    if lib is None:
+        from . import engine
+        lib = engine.open_library()
+    touched = {}
+    recovered = False
+    if apply_fn is None and (op := pending_switch(switch_path())):
+        c = next((i for i in items if i["id"] == op["item_id"]), None)
+        if op["kind"] != "upgrade" or not c or op["batch"] != c["batch"]:
+            raise ValueError(f"Offenen Wechsel zuerst abschließen: {op['kind']} "
+                             f"{op.get('batch', '')}")
+        for pl in track_upgrade.resume(lib, c, op, lambda: save(st)):
+            touched[pl.get("state_file") or pl["job_id"]] = pl
+        recovered = c.get("status") == "replaced"
+    used_jobs = {str(d["job_id"]) for batch in st["batches"] for item in batch["items"]
+                 if (d := item.get("delivery"))}
 
     # -- 1) Downloads --------------------------------------------------------
     if any(i.get("status") is None for i in items):
@@ -392,10 +398,11 @@ def _batch_body(st, items, progress, mg_mod, scan_fn, asis_fn, ingest_fn,
                 c["status"] = "kept-user"
         to_dl = [i for i in to_dl if i.get("status") is None]
         for idx, c in enumerate(to_dl, 1):
-            note = _acquire_one(c, mg_mod)
-            c["status"] = note["status"]
-            c["source"] = note.get("source", "")
-            c["quality"] = note.get("quality", "")
+            if apply_fn is None:
+                track_upgrade.target(lib, c)
+            note = _acquire_one(c, mg_mod, incoming, used_jobs)
+            c.update(note)
+            save(st)
             if progress:
                 progress(f"⬆️ {idx}/{len(to_dl)}: {c['artist']} - "
                          f"{c['title']} · {note['status']}"
@@ -409,339 +416,307 @@ def _batch_body(st, items, progress, mg_mod, scan_fn, asis_fn, ingest_fn,
                         if no_src else ""))
         save(st)
 
-    # -- 2) Identitäts-Gate + Tags aus dem Bestand + Einzelordner ------------
-    ready: list[str] = []
-    downloaded = [i for i in items if i.get("status") == "downloaded"]
-    claimed: set = set()
-    for idx, c in enumerate(downloaded, 1):
-        path = _find_staged_file(mg_staging, c, claimed)
-        if not path:
-            continue  # Datei schon weg (früherer Lauf) — Reconcile entscheidet
-        verdict, why = _gate_file(path, c)
+    # Each file is already private. Never search Singles again or let a
+    # previous ready flag stand in for proof after a restart.
+    ready = []
+    references = {}
+    pending = [i for i in items if i.get("status") in ("downloaded", "ready")]
+    claimed = set()
+    for idx, c in enumerate(pending, 1):
+        path = _owned_file(c, incoming, claimed)
+        if path is None:
+            continue  # already consumed, reconcile below
+        why = _title_conflict(c, path)
+        if not why and apply_fn is None:
+            track_upgrade.target(lib, c)
+            references[c["id"]] = digest(c["path"])
+        verdict, why = ("namesake", why) if why else _gate_file(path, c)
+        if verdict == "skip":
+            raise ValueError(why)
         if verdict != "ready":
-            try:
-                trash_mod.trash_files([path], "upgrade-namesake", why)
-            except Exception:
-                pass
+            if not trash_mod.trash_files([path], "upgrade-namesake", why):
+                raise OSError(f"Quarantäne nicht bestätigt: {path}")
             c["status"] = "namesake"
             c["namesake_reason"] = why
         else:
-            new_path = _isolate_file(path, c)
             c["status"] = "ready"
-            c["staged_path"] = new_path
-            ready.append(new_path)
-        if progress:
-            progress(f"🔍 {idx}/{len(downloaded)}: {c['artist']} - "
-                     f"{c['title']} · {verdict}"
-                     + (f" ({why})" if why else ""), idx, len(downloaded))
-    namesake = sum(1 for i in items if i.get("status") == "namesake")
-    if downloaded:
-        lines.append(f"🔍 Identitäts-Gate: {len(ready)} bereit, "
-                     f"{namesake} Namensvetter verworfen")
+            # Mutagen can rewrite the file on save. Bind the post-tag bytes.
+            c["delivery"]["sha256"] = digest(path)
+            ready.append(c)
         save(st)
+        if progress:
+            progress(f"🔍 {idx}/{len(pending)}: {c['artist']} - "
+                     f"{c['title']} · {verdict}"
+                     + (f" ({why})" if why else ""), idx, len(pending))
+    if pending:
+        rejected = sum(i.get("status") == "namesake" for i in items)
+        lines.append(f"🔍 Identitäts-Gate: {len(ready)} bereit, "
+                     f"{rejected} in Quarantäne")
 
-    # Wiederaufnahme: 'ready'-Items aus einem partial-Lauf, deren Datei
-    # noch liegt, gehören erneut in den Import-Stapel.
-    for c in items:
-        if c.get("status") == "ready" and c.get("staged_path") \
-                and os.path.isfile(c["staged_path"]) \
-                and c["staged_path"] not in ready:
-            ready.append(c["staged_path"])
-
-    # -- 3) Registrieren + asis-Import (Singleton-Pfad, 2.3/2.8-Gate) --------
     if ready:
-        if scan_fn is None:
-            scan_fn = scan_mod.cmd_scan
-        scan_fn(mg_staging)
-        st2 = state_mod.load()
-        ready_set = {os.path.normcase(p) for p in ready}
-        unit_paths = []
-        for u in state_mod.units(st2).values():
-            for f in (u.get("files") or []):
-                if os.path.normcase(f) in ready_set:
-                    unit_paths.append(u.get("path"))
-                    break
-        if unit_paths:
-            if asis_fn is None:
-                from . import asis as asis_mod
-                asis_fn = asis_mod.import_units
-            asis_fn(unit_paths)
-
-    # -- 4) Ingest (Cleanup/Enrich/Plex) — Lock ist bereits gehalten ---------
-    if ready:
-        if ingest_fn is None:
-            from . import ingest as ingest_mod
-            ingest_fn = ingest_mod.cmd_ingest
-        ingest_fn()
-
-    # -- 5) Auswertung -------------------------------------------------------
-    if lib is None:
-        from . import engine
-        lib = engine.open_library()
+        paths = [_owned_file(c, incoming, set()) for c in ready]
+        if not all(paths):
+            raise ValueError("Upgrade-Datei vor Import verschwunden")
+        if apply_fn is not None:
+            apply_fn(paths)
+        else:
+            owners = defaultdict(list)
+            for item in lib.items():
+                owners[Path(os.fsdecode(item.path)).resolve()].append(item.id)
+            for c, path in zip(ready, paths):
+                changed = track_upgrade.replace(lib, c, path, references[c["id"]], owners,
+                                                lambda: save(st))
+                save(st)
+                for pl in changed:
+                    touched[pl.get("state_file") or pl["job_id"]] = pl
+    if recovered or any(c["status"] == "replaced" for c in ready):
+        from . import plex, playlists
+        _, note = plex.refresh_library()
+        if note:
+            lines.append(note)
+        lines.extend(playlists.upload(list(touched.values())))
     return _reconcile(lib, items)
 
 
-def _acquire_one(cand: dict, mg_mod) -> dict:
-    """Ein Track über MG beschaffen: Suche → best-3-Walk (MGs Qualitäts-
-    gate lehnt Rank 1 manchmal ab, die nächste Quelle liefert oft).
-    Nur eine erfolgreiche Suche ohne Treffer ergibt no-source."""
-    from .musicgrabber import MGJobFailed, MGJobTimeout
+def _title_conflict(cand, path):
+    from .gapfill import tokens
+    from .scan import tag_of
+
+    title, artist = tokens(cand["title"]), tokens(cand["artist"])
+    names = (title, artist + title, title + artist)
+    for label in (cand.get("job_title"), tag_of(path, "title"), Path(path).stem):
+        if label and tokens(label) not in names:
+            return f"Abweichender Auftragstitel: {label}"
+    return ""
+
+
+def _owned_file(cand, incoming, claimed):
+    """Only reopen this item's own private receipt. Never guess a replacement."""
+    from .trash_journal import digest
+
+    delivery = cand.get("delivery") or {}
+    path = Path(cand.get("staged_path") or "")
+    job_id = delivery.get("job_id")
+    if (not job_id or job_id in claimed or path in claimed
+            or delivery.get("owner") != [cand.get("batch"), cand["id"]]
+            or delivery.get("source") != cand.get("source")
+            or delivery.get("path") != str(path)
+            or path.parent.parent != incoming
+            or not path.parent.name.startswith(".upgrade-")
+            or path.resolve() != path):
+        raise ValueError(f"Upgrade ohne eindeutigen Dateibezug: #{cand['id']}")
+    claimed.update((job_id, path))
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        if cand["status"] == "ready":
+            return None
+        raise
+    if digest(path) != delivery["sha256"]:
+        raise ValueError(f"Upgrade-Datei ausgetauscht: {path}")
+    return str(path)
+
+
+def delivery_marker():
+    return Path(state_dir()) / "upgrade-delivery.json"
+
+
+def _acquire_one(cand, mg_mod, incoming, used_jobs):
+    """Reserve the new file named by MG before requesting the next job."""
+    from . import musicgrabber as mg, scan
+    from .gapfill import tokens
+    from .trash_journal import digest
 
     query = f"{cand['artist']} - {cand['title']}"
     # Let cmd_batch record failures and leave this item open for a retry.
     token, results = mg_mod.search(query, limit=10)
     ranked = mg_mod.ranked_results(query, results)
-    for attempt, pick in enumerate(ranked[:3], 1):
-        job_id = mg_mod.download(pick, token)
+    artist, title = tokens(cand["artist"]), tokens(cand["title"])
+    matches = [r for r in ranked if artist and title and r.get("video_id")
+               and r.get("source") and tokens(r.get("artist") or "") == artist
+               and tokens(r.get("title") or "") == title]
+    singles = incoming / "musicgrabber" / "Singles"
+    for attempt, pick in enumerate(matches[:3], 1):
+        existing = set(map(Path, scan.collect_audio_tree(str(singles))))
+        # Until the final path is known even a timeout can leave an active
+        # download. Do not let a subsequent timer ingest such a delivery.
+        marker = delivery_marker()
+        request = {"batch": cand["batch"], "item": cand["id"],
+                   "source": pick["source"], "video_id": pick["video_id"]}
+        with marker.open("x", encoding="utf-8") as fh:
+            json.dump(request, fh)
+            fh.flush()
+            os.fsync(fh.fileno())
+            job_id = mg_mod.download(pick, token)
+            fh.seek(0)
+            json.dump(dict(request, job_id=job_id), fh)
+            fh.flush()
+            os.fsync(fh.fileno())
+        if not job_id or str(job_id) in used_jobs:
+            raise ValueError(f"MG-Auftrag fehlt oder bereits vergeben: {job_id}")
         try:
-            mg_mod.wait_for_job(job_id)
-        except MGJobTimeout:
+            job = mg_mod.wait_for_job(job_id)
+        except mg.MGJobTimeout:
             raise
-        except MGJobFailed:
-            if attempt == min(3, len(ranked)):
+        except mg.MGJobFailed:
+            if set(map(Path, scan.collect_audio_tree(str(singles)))) != existing:
+                raise
+            marker.unlink()
+            if attempt == min(3, len(matches)):
                 raise
             continue
-        return {"status": "downloaded",
-                "source": pick.get("source", ""),
-                "quality": pick.get("quality") or ""}
+        if job.get("status") != "completed":
+            raise ValueError(f"MG-Auftrag nicht abgeschlossen: {job_id}")
+        path = mg.reserve_file(job, job_id, existing, pick, "Singles", ".upgrade-", incoming)
+        if not path:
+            raise ValueError(f"Keine eindeutige neue MG-Datei für Auftrag {job_id}")
+        used_jobs.add(str(job_id))
+        delivery = {"owner": [cand["batch"], cand["id"]], "job_id": str(job_id),
+                    "source": pick["source"],
+                    "video_id": pick["video_id"], "file_path": job["file_path"],
+                    "path": path, "sha256": digest(path)}
+        marker.unlink()
+        return {"status": "downloaded", "delivery": delivery, "staged_path": path,
+                "source_title": pick["title"], "job_title": job.get("title"),
+                "source": pick["source"], "quality": pick.get("quality") or ""}
     return {"status": "no-source"}
 
 
 # -- Identitäts-Gate ---------------------------------------------------------
 
-def _audio_length(path: str) -> float:
+def _fp_similarity(path_new: str, path_old: str, *, seconds=0) -> float | None:
+    """pyacoustid decodes both (duration, compressed fingerprint) pairs."""
     from .scan import openable
 
     try:
-        import mutagen
-
-        m = mutagen.File(openable(path))
-        return float(getattr(m.info, "length", 0) or 0) if m else 0.0
-    except Exception:
-        return 0.0
-
-
-def _fp_similarity(path_new: str, path_old: str) -> float | None:
-    """Audio-Fingerprint-Ähnlichkeit (fpcalc + pyacoustid); None, wenn
-    nicht berechenbar (fpcalc fehlt, Datei unlesbar, alte Datei weg) —
-    der Gate fällt dann auf die Dauer-Prüfung zurück."""
-    if not os.path.isfile(path_old):
-        return None
-    try:
         import acoustid
-        from acoustid import chromaprint
 
-        fa, _ = acoustid.fingerprint_file(path_new)
-        fb, _ = acoustid.fingerprint_file(path_old)
-        da = chromaprint.decode_fingerprint(fa)
-        db = chromaprint.decode_fingerprint(fb)
-        return float(acoustid.compare_fingerprints(da, db))
+        # Do not let the 120 s default hide a different ending.
+        options = {"maxlength": math.ceil(seconds)} if seconds else {}
+        new = acoustid.fingerprint_file(openable(path_new), **options)
+        old = acoustid.fingerprint_file(openable(path_old), **options)
+        for duration, fingerprint in (new, old):
+            if not fingerprint or not math.isfinite(duration) or duration <= 0:
+                return None
+        if abs(new[0] - old[0]) > 5:
+            return None
+        score = float(acoustid.compare_fingerprints(new, old))
+        return score if 0 <= score <= 1 else None
     except Exception:
+        # Missing native library, invalid compressed data or decoder failure.
         return None
+
+
+_VERSION = re.compile(
+    r"\b(?:remix|mix|edit|live|acoustic|demo|instrumental|karaoke|extended|"
+    r"radio|unplugged|dub|sped up|slowed|nightcore|remaster(?:ed)?)\b", re.I)
+
+
+def _version_conflict(cand, audio, path):
+    """Check original labels before the library tags can overwrite them."""
+    def markers(text):
+        return set(_VERSION.findall((text or "").replace("_", " ").casefold()))
+
+    def normalized(text):
+        return " ".join(re.findall(r"[^\W_]+", text.casefold()))
+
+    expected = markers(cand["title"])
+    reference = normalized(cand["title"])
+    filename = os.path.splitext(os.path.basename(path))[0]
+    labels = [cand.get("source_title"), *audio.get("title", []), filename]
+    for label in labels:
+        found = markers(label)
+        if found and (found != expected or f" {reference} " not in f" {normalized(label)} "):
+            return label
+    if expected and not any(markers(label) == expected for label in labels):
+        return cand["title"]
+    return None
 
 
 def _gate_file(path: str, cand: dict) -> tuple[str, str]:
-    """Identitäts- und Qualitätsvorprüfung der Staging-Datei gegen den
-    Bestands-Kandidat. 'ready' = daruf importiert werden (Tags werden
-    aus dem Kandidaten gestempelt); 'namesake' = Verwerfen (Karaoke/
-    Tribute/Namensvetter — Befund 18.11.: Sunfly-Karaoke & Co. kamen
-    sonst über die reine Qualitätsbetrachtung in die Lib)."""
-    from .scan import is_audio
+    """Only verified audio with successfully persisted library tags is ready."""
+    import mutagen
+    from .scan import file_duration, is_audio, openable
 
     if not is_audio(path):
         return "skip", "keine Audiodatei"
-    dur = _audio_length(path)
-    want = float(cand.get("length") or 0)
-    if want and dur and abs(dur - want) > 5:
-        return "namesake", (f"Dauer {dur:.0f}s ≠ Bestand {want:.0f}s "
-                            "— Namensvetter")
-    sim = _fp_similarity(path, cand.get("path") or "")
-    if sim is not None and sim < 0.7:
+    old = cand.get("path")
+    if not old or not os.path.isabs(old) or not cand.get("artist") or not cand.get("title"):
+        return "namesake", "Bestandsreferenz fehlt"
+    try:
+        if os.path.samefile(openable(path), openable(old)):
+            return "skip", "Staging-Datei ist der Bestand"
+        want = float(cand.get("length") or 0)
+        reference = file_duration(old)
+        audio = mutagen.File(openable(path), easy=True)
+        duration = float(audio.info.length) if audio is not None else 0
+        lengths = (want, reference, duration)
+        if not all(n and math.isfinite(n) and n > 0 for n in lengths):
+            return "namesake", "Dauer nicht überprüfbar"
+        if max(lengths) - min(lengths) > 5:
+            return "namesake", f"Dauer {duration:.1f}s weicht vom Bestand ab"
+        conflict = _version_conflict(cand, audio, path)
+        if conflict:
+            return "namesake", f"Abweichende Version: {conflict}"
+    except Exception as exc:
+        return "namesake", f"Audiodatei oder Referenz nicht prüfbar: {exc}"
+
+    sim = _fp_similarity(path, old, seconds=max(lengths))
+    if sim is None:
+        return "namesake", "Fingerprint nicht überprüfbar"
+    if sim < 0.7:
         return "namesake", f"Fingerprint weicht ab ({sim:.2f})"
-    _stamp_tags(path, cand)
+    try:
+        _stamp_tags(path, cand)
+    except Exception as exc:
+        return "namesake", f"Tags nicht bestätigt: {exc}"
     return "ready", ""
 
 
 def _stamp_tags(path: str, cand: dict) -> None:
-    """Artist/Title/Album-Tags aus dem Kandidaten (= Bestands-Track) in
-    die Staging-Datei schreiben — die Identität gehört dem Bestand, nicht
-    der MG-Quelle (KK-Lektion: MG lieferte 'Unknown'-Artist-Tags)."""
-    try:
-        import mutagen
+    """Save and read back the identity, including compilation album artist."""
+    import mutagen
+    from .scan import openable
 
-        m = mutagen.File(path, easy=True)
-        if m is None:
-            return
-        m["artist"] = cand["artist"]
-        m["albumartist"] = cand["artist"]
-        m["title"] = cand["title"]
-        m["album"] = cand.get("album") or cand["title"]
-        m.save()
-    except Exception:
-        pass  # untagbare Container: die Datei bleibt, der Import
-        # entscheidet weiter unten dennoch über die Bestands-Paarung
+    tags = {"artist": cand["artist"], "title": cand["title"],
+            "albumartist": cand.get("albumartist") or cand["artist"],
+            "album": cand.get("album") or cand["title"]}
+    audio = mutagen.File(openable(path), easy=True)
+    for field, value in tags.items():
+        audio[field] = value
+    audio.save()
+    verified = mutagen.File(openable(path), easy=True)
+    for field, value in tags.items():
+        if verified.get(field) != [value]:
+            raise ValueError(f"{field} nach dem Schreiben abweichend")
 
 
-def _isolate_file(path: str, cand: dict) -> str:
-    """Datei in einen EINZIGEN Unterordner je Track verschieben — der
-    Scan klassifiziert 1-Datei-Ordner als Singleton ('loose'), womit der
-    asis-Import über choose_item läuft und das 2.3/2.8-Dupe-Gate zieht
-    (gemischte Mehr-Datei-Ordner würden als Album-Asis ohne Gate
-    importiert — genau die 18.11.-Lücke)."""
-    import re as _re
-    import shutil
-
-    def clean(s: str) -> str:
-        s = _re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", s or "").strip(" .")
-        return s[:80] or "Unbekannt"
-
-    folder = os.path.join(os.path.dirname(path), clean(cand["artist"]),
-                          f"{clean(cand['artist'])} - {clean(cand['title'])}")
-    os.makedirs(folder, exist_ok=True)
-    target = os.path.join(folder, os.path.basename(path))
-    if os.path.abspath(target) != os.path.abspath(path):
-        shutil.move(path, target)
-    return target
-
-
-def _find_staged_file(mg_staging: str, cand: dict, claimed: set) -> str:
-    """Neueste Staging-Audiodatei, die per Dateiname (Token gegen
-    Artist/Title/Album) zu diesem Kandidaten passt."""
-    from .scan import is_audio
-
-    want = _tokens(cand["title"]) | _tokens(cand.get("album") or "")
-    artoks = _tokens(cand["artist"])
-    best = None
-    best_mtime = 0.0
-    for dirpath, _dirnames, filenames in os.walk(mg_staging):
-        for name in filenames:
-            if not is_audio(name):
-                continue
-            p = os.path.join(dirpath, name)
-            if os.path.normcase(p) in claimed:
-                continue
-            ftoks = _tokens(os.path.splitext(name)[0])
-            if not ftoks:
-                continue
-            hit_title = len(ftoks & want) >= max(1, min(2, len(want) - 1))
-            hit_artist = bool(ftoks & artoks)
-            if not (hit_title or hit_artist):
-                continue
-            try:
-                mtime = os.stat(p).st_mtime
-            except OSError:
-                continue
-            if mtime > best_mtime:
-                best, best_mtime = p, mtime
-    if best:
-        claimed.add(os.path.normcase(best))
-    return best or ""
-
-
-def _tokens(text: str) -> set:
-    from .scan import norm_name
-
-    return set(norm_name(text or "").split())
-
-
-def _reconcile(lib, items: list[dict]) -> dict:
-    """Statusgetreue Auswertung je Kandidat: replaced (bessere Kopie in
-    der Lib), kept (Quelle nicht besser — Dupe-Gate hat die Neukopie
-    archiviert), namesake (Identitäts-Gate hat verworfen), staged (liegt
-    noch im Staging — KEIN 'kept'!), no_source, gone, kept-user.
-    Bewertet wird immer die BESTE Lib-Kopie des Paares (matches[0] war
-    bei Mehrfach-Kopien willkürlich — Befund b002: meldete 0 ersetzt bei
-    20 echten Upgrades). lib=None überspringt die Hydration."""
-    from .scan import norm_name
-
-    # pair -> [(length, item)] — exakte Paare O(1); der teure Fuzzy-Scan
-    # (34k × norm_name pro Kandidat ≈ Minuten auf dem ARM) läuft nur für
-    # Paare, die kein exaktes Match haben.
-    by_pair: dict = defaultdict(list)
-    if lib is not None:
-        for it in lib.items():
-            pair = (norm_name(getattr(it, "artist", "") or ""),
-                    norm_name(getattr(it, "title", "") or ""))
-            by_pair[pair].append((float(getattr(it, "length", 0) or 0), it))
-
-    counts = {"replaced": 0, "kept": 0, "namesake": 0, "staged": 0,
-              "no_source": 0, "gone": 0, "kept_user": 0}
-    dup_risk: list[str] = []
-    staged_names: list[str] = []
+def _reconcile(lib, items):
+    """Only the committed target can count as a replacement."""
+    counts = dict.fromkeys(("replaced", "kept", "namesake", "staged",
+                            "no_source", "gone", "kept_user"), 0)
+    counts.update(dup_risk=[], staged_names=[])
     for c in items:
-        status = c.get("status")
-        if status == "no-source":
-            counts["no_source"] += 1
-            continue
-        if status == "namesake":
-            counts["namesake"] += 1
-            continue
-        if status == "kept-user":
-            counts["kept_user"] += 1
-            continue
-        if status == "ready" and c.get("staged_path") \
-                and os.path.isfile(c["staged_path"]):
-            counts["staged"] += 1
-            staged_names.append(f"{c['artist']} - {c['title']}")
-            continue
-        if status not in ("downloaded", "ready"):
-            counts["kept"] += 1
-            continue
-        pair = (norm_name(c["artist"]), norm_name(c["title"]))
-        length = float(c.get("length") or 0)
-        matches = [(hlen, it) for hlen, it in by_pair.get(pair, [])
-                   if abs(hlen - length) <= 15]
-        if not matches:
-            # Fuzzy nur für paare ohne exakten Treffer (Retitle/feat-Credits)
-            for hp, rows in by_pair.items():
-                if hp == pair:
-                    continue
-                for hlen, it in rows:
-                    if abs(hlen - length) > 15:
-                        continue
-                    if (_token_overlap(c["title"], it.title)
-                            and _token_overlap(c["artist"], it.artist)):
-                        matches.append((hlen, it))
-        if not matches:
-            counts["gone"] += 1
-            continue
-        if len({getattr(it, "id", id(it)) for _hlen, it in matches}) > 1:
-            dup_risk.append(f"{c['artist']} - {c['title']} "
-                            f"({len(matches)} Kopien)")
-        best = max(matches, key=lambda m: _quality_tuple(m[1]))[1]
-        if _quality_tuple(best) > (_fmt_tier(c["format"]), c["kbps"]):
-            counts["replaced"] += 1
-        else:
-            counts["kept"] += 1
-    counts["dup_risk"] = dup_risk
-    counts["staged_names"] = staged_names
+        status = (c.get("status") or "gone").replace("-", "_")
+        if status == "replaced":
+            current = lib.get_item(c["id"])
+            if (not current or os.fsdecode(current.path) != c["replacement_path"]
+                    or not os.path.isfile(c["replacement_path"])):
+                status = "gone"
+        elif status in ("downloaded", "ready"):
+            status = "gone"
+            if os.path.isfile(c.get("staged_path") or ""):
+                status = "staged"
+                counts["staged_names"].append(f"{c['artist']} - {c['title']}")
+        counts[status] += 1
     return counts
-
-
-def _quality_tuple(item) -> tuple:
-    fmt = (getattr(item, "format", "") or "").upper()
-    kbps = int(getattr(item, "bitrate", 0) or 0) // 1000
-    return (_fmt_tier(fmt), kbps)
-
-
-def _token_overlap(a: str, b: str) -> bool:
-    """Jeder Token des kürzeren Strings steckt im anderen (Reihenfolge-
-    und Zusatz-Robustheit, z. B. feat-Credits nach dem MB-Retitle)."""
-    from .scan import norm_name
-
-    ta = set(norm_name(a or "").split())
-    tb = set(norm_name(b or "").split())
-    if not ta or not tb:
-        return False
-    small, big = (ta, tb) if len(ta) <= len(tb) else (tb, ta)
-    return small <= big
 
 
 def _results_line(batch_id: str, total: int, res: dict) -> str:
     parts = [f"{res.get('replaced', 0)} ersetzt",
              f"{res.get('kept', 0)} behalten (Quelle nicht besser)"]
     if res.get("namesake"):
-        parts.append(f"{res['namesake']} Namensvetter verworfen")
+        parts.append(f"{res['namesake']} in Quarantäne")
     if res.get("kept_user"):
         parts.append(f"{res['kept_user']} behalten (Nutzer)")
     parts.append(f"{res.get('no_source', 0)} ohne Quelle")
@@ -781,7 +756,11 @@ def save(state: dict) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump(state, fh, ensure_ascii=False)
+            fh.flush()
+            os.fsync(fh.fileno())
         os.replace(tmp, _file())
+        from .trash_journal import sync_dir
+        sync_dir(d)
     except BaseException:
         try:
             os.unlink(tmp)

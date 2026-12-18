@@ -11,7 +11,9 @@ to it on localhost.
 """
 
 import os
+from pathlib import Path, PurePosixPath
 import re
+import tempfile
 import time
 
 import requests
@@ -228,6 +230,34 @@ def wait_for_job(job_id, timeout: float | None = None,
                 f"job {job_id} not finished within "
                 f"{int(timeout or mg_config()['job_timeout'])}s (status: {status})")
         time.sleep(5)
+
+
+def reserve_file(job, job_id, existing, pick, section, prefix, incoming):
+    """Reserve only the completed job's new file, outside normal ingest."""
+    from . import scan
+
+    path = PurePosixPath(job.get("file_path") or "")
+    if (not job_id or str(job.get("id")) != str(job_id)
+            or job.get("file_deleted") in (1, "1")
+            or (job.get("video_id") and job["video_id"] != pick["video_id"])
+            or (job.get("source") and job["source"] != pick["source"])
+            or not path.is_relative_to(PurePosixPath("/music") / section)
+            or not scan.is_audio(str(path))
+            or any(p.startswith(".") for p in path.parts)
+            or "\\" in str(path) or ":" in str(path)):
+        return None
+    root = Path(incoming).resolve()
+    local = root / "musicgrabber" / path.relative_to("/music")
+    if local in existing or local.resolve() != local or not local.is_file():
+        return None
+    before = local.stat()
+    if before.st_nlink != 1:
+        return None
+    folder = Path(tempfile.mkdtemp(prefix=prefix, dir=root))
+    reserved = local.rename(folder / local.name)
+    if not os.path.samestat(before, reserved.stat()) or reserved.resolve() != reserved:
+        raise OSError(f"MG delivery changed during reservation: {reserved}")
+    return str(reserved)
 
 
 def resolve_release_group(release_group_mbid: str) -> dict:

@@ -9,7 +9,8 @@ what the owner asked to be rid of, inside the trash only, and keeps the
 audit trail: the manifest stays and gets a `purged` row per folder.
 """
 
-import contextlib
+from pathlib import Path
+from . import trash_journal as journal
 import csv
 import os
 import shutil
@@ -41,34 +42,71 @@ def _manifest_append(rows: list[list[str]]) -> None:
 
 
 def trash_files(files: list[str], reason: str, detail: str = "",
-                base_dir: str | None = None) -> list[str]:
-    """Move files into <trash>/<reason>/<stamp>-<n>/ and append the manifest."""
+                base_dir: str | None = None, *, expected=None) -> list[str]:
+    """Record each move before dispatch, then confirm it before the next."""
     if not files:
         return []
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    dest_root = os.path.join(base_dir or paths.trash_dir(), reason, stamp)
-    os.makedirs(dest_root, exist_ok=True)
-
+    if not reason or reason in (".", "..", PURGED) or Path(reason).name != reason:
+        raise ValueError(f"invalid trash reason: {reason}")
     moved = []
-    used = set()
-    for f in files:
-        if not os.path.isfile(f):
-            continue
-        base = os.path.basename(f)
-        target = os.path.join(dest_root, base)
-        i = 1
-        while target.lower() in used or os.path.exists(target):
-            stem, ext = os.path.splitext(base)
-            target = os.path.join(dest_root, f"{stem}-{i}{ext}")
-            i += 1
-        shutil.move(f, target)
-        used.add(target.lower())
-        moved.append((f, target))
+    with journal.locked():
+        if journal.recover_move():
+            raise OSError("unfinished purge: resume musik trash --empty first")
+        base = Path(base_dir or journal.root()).absolute()
+        folder = base / reason / time.strftime("%Y%m%d-%H%M%S")
+        for f in files:
+            source = Path(f).absolute()
+            if not journal.regular(source):
+                continue
+            for directory in (folder.parent, folder):
+                if directory.is_symlink() or getattr(directory, "is_junction", lambda: False)():
+                    raise OSError(f"redirected quarantine: {directory}")
+            folder.mkdir(parents=True, exist_ok=True)
+            journal.sync_dir(base)
+            journal.sync_dir(folder.parent)
+            target = folder / source.name
+            index = 1
+            while journal.regular(target):
+                target = folder / f"{source.stem}-{index}{source.suffix}"
+                index += 1
+            checksum = journal.digest(source)
+            if expected is not None and checksum != expected[f]["sha256"]:
+                raise OSError(f"file content changed before quarantine: {source}")
+            data = journal.prepare(reason, source, target, detail, sha256=checksum)
+            if expected is not None:
+                try:
+                    if journal.file_version(source) != expected[f]["version"]:
+                        raise OSError(f"file version changed before quarantine: {source}")
+                except OSError:
+                    journal.clear()  # no move was dispatched
+                    raise
+            shutil.move(str(source), str(target))
+            journal.finish_move(data)
+            moved.append(str(target))
+    return moved
 
-    if moved:
-        _manifest_append([[reason, orig, dest, detail] for orig, dest in moved])
 
-    return [dest for _orig, dest in moved]
+def archive_switch(data, path, checksum, reason="duplicate"):
+    """On retry require a receipt from this switch, never just a missing file."""
+    path = Path(path)
+    detail = f"{data['kind']} #{data['item_id']} switch={data['id']}"
+    with journal.locked():
+        if journal.pending(journal.switch_path()) != data or journal.recover_move():
+            raise OSError("unconfirmed replacement journal")
+        if not journal.regular(path):
+            with journal.manifest().open(encoding="utf-8-sig", newline="") as stream:
+                for _, why, source, target, note in csv.reader(stream, strict=True):
+                    if (why == reason and source == str(path)
+                            and note.startswith(detail + " | op=")
+                            and note.endswith(" sha256=" + checksum)
+                            and journal.digest(target) == checksum):
+                        return
+            raise OSError(f"missing replacement receipt: {path}")
+        if journal.digest(path) != checksum:
+            raise ValueError(f"replacement source changed: {path}")
+    moved = trash_files([str(path)], reason, detail)
+    if len(moved) != 1 or journal.regular(path) or journal.digest(moved[0]) != checksum:
+        raise OSError(f"replacement move not confirmed: {path}")
 
 
 def prune_empty_dirs(files: list[str], stop_at: str) -> None:

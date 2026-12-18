@@ -637,8 +637,8 @@ def _execute_upgrade_scan(job: dict, send) -> None:
 
 
 def _execute_upgrade_batch(job: dict, send) -> None:
-    """Upgrade-Batch ausführen: MG-Downloads je Track, EIN Ingest unter
-    dem ingest.lock (2.3/2.8-Dupe-Vergleich entscheidet), Reconcile.
+    """Upgrade-Batch ausführen: MG-Downloads und ID-gebundene Trackwechsel
+    unter dem ingest.lock, danach Auswertung.
     Progress geht in den Job-Record (Monitor-Poll) — Telegram-Zeilen nur
     gedrosselt und nur für Chat-Jobs."""
     from . import upgrades as upgrades_mod

@@ -475,15 +475,30 @@ Notes:
   browser (13.4 acceptance — the healed batch then shows **▶️
   Fortsetzen** and resumes without re-downloading fetched tracks;
   the monitor refreshes batch statuses via a signature check, since a
-  heal happens without a rescan). Each downloaded file passes
-  an **identity gate** before it may import: duration within ±5 s of the
-  held track and an audio-fingerprint comparison (fpcalc/pyacoustid)
-  against the OLD file — karaoke/tribute/namesake hits are trashed as
-  `upgrade-namesake` before importing. Artist/title tags are stamped
-  from the held library row (MG sources sometimes write `Unknown`
-  artists), then each file imports as a per-track singleton via as-is,
-  where the usual 2.3/2.8 duplicate comparison decides on quality alone:
-  the better copy stays, the loser moves to `_trash`. Files that cannot
+  heal happens without a rescan). Upgrades require a matching artist and
+  title and a completed MusicGrabber job naming a new file under
+  `/music/Singles`. musik moves it into a private `_incoming/.upgrade-*`
+  directory and checks the batch, track, job, path and SHA-256 on reuse.
+  Only individually verified files enter the import. Failed quarantine
+  leaves the file isolated. If delivery is uncertain, including a timeout,
+  `state/upgrade-delivery.json` blocks new upgrades and ingestion of roots
+  overlapping MusicGrabber Singles. Confirm the job has stopped and isolate
+  any unverified output before clearing the marker manually (Story 3.7).
+  Each new or resumed file must pass
+  the **identity check** before tagging. The library duration and both
+  files must agree within five seconds. Conflicting version labels
+  (remix, edit, live) block replacement even with a high fingerprint match.
+  pyacoustid must compare both recordings and score at least 0.70.
+  Windows needs a loadable `chromaprint.dll` or `libchromaprint.dll`
+  for comparison. The bundled `fpcalc.exe` alone cannot compare pairs.
+  Missing evidence or a failed tag write or readback sends the download
+  to `_trash/upgrade-namesake`. The manifest records the reason.
+  After verifying the tags, musik checks the planned beets ID, album,
+  position, recording identifiers and original audio again. A better
+  copy is written and verified before updating the same item. Playlist
+  entries retain their IDs and order, including repeated positions.
+  The old track goes to quarantine after the update. Plans made before
+  Story 3.6 lack this binding and need a new scan. Files that cannot
   be improved stay in place (`kept`). A successful
   search without usable results yields `no-source`. A failed search or
   download timeout leaves the batch in `error` for investigation. Leftovers
