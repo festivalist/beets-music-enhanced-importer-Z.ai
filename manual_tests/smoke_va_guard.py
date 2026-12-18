@@ -73,7 +73,7 @@ def fake_task(candidates, artist="Essential Albums",
               album="Essential 80's Black Funky"):
     return types.SimpleNamespace(
         rec=None, candidates=list(candidates), items=[],
-        cur_artist=artist, cur_album=album, paths=[b"x"],
+        source=types.SimpleNamespace(artist=artist, name=album), paths=[b"x"],
     )
 
 

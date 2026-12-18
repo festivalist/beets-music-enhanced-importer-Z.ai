@@ -163,6 +163,12 @@ class Decider:
 
     @staticmethod
     def _guessed(task) -> dict:
+        # Use the same tag consensus beets scored. Source.name is the
+        # album title for releases and the track title for singletons.
+        source = getattr(task, "source", None)
+        if source is not None:
+            return {"artist": source.artist or "", "album": source.name or ""}
+        # Older beets tasks expose the result directly after lookup.
         artist = getattr(task, "cur_artist", None)
         album = getattr(task, "cur_album", None)
         if not artist and getattr(task, "item", None) is not None:
@@ -310,7 +316,7 @@ class Decider:
             # near-complete track mapping enforced by _passes_all.
             return True, ""
 
-        cur = (getattr(task, "cur_artist", "") or "").strip()
+        cur = self._guessed(task)["artist"].strip()
         if cur:
             return self._artist_ok(cur, info)
 

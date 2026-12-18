@@ -126,6 +126,31 @@ musik-dev-prinzipien):**
       Fallback für eindeutig widersprüchliche Review-Units im Ingest
       (SCOPE-§5.3-Schutzfälle weiter ausgenommen)
 
+- [x] 4.6 **P0 Künstlerprüfung auf die beets-Quelle stützen**
+      Folge zu 4.5. `musik/session.py:165–178,297–346,363–378` liest `cur_artist`,
+      der Test `manual_tests/smoke_decider.py:47` setzt ihn selbst. beets 2.14.1
+      liefert `task.source.artist` (`importer/tasks.py:259–261,559–567`). Reale
+      ImportTasks mit Tags Alpha/Home, Ordner und Kandidat Zebra/Home und gleichen
+      Titeln ergaben bei 4/12/24 Tracks dreimal Apply. Mit übergebenem Alpha dreimal
+      Skip.
+      **Abnahme** Quellkünstler und Album über den tatsächlich unterstützten Vertrag
+      lesen. Echte Tasks mit simuliertem Katalog, Distanzgrenze 0,25 und obigem
+      Konflikt dürfen nie automatisch umtaggen. Eindeutige Übereinstimmung, VA und
+      fehlende Tags als Kontrollen.
+      **Umsetzung** `Decider.decide_album` mit echter beets-Quelle prüfen. Die 4, 12
+      und 24 Titel dauern jeweils 180 s. Nur die Suche simulieren, kein künstliches
+      `cur_artist` setzen.
+      **Codex** GPT-6.2 Astra · `high` · Test `smoke_decider.py`
+      **17.12.2026** Künstler und Album kommen aus `task.source.artist`
+      und `task.source.name`. Der Ordner dient bei fehlendem Künstler als
+      Ersatz. `smoke_decider_source.py` nutzt 180-s-FLACs, echte ImportTasks
+      und den beets-Abgleich mit simuliertem Katalog. Alpha gegen Zebra
+      wechselte bei 4/12/24 Titeln von Apply zu Review (Distanzen 0,1714,
+      0,0800 und 0,0444). Kontrollen für eindeutige Treffer, VA, fehlende
+      Tags, abweichenden Albumtitel und eigene Tags bestanden.
+      Windows im isolierten Arbeitsstand 51/51 Smokes (139,3 s),
+      Debian-VM 3/3 (Decider, beets-Quelle, VA). Kein Live-Lauf.
+
 ## EPIC 1 — MusicGrabber auf dem Pi (Beschaffungs-Engine Nr. 2)
 
 - [x] 1.1 Deployment Pi/Docker — **ausgeführt 2026-10-08 per SSH**:

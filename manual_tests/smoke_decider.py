@@ -44,7 +44,7 @@ def fake_match(artist, album, id_, distance_pen=0.30):
 def fake_task(candidates, artist="Some Artist", album="Some Album"):
     return types.SimpleNamespace(
         rec=None, candidates=list(candidates), items=[],
-        cur_artist=artist, cur_album=album, paths=[b"x"],
+        source=types.SimpleNamespace(artist=artist, name=album), paths=[b"x"],
     )
 
 

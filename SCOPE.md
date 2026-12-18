@@ -350,3 +350,8 @@ Servers erschöpfte. Ergebnis: Filmbestand mit unveränderten IDs, 241
 Junk-Einträge aus der Plex-Bibliothek entfernt (Dateien unberührt)
 — Zahlen s. ToDo 14.8. Einzelfall mit Freigabe, keine Regel: `musik`
 schreibt weiterhin nie in die Plex-Konfiguration (14.7).*
+
+*Scope change 2026-12-17 (Story 4.6). Die automatische Albumentscheidung
+prüft den Künstler gegen dieselbe Tag-Auswertung wie die beets-Suche.
+Eine passende Ordnerangabe darf einen Künstlerkonflikt nicht überstimmen.
+Die gesonderte Prüfung für Kompilationen bleibt bestehen.*

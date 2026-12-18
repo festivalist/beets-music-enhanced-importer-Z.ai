@@ -484,6 +484,12 @@ Notes:
 
 ## How decisions are made
 
+For albums, musik reads the artist and album title from the same file
+tags that beets used to score candidates (`task.source.artist` and
+`task.source.name` in beets 2.14). A matching folder name and a low
+distance cannot override a conflicting artist. The folder can supply
+missing information. Compilations keep their separate credit rules.
+
 Identification runs as a **priority chain** — the first tier that accepts a
 unit wins:
 

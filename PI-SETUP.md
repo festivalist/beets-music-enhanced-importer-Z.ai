@@ -752,6 +752,12 @@ Nach kurzer Zeit muss das Album in **Plexamp** auftauchen.
 | Monats-Check | `.venv/bin/python musik.py doctor --quick` |
 | Download-Logs | `~/musik/reports/fetch/<job>.log` / `.errors` |
 
+**Künstlerprüfung beim Albumimport (4.6).** musik übernimmt Künstler
+und Albumtitel aus der beets-Quelle der eingelesenen Dateien. Bei einem
+widersprüchlichen Künstler reichen ein passender Ordnername und eine
+Distanz unter 0,25 nicht für automatisches Umtaggen. Fehlt der Künstler,
+kann der Ordner als Hinweis dienen. Die VA-Regeln gelten weiterhin.
+
 **Playlist-Links importieren auf eigene Tags (asis):** Eine Playlist ist
 kein Album für MusicBrainz — die Kette entscheidet Fetch-Einheiten deshalb
 direkt auf den Download-Tags (Streaming-Katalog-Tags sind pro Track
