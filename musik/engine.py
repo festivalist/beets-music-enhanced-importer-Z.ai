@@ -34,6 +34,11 @@ def setup_beets() -> None:
 
     netrec.install()
     beets_plugins.load_plugins()
+    # Non-autotag sessions bypass import_task_choice. For regular imports
+    # wait for the decision so matching still sees the unmodified source.
+    years = beets_plugins.BeetsPlugin("musik_asis_year")
+    years.register_listener("import_task_created", fill_empty_original_years)
+    years.register_listener("import_task_choice", fill_empty_original_years)
     _BEETS_READY = True
 
 
@@ -52,22 +57,18 @@ def open_library():
     )
 
 
-def fill_empty_original_years(lib) -> int:
-    """As-is imports have no MB data: derive original_year from year so
-    the `$original_year` path templates work. Only fills empty fields.
-    (Story 6.3: eine Quelle statt baugleicher Loops in engine und asis.)"""
-    fixed = 0
-    for album in lib.albums():
-        if not album.original_year and album.year:
-            album.original_year = album.year
-            album.store()
-            fixed += 1
-    for item in lib.items():
-        if not item.original_year and item.year:
+def fill_empty_original_years(session, task) -> None:
+    """Set the fallback only on incoming as-is items, before beets adds
+    their rows and computes destinations. Never scan or move held items."""
+    from beets.importer.actions import Action
+
+    if not isinstance(session, MusikSession):
+        return
+    if session.config["autotag"] and task.choice_flag != Action.ASIS:
+        return
+    for item in task.items:
+        if not item.id and not item.original_year and item.year:
             item.original_year = item.year
-            item.store()
-            fixed += 1
-    return fixed
 
 
 def first_mbid(value: str) -> str:
@@ -370,48 +371,6 @@ def merge_result(unit: dict, outcome: dict) -> None:
         unit["reason"] = r.get("reason", "")
 
 
-def _rehome_after_asis(lib) -> None:
-    """Tier-3 asis items have no MusicBrainz original_year; the album
-    path template uses it. Fill empty original_year fields from year and
-    move affected items to their now-correct destinations."""
-    from beets.util import MoveOperation
-
-    fixed = fill_empty_original_years(lib)
-    if not fixed:
-        return
-
-    touched: list[str] = []
-    moved = 0
-    for album in lib.albums():
-        items = list(album.items())
-        stale = [
-            it for it in items
-            if os.path.normcase(it.path) != os.path.normcase(it.destination())
-        ]
-        if not stale:
-            continue
-        old_dirs = {os.path.dirname(os.fsdecode(it.path)) for it in items}
-        for it in items:
-            it.move(MoveOperation.MOVE)
-            moved += 1
-        album.store()
-        art = album.artpath
-        if art and os.path.isfile(os.fsdecode(art)):
-            art_str = os.fsdecode(art)
-            new_dir = os.path.dirname(os.fsdecode(items[0].path))
-            if os.path.dirname(art_str) != new_dir:
-                target = os.path.join(new_dir, os.path.basename(art_str))
-                try:
-                    os.replace(art_str, target)
-                    album.artpath = os.fsencode(target)
-                    album.store()
-                except OSError:
-                    pass
-        touched.extend(old_dirs)
-    trash_mod.prune_empty_dirs(touched, os.fsdecode(lib.directory))
-    print(f"asis re-home: filled original_year on {fixed} entr(ies), moved {moved} item(s)")
-
-
 def _select(state: dict, statuses: list[str] | None, limit: int | None,
             only: str | None, excludes: list[str] | None = None) -> list[dict]:
     excl = [state_mod.norm_key(e) for e in (excludes or []) if e]
@@ -565,10 +524,8 @@ def cmd_import(dry_run: bool = False, statuses: list[str] | None = None,
     # Retry rounds for units whose lookups failed (rate limit / network).
     if not dry_run and rounds > 0:
         for attempt in range(1, rounds + 1):
-            pending = [
-                u for u in state_mod.units(st).values()
-                if u.get("status") == "network"
-            ]
+            # Keep the original limit, root, exclusions and status selection.
+            pending = [u for u in selected if u.get("status") == "network"]
             if not pending:
                 break
             print(f"retry round {attempt}/{rounds}: {len(pending)} network-deferred units, cooling down {cooldown:.0f}s")
@@ -592,8 +549,6 @@ def cmd_import(dry_run: bool = False, statuses: list[str] | None = None,
     if dry_run:
         report_mod.write_dryrun_report(st)
     else:
-        if any(u.get("status") == "asis" for u in state_mod.units(st).values()):
-            _rehome_after_asis(lib)
         review_mod.write_review_csv(st)
         review_mod.write_unidentified_csv(st)
         report_mod.write_import_report(st)

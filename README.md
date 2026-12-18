@@ -346,6 +346,13 @@ use a track-count heuristic — 1 track = single, 2–6 = EP, more = album;
 one-file live sets count as `mix`.) The same table is written to
 `reports\session-report.md`, including the names of anything still undecided.
 
+Automatic retries stay within the initial import selection, including
+`--unit`, `--exclude`, `--status` and `--limit`. Use `musik.bat retry` to
+retry all eligible network failures. Add `--include-unmatched` to include
+unsuccessful searches. For as-is imports, musik fills missing
+`original_year` from the incoming track's `year` before beets chooses
+its destination. Existing library entries keep their tags and paths.
+
 Command line equivalent:
 
 ```bat
