@@ -484,7 +484,9 @@ Notes:
   artists), then each file imports as a per-track singleton via as-is,
   where the usual 2.3/2.8 duplicate comparison decides on quality alone:
   the better copy stays, the loser moves to `_trash`. Files that cannot
-  reach a source are documented results (`no-source` / `kept`); leftovers
+  be improved stay in place (`kept`). A successful
+  search without usable results yields `no-source`. A failed search or
+  download timeout leaves the batch in `error` for investigation. Leftovers
   in staging mark the batch `partial` and re-triggering resumes without
   re-downloading. A "Behalten" click removes a track from the batches
   (decisions survive rescans). Dated scope basis: SCOPE.md 2026-11-18.
@@ -542,9 +544,13 @@ unit wins:
    middle-band candidates (distance 0.25–0.35, where MusicBrainz might
    still know the release), untagged files.
 
-A lookup that *failed* (rate limit, network) never reaches tiers 3/4 as a
-"no match" — failed units are deferred and retried automatically within
-the run. The folder-name year (e.g. `0701. Slint - Spiderland (1991)`)
+If a metadata source reports a failure (including HTTP 401, 429 or a
+timeout), a verified match from another source can still win. Otherwise
+the unit stays `network` after the configured `retry_rounds`. Fetch and
+ingest skip automatic as-is and VA processing for these units. Use
+`musik retry` after recovery or explicitly choose `musik asis --unit PATH`
+to accept complete tags. A successful empty lookup still allows tier 3.
+The folder-name year (e.g. `0701. Slint - Spiderland (1991)`)
 vetoes candidates that look like a *different recording* (live/broadcast/
 demo-style tokens) or drop part of the album title.
 

@@ -899,7 +899,7 @@ def _import_job(job: FetchJob) -> list[tuple[str, str]]:
     print("import: running import (musicbrainz chain)")
     engine.cmd_import(only=root)
     print("import: asis fallback for review/unmatched units")
-    asis_mod.cmd_asis(only=root)
+    asis_mod.cmd_asis(only=root, automatic=True)
     # beets already removes emptied source dirs after the move; cleanup
     # only has work left when files remained (corrupt leftovers, .nfo junk).
     if os.path.isdir(root):

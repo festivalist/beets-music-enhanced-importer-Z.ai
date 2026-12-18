@@ -13,6 +13,9 @@ job metadata and playlist tracks span releases by design.
 import os
 import sys
 import tempfile
+import logging
+from types import SimpleNamespace
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -127,4 +130,70 @@ u = make_unit("unknown-artist", [
 assert decide(u) is None
 print("7) unknown artist -> stays review OK (Story 10.3)")
 
+# 4.8: use the real beets exception handler, including its log formatting.
+from beets.metadata_plugins import maybe_handle_plugin_error
+from musik import asis, cleanup, engine, fetch, ingest, playlists, state
+from musik.session import MusikSession
+
+unit = make_unit("new-release", [
+    ("01.mp3", {"albumartist": "Anas", "artist": "Anas",
+                "album": "Today", "title": "New Song"}),
+], {"artist": "Anas", "album": "Today"})
+rec = NetworkErrorRecorder()
+dec = Decider(rec, 0.25, unit=unit)
+empty = SimpleNamespace(candidates=[])
+assert dec.decide_album(empty)[0] == "apply-asis"
+rec.install()
+try:
+    for source in ("Discogs", "MusicBrainz"):
+        for error in ("timeout", "HTTP 401", "HTTP 429"):
+            rec.clear()
+            with maybe_handle_plugin_error(SimpleNamespace(data_source=source), "candidates"):
+                raise TimeoutError(error)
+            for decide_task in (dec.decide_album, dec.decide_item):
+                action, result = decide_task(empty)
+                assert (action, result["status"]) == ("skip", "network"), result
+                assert source in result["reason"] and error in result["reason"]
+            assert dec._tier3_check() is None
+    candidate = SimpleNamespace(info=SimpleNamespace(data_source="Discogs"), distance=0.01)
+    task = SimpleNamespace(candidates=[candidate])
+    with patch.object(dec, "_passes_all", return_value=False), \
+            patch.object(dec, "_va_like", return_value=True), \
+            patch.object(dec, "_va_assess", side_effect=AssertionError("premature VA")):
+        assert dec.decide_album(task)[1]["status"] == "network"
+    with patch.object(dec, "_passes_all", return_value=True):
+        assert dec.decide_album(task)[1]["status"] == "auto"
+    rec.clear()
+    assert dec.decide_album(empty)[0] == "apply-asis"
+finally:
+    logging.getLogger("beets").removeHandler(rec)
+
+unit.update(status="network", import_path=unit["path"])
+with patch.object(state, "load", return_value={"units": {unit["path"]: unit}}), \
+        patch.object(state, "save"), patch.object(engine, "setup_beets"), \
+        patch.object(engine, "restrict_sources"), patch.object(engine, "open_library"), \
+        patch.object(engine, "trash_unreadable"), patch.object(MusikSession, "run") as run:
+    # Stop at cleanup, immediately after each real automatic as-is call.
+    from contextlib import ExitStack
+    with ExitStack() as stack:
+        for module, name in ((scan_mod, "cmd_scan"), (engine, "cmd_import"),
+                             (fetch, "prepare_units"), (playlists, "prepare"),
+                             (playlists, "snapshot_ids"), (ingest, "_activity"),
+                             (ingest, "_mg_playlist_plans"), (ingest, "_fetch_playlist_plans"),
+                             (cleanup, "source_boundaries")):
+            stack.enter_context(patch.object(module, name, return_value=[], create=True))
+        stack.enter_context(patch.object(cleanup, "cmd_cleanup", side_effect=StopIteration))
+        job = SimpleNamespace(job_dir=unit["path"], query="")
+        for operation, arg in ((fetch._import_job, job), (ingest._ingest_one, unit["path"])):
+            try:
+                operation(arg)
+            except StopIteration:
+                pass
+            else:
+                raise AssertionError("did not reach cleanup")
+            assert unit["status"] == "network"
+            run.assert_not_called()
+    asis.cmd_asis(only=unit["path"])
+    run.assert_called_once()
+    assert unit["status"] == "asis", unit
 print("smoke_tier3: all assertions passed")

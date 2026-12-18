@@ -137,6 +137,16 @@ musik-dev-prinzipien):**
       unverändert. Alle 45 Smoke-Tests auf Basis von `38426d3` mit Story
       4.7 unter Windows bestanden. Linux/Pi offen.
 
+- [x] 4.8 **P1 Ausfälle von leeren Suchergebnissen unterscheiden**
+      **18.12.2026 unter Windows geprüft.** Ohne verlässlichen Treffer
+      bleiben Quellenfehler nach den Wiederholungen auf `network`.
+      Fetch und Ingest lassen diese Units liegen. Geprüfte Zweitquelle,
+      echte Leersuche bei 0-day und explizites As-is bleiben möglich.
+      MusicGrabber-Suchfehler lassen den Upgrade-Batch offen. Nach einem
+      Job-Timeout startet der Lauf keinen weiteren Download.
+      45/45 Smoke-Tests auf Basis von 4.7 bestanden, zusätzlich erweiterte
+      Upgrade-Tests grün. Linux/Pi offen.
+
 ## EPIC 1 — MusicGrabber auf dem Pi (Beschaffungs-Engine Nr. 2)
 
 - [x] 1.1 Deployment Pi/Docker — **ausgeführt 2026-10-08 per SSH**:

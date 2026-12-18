@@ -327,7 +327,7 @@ def _folder_repair_enabled() -> bool:
 
 
 def cmd_asis(only: str | None = None, dry_run: bool = False,
-             include_pending: bool = False) -> int:
+             include_pending: bool = False, *, automatic: bool = False) -> int:
     from . import state as state_mod
     from . import trash as trash_mod
     from .engine import open_library, restrict_sources, setup_beets
@@ -340,7 +340,9 @@ def cmd_asis(only: str | None = None, dry_run: bool = False,
     setup_beets()
     st = state_mod.load()
     want = state_mod.norm_key(only) if only else None
-    statuses = ("review", "unmatched", "network")
+    statuses = ("review", "unmatched")
+    if not automatic:
+        statuses += ("network",)
     if include_pending:
         statuses += ("pending",)
 
@@ -460,7 +462,8 @@ def cmd_asis(only: str | None = None, dry_run: bool = False,
             rnote = repaired.get(unit["path"])
             state_mod.set_status(
                 unit, "asis",
-                "imported as-is (user-invoked, tags complete)"
+                ("imported as-is (automatic, tags complete)" if automatic else
+                 "imported as-is (user-invoked, tags complete)")
                 + (f"; {rnote}" if rnote else ""))
             state_mod.save(st)
             done += 1

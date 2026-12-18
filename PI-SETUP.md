@@ -673,6 +673,14 @@ Netzwerkfehler. Bei As-is ergänzt musik ein fehlendes Originaljahr aus
 dem Jahr des eingehenden Tracks vor der Pfadberechnung. Ältere Alben
 werden dabei nicht nachträglich verschoben.
 
+Bei Quellenfehlern (HTTP 401, 429 oder Timeout) kann ein geprüfter Treffer
+einer anderen Quelle gewinnen. Ohne solchen Treffer bleibt der Status nach
+`retry_rounds` auf `network`. Ingest und Fetch überspringen dann auch bei
+vollständigen Tags den automatischen As-is-Import und die VA-Auswertung.
+Nach Behebung mit `musik retry` erneut suchen oder mit `musik asis --unit PFAD`
+bewusst die eigenen Tags übernehmen. Bei MusicGrabber-Upgrades den Batch
+mit Status `error` prüfen und vor dem Neustart klären, ob der Auftrag noch läuft.
+
 **5. Aufräumen, Gesundcheck, verifizieren:**
 
 ```bash

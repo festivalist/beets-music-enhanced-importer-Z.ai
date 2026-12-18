@@ -484,19 +484,22 @@ def _batch_body(st, items, progress, mg_mod, scan_fn, asis_fn, ingest_fn,
 def _acquire_one(cand: dict, mg_mod) -> dict:
     """Ein Track über MG beschaffen: Suche → best-3-Walk (MGs Qualitäts-
     gate lehnt Rank 1 manchmal ab, die nächste Quelle liefert oft).
-    Kein brauchbarer Download = Status no-source (dokumentiertes
-    Ergebnis), kein Fehler."""
+    Nur eine erfolgreiche Suche ohne Treffer ergibt no-source."""
+    from .musicgrabber import MGJobFailed, MGJobTimeout
+
     query = f"{cand['artist']} - {cand['title']}"
-    try:
-        token, results = mg_mod.search(query, limit=10)
-        ranked = mg_mod.ranked_results(query, results)
-    except Exception:
-        return {"status": "no-source"}
-    for pick in ranked[:3]:
+    # Let cmd_batch record failures and leave this item open for a retry.
+    token, results = mg_mod.search(query, limit=10)
+    ranked = mg_mod.ranked_results(query, results)
+    for attempt, pick in enumerate(ranked[:3], 1):
+        job_id = mg_mod.download(pick, token)
         try:
-            job_id = mg_mod.download(pick, token)
             mg_mod.wait_for_job(job_id)
-        except Exception:
+        except MGJobTimeout:
+            raise
+        except MGJobFailed:
+            if attempt == min(3, len(ranked)):
+                raise
             continue
         return {"status": "downloaded",
                 "source": pick.get("source", ""),

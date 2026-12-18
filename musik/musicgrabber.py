@@ -40,7 +40,11 @@ class MGNoResults(Exception):
 
 
 class MGJobFailed(Exception):
-    """Download job failed or did not finish in time."""
+    """Download job failed."""
+
+
+class MGJobTimeout(MGJobFailed):
+    """Job may still be active."""
 
 
 def mg_config() -> dict:
@@ -220,7 +224,7 @@ def wait_for_job(job_id, timeout: float | None = None,
         if status in ("failed", "error", "cancelled", "canceled"):
             raise MGJobFailed((job.get("error") or status)[:200])
         if time.monotonic() >= deadline:
-            raise MGJobFailed(
+            raise MGJobTimeout(
                 f"job {job_id} not finished within "
                 f"{int(timeout or mg_config()['job_timeout'])}s (status: {status})")
         time.sleep(5)

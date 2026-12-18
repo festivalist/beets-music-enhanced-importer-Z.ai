@@ -82,14 +82,6 @@ class NetworkErrorRecorder(logging.Handler):
         with self._lock:
             return list(self.errors)
 
-    @staticmethod
-    def errors_from(errors: list[tuple[str, str]], source_part: str) -> list[str]:
-        return [
-            msg
-            for src, msg in errors
-            if source_part.lower() in src.lower()
-        ]
-
 
 def candidate_preview(match, max_len: int = 80) -> dict:
     info = match.info
@@ -143,23 +135,24 @@ class Decider:
 
     def _classify_empty(self) -> tuple[str, str]:
         errors = self.netrec.snapshot()
-        mb_errors = NetworkErrorRecorder.errors_from(errors, "musicbrainz")
-        if mb_errors:
-            msg = mb_errors[0]
-            if len(msg) > 300:
-                msg = msg[:300] + "..."
-            return "network", f"MusicBrainz lookup failed: {msg}"
-        bp_errors = NetworkErrorRecorder.errors_from(errors, "beatport")
-        if bp_errors:
-            msg = bp_errors[0]
-            if len(msg) > 300:
-                msg = msg[:300] + "..."
-            return "network", f"Beatport lookup failed: {msg}"
-        other = errors[0][1] if errors else ""
-        return "unmatched", (
-            f"no candidates from any source"
-            + (f" (other source errors: {other[:200]})" if other else "")
+        if not errors:
+            return "unmatched", "no candidates from any source"
+        failures = {}
+        for method, msg in errors:
+            source = method.split(".", 1)[0]
+            if source.lower() == "musicbrainz":
+                source = "MusicBrainz"
+            failures.setdefault(source, msg[:300])
+        return "network", "; ".join(
+            f"{source} lookup failed: {msg}" for source, msg in failures.items()
         )
+
+    def _defer_failed_lookup(self, guessed: dict) -> dict | None:
+        """Only a verified match may bypass an unresolved source error."""
+        status, reason = self._classify_empty()
+        if status == "network":
+            return {"status": status, "reason": reason, "candidates": [], "guessed": guessed}
+        return None
 
     @staticmethod
     def _guessed(task) -> dict:
@@ -406,11 +399,8 @@ class Decider:
         tags are complete and consistent, and (for album units) the
         folder-name parse agrees with the tags. Never fires after a
         network failure — "MB answered: nothing" must be real."""
-        mb_errors = NetworkErrorRecorder.errors_from(
-            self.netrec.snapshot(), "musicbrainz"
-        )
-        if mb_errors:
-            return None  # MB unreachable: cannot conclude "not in MB"
+        if self.netrec.snapshot():
+            return None
         ok, _why = tags_complete(self.unit)
         if not ok:
             return None
@@ -697,6 +687,8 @@ class Decider:
                 return "apply", self._apply_record(
                     match, "review-apply", f"forced album id {forced_id}", guessed
                 )
+            if failure := self._defer_failed_lookup(guessed):
+                return "skip", failure
             return "skip", {
                 "status": "review",
                 "reason": f"forced id {forced_id} not among candidates",
@@ -720,6 +712,8 @@ class Decider:
                     f"override search '{self.override_artist}' - '{self.override_album}'",
                     guessed,
                 )
+            if failure := self._defer_failed_lookup(guessed):
+                return "skip", failure
             return "skip", {
                 "status": "unmatched",
                 "reason": "override search found nothing",
@@ -759,6 +753,9 @@ class Decider:
                         verdict, guessed
                     )
                 return "apply", self._apply_record(cand, "auto", "", guessed)
+
+        if failure := self._defer_failed_lookup(guessed):
+            return "skip", failure
 
         # VA guard + survivor (Stories 10.5/10.6): no candidate passed —
         # a compilation largely already in the library is archived, a
@@ -841,6 +838,8 @@ class Decider:
                 return "apply", self._apply_record(
                     match, "review-apply", f"forced track id {self.forced_track_id}", guessed
                 )
+            if failure := self._defer_failed_lookup(guessed):
+                return "skip", failure
             return "skip", {
                 "status": "review",
                 "reason": f"forced id {self.forced_track_id} not among candidates",
@@ -868,6 +867,8 @@ class Decider:
                 if ok:
                     return "apply", self._apply_record(cand, "auto", "", guessed)
 
+        if failure := self._defer_failed_lookup(guessed):
+            return "skip", failure
         best = candidates[0]
         dist = float(best.distance)
         if dist > self.TIER3_REJECT_FLOOR:

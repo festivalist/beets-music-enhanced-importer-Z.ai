@@ -578,7 +578,7 @@ def _ingest_one(root: str, ids_before=None) -> list[dict]:
     # gets decided, tag-complete rest import on their own tags.
     print("ingest: asis fallback for review/unmatched/pending units")
     _activity("asis", root)
-    asis_mod.cmd_asis(only=root, include_pending=True)
+    asis_mod.cmd_asis(only=root, include_pending=True, automatic=True)
 
     if os.path.isdir(root):
         # keep_root: the staging root is a docker bind-mount source —

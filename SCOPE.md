@@ -201,6 +201,10 @@ of parking in review.*
   failures from the initial selection. An explicit `retry` starts a fresh
   selection. For as-is imports, derive a missing original year on the
   incoming items before insertion. No library-wide year repair or move follows.
+- *Scope change 2026-12-18 (4.8).* A source failure without a verified match
+  defers the unit even when its own tags are complete. Only explicit as-is
+  may bypass this after the bounded retries. An upgrade search failure
+  leaves the item open. Reserve `no-source` for completed searches.
 - Audio files that cannot be confidently identified after all attempts **stay in place, untouched**, and are recorded in `unidentified.csv` with reasons — ready for a later `retry` pass (e.g. after metadata improves or files are renamed).
 
 ### 4.7 Duplicates & displaced files

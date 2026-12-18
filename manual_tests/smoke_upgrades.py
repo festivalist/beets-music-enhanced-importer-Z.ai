@@ -401,6 +401,28 @@ def main() -> int:
         st = U.load()
         bid4 = next(b["id"] for b in st["batches"] if b["status"] == "queued")
         mg4 = FakeMG(inc)
+        # A failed search leaves the position open for the next invocation.
+        from unittest.mock import patch
+        for error in ("HTTP 401", "HTTP 429", "timeout"):
+            with patch.object(mg4, "search", side_effect=TimeoutError(error)) as search:
+                lines, failed = U.cmd_batch(bid4, lock_runner=lock_ok,
+                                            mg_mod=mg4, lib=Lib([]))
+                assert failed and error in str(lines), lines
+                assert search.call_count == 1
+                interrupted = next(b for b in U.load()["batches"] if b["id"] == bid4)
+                assert interrupted["status"] == "error"
+                assert interrupted["items"][0].get("status") is None
+        from musik.musicgrabber import MGJobFailed, MGJobTimeout
+        picks = [{"artist": "NoSrc Art", "title": "NoSrc Title", "video_id": str(i),
+                  "source": "test"} for i in range(4)]
+        for exc, attempts in ((MGJobFailed("rejected"), 3), (MGJobTimeout("timeout"), 1)):
+            with patch.object(mg4, "search", return_value=("tok", picks)), \
+                    patch.object(mg4, "download", side_effect=["a", "b", "c"]) as start, \
+                    patch.object(mg4, "wait_for_job", side_effect=exc):
+                lines, failed = U.cmd_batch(bid4, lock_runner=lock_ok,
+                                            mg_mod=mg4, lib=Lib([]))
+                assert failed and str(exc) in str(lines), lines
+                assert start.call_count == attempts
         lines, failed = U.cmd_batch(bid4, lock_runner=lock_ok, mg_mod=mg4,
                                     scan_fn=fake_scan, asis_fn=fake_asis,
                                     ingest_fn=fake_ingest, lib=Lib([]))
