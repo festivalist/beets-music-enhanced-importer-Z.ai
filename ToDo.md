@@ -1207,7 +1207,7 @@ dann 7.4→7.5→7.6 an einem Abend. Rollback bis 7.6: Pi 5 unangetastet.
       HTTP-Probe mit Geduld (INSTALLER_MG_WAIT, Default 600 s),
       ohne Musik-Root sauberer Skip; install.ps1 Self-Test nachgerüstet
       (6.5-Drift, Parität zu install.sh) + README-Satz, PI-SETUP-Statusnote;
-      Harness manual_tests/harness_mg.sh 9/9, Regression: disks 23/23,
+      Harness 9/9 (seit 8.10 in manual_tests/smoke_mg_mount.sh), Regression: disks 23/23,
       samba 9/9, dockerplex 17/17
 - [x] 8.6 Verify-Modul — **2026-10-12**: 90-verify tastet jede Komponente
       REAL ab (nicht dem State glauben): Musik-Root (Mount/Symlink/Ordner +
@@ -1318,6 +1318,27 @@ dann 7.4→7.5→7.6 an einem Abend. Rollback bis 7.6: Pi 5 unangetastet.
       wirkungslosen Modul starten. `MOD_check=ok` und `ANSWER_library=before` müssen
       erhalten bleiben.
       **Codex** GPT-6.2 Sol · `high` · Test neu `smoke_installer_dry_run.sh`
+
+- [x] 8.10 **P1 Denselben Staging-Pfad für Installer und MG verwenden**
+      19.12.2026 unter Git Bash mit Compose 5.8.1 geprüft.
+      `smoke_mg_mount.sh` übernimmt die Tests aus 8.5. Geprüft sind
+      Standardpfad, anderer Root mit Leerzeichen, simulierter Symlink,
+      fehlender oder gewechselter Datenträger, falsche Rechte, abweichende
+      Ingest-Konfiguration und veraltete Mounts beim Resume. Docker-Daemon,
+      Dateisystemauskunft und HTTP simuliert. Linux-Live-Abnahme steht aus.
+      `install.d/70-musicgrabber.sh:27–39,63–80` legt Staging unter dem
+      konfigurierten Root an. `musicgrabber/docker-compose.yml:51` bindet fest unter
+      /mnt/music. Laufender Container und HTTP-Verfügbarkeit beweisen keinen
+      gemeinsamen Pfad. Bei abweichendem Root ohne Alias können Abruf und Ingest
+      getrennte Ordner benutzen.
+      **Abnahme** Bind-Mount aus der bestätigten Bibliothek ableiten und beim Resume
+      die effektive Quelle, den erwarteten Datenträger und Rechte prüfen. Standard,
+      alternativer Root, korrekter Symlink, fehlendes Volume und laufender Container
+      mit altem Mount in isolierter Compose-Testumgebung abnehmen.
+      **Umsetzung** Die Staging-Quelle anhand der aufgelösten Compose-Konfiguration
+      prüfen. Docker-Aufrufe im Test ersetzen. Den Resume-Zweig bei bereits laufendem
+      Container mit erfassen.
+      **Codex** GPT-6.2 Sol · `high` · Test neu `smoke_mg_mount.sh`
 
 ## EPIC 9 — Import-Monitor (Grilling 2026-10-19; Scope-Change in SCOPE §2 dokumentiert)
 

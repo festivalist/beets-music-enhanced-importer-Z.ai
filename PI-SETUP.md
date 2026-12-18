@@ -897,15 +897,34 @@ sudo chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
 sudo docker compose version       # muss eine v2-Version zeigen
 ```
 
-**9.2 Compose + .env aus dem Repo:**
+**9.2 Compose und Staging**
+
+`bash install.sh --only musicgrabber` gleicht die gewählte Bibliothek mit
+`directory` und den Ingest-Pfaden in `config.yaml` ab. Auch ein Symlink
+auf die Bibliothek ist möglich. Der Installer erwartet ein eingehängtes
+Musik-Dateisystem mit UUID außerhalb des Systemlaufwerks. Er speichert die
+UUID nach erfolgreicher Prüfung und ergänzt den aufgelösten Pfad als
+`MG_STAGING` in `musicgrabber/.env`. Ein vorhandener Eintrag bleibt erhalten.
+
+Beim Fortsetzen prüft der Installer erneut die UUID, die Rechte für
+PUID/PGID, die aufgelöste Compose-Konfiguration und den Mount des laufenden
+Containers. Bei einem Konflikt zuerst den Datenträger und `MG_STAGING`
+prüfen. Zeigt der Container noch auf den alten Ordner, nach Ende laufender
+Downloads in `musicgrabber/` mit `docker compose up -d --force-recreate`
+neu erstellen und den Installer erneut ausführen.
+
+Für die manuelle Einrichtung zuerst den Mount prüfen. In `.env` die Werte
+von `id -u` und `id -g` für PUID und PGID eintragen. Ohne `MG_STAGING` gilt
+`/mnt/music/_incoming/musicgrabber`. Bei einem anderen Root den absoluten
+Staging-Pfad setzen. Den Ordner mit Singles, Albums und Playlists als
+Musiknutzer anlegen. Compose legt fehlende Quellordner nicht mehr an.
+Keinen API-Key in `.env` setzen (siehe Kommentar in der Compose-Datei).
 
 ```bash
-cd ~/musik && git pull
-mkdir -p /mnt/music/_incoming/musicgrabber
-cd musicgrabber
-cp .env.example .env
-python3 -c "import secrets; print(secrets.token_urlsafe(32))"   # API-Key erzeugen
-nano .env                        # MUSICGRABBER_API_KEY=… ; PUID/PGID = `id -u` / `id -g`
+cd ~/musik/musicgrabber
+test -f .env || cp .env.example .env
+nano .env
+docker compose config --format json
 ```
 
 **9.3 Starten:**

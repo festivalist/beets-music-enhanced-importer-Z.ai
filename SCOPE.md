@@ -355,3 +355,8 @@ schreibt weiterhin nie in die Plex-Konfiguration (14.7).*
 isoliert Antworten, Modulfortschritt und Log für den gesamten Lauf.
 Schreibproben auf dem Ziel erfolgen ausschließlich beim echten Lauf
 mit einer eigenen temporären Datei.*
+
+*Scope change 2026-12-19 (Story 8.10). Der Installer leitet den Bind-Mount
+für MusicGrabber aus der aufgelösten Bibliothek ab. Auch bei einem zuvor
+erfolgreichen Modul prüft er beim Resume erneut die Dateisystem-UUID,
+die Zugriffsrechte und die Identität des eingebundenen Staging-Ordners.*

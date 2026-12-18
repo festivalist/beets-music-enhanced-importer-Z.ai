@@ -106,7 +106,10 @@ spotDL/SomeDL chain: self-hosted [MusicGrabber](https://gitlab.com/zarguell/musi
 (multi-source search incl. lossless, watched playlists, MusicBrainz artist
 follow). It writes **only** into the staging area
 `<library>/_incoming/musicgrabber` — beets/musik stays the only writer of
-the real library. Deployment and configuration live on the Pi:
+the real library. The Linux installer records the resolved staging path
+as `MG_STAGING` in `musicgrabber/.env`. It checks the mounted volume,
+permissions and the container's actual `/music` directory on every resume.
+Deployment and configuration live on the Pi:
 **PI-SETUP.md Phase 9** (`musicgrabber/docker-compose.yml` in this repo).
 `musik ingest` (systemd timer, every 15 min) runs the staged output through
 the normal chain — per staging root: scan → MusicBrainz import → asis →

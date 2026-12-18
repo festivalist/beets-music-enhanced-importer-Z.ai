@@ -48,5 +48,9 @@ services:
       # pflegen — ENV-Variaben überschreiben und locken die UI-Werte.
     volumes:
       - ./data:/data                                  # sqlite-Index + App-Daten (persistent!)
-      - /mnt/music/_incoming/musicgrabber:/music      # Staging = MGs einziger Schreibbereich
+      - type: bind
+        source: "${MG_STAGING:-/mnt/music/_incoming/musicgrabber}"
+        target: /music
+        bind:
+          create_host_path: false
       - ./overlay/static:/opt/musicgrabber/static:ro   # Overlay-UI (ADR-0001): unsere statischen Dateien, read-only; seit 4.4.0 /opt/musicgrabber (vorher /app/static)
