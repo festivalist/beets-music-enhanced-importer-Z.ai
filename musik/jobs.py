@@ -4,17 +4,16 @@ One JSON file under state/, guarded by a lock (bot handlers and the
 worker thread both touch it). Jobs run strictly one at a time.
 """
 
+import contextlib
 import json
 import os
-import threading
 import time
 import uuid
 
-from .paths import state_dir
+from .paths import file_lock, state_dir, sync_dir
 
-_lock = threading.Lock()
-
-# statuses: queued -> running -> done | error
+# Album downloads can finish without proof of a library import (2.10).
+FINISHED_STATUSES = ("done", "partial", "error", "unverified")
 MAX_REMEMBERED = 100
 
 
@@ -22,24 +21,86 @@ def _job_file() -> str:
     return os.path.join(state_dir(), "bot-jobs.json")
 
 
-def load_jobs() -> list[dict]:
+def _read(filename: str) -> list[dict]:
     try:
-        with open(_job_file(), encoding="utf-8") as fh:
-            return json.load(fh)
-    except (OSError, ValueError):
+        with open(filename, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except FileNotFoundError:
         return []
+    if not isinstance(data, list) or not all(isinstance(row, dict) for row in data):
+        raise ValueError(f"invalid job list: {filename}")
+    return data
+
+
+@contextlib.contextmanager
+def _store():
+    # Separate from ingest.lock: a busy importer must not block a handoff.
+    with file_lock(_job_file() + ".lock", wait=10) as locked:
+        if not locked:
+            raise TimeoutError("bot-jobs.json busy")
+        jobs = _read(_job_file())
+        _migrate_spool(jobs)
+        yield jobs
+
+
+def load_jobs() -> list[dict]:
+    with _store() as jobs:
+        return jobs
+
+
+def _migrate_spool(jobs: list[dict]) -> None:
+    """Import pre-9.13 files once. A crash before rename is idempotent."""
+    for suffix in (".draining", ""):
+        filename = os.path.join(state_dir(), "action-spool.json" + suffix)
+        if not os.path.exists(filename):
+            continue
+        by_id = {j["id"]: j for j in jobs}
+        for entry in _read(filename):
+            jid = entry["job_id"]
+            if not jid or not isinstance(entry["payload"], dict):
+                raise ValueError(f"invalid spool entry in {filename}")
+            job = by_id.get(jid)
+            if job is None:
+                # The old cap could evict a pending OR completed action.
+                # Preserve the payload, but never replay a possible duplicate.
+                job = {"id": jid, "kind": entry["kind"], "chat_id": 0,
+                       "created": entry["queued"], "text": "Import-Monitor",
+                       "status": "error", "finished": time.time(),
+                       "legacy_action": entry,
+                       "summary": "Alter Spool ohne Jobnachweis. Bitte Bestand prüfen."}
+                jobs.append(job)
+                by_id[jid] = job
+                continue
+            # 10.10 marked a mixed as-is job done even while retrying the
+            # remaining paths. Only its explicit continuation may survive.
+            partial_retry = (job["status"] == "done" and entry["kind"] == "asis"
+                             and entry.get("attempts", 0) > 0
+                             and "zurück in den Spool" in job.get("summary", ""))
+            if job.get("spool") or (job["status"] in FINISHED_STATUSES and not partial_retry):
+                continue
+            job.update(status="queued", finished=None, spool=entry)
+        _save(jobs)
+        os.replace(filename, filename + ".migrated")
 
 
 def _save(jobs: list[dict]) -> None:
     os.makedirs(state_dir(), exist_ok=True)
     tmp = _job_file() + ".tmp"
+    finished = sorted((j for j in jobs if j["status"] in FINISHED_STATUSES),
+                      key=lambda j: j.get("finished") or j.get("created") or 0)
+    expired = {j["id"] for j in finished[:-MAX_REMEMBERED]}
     with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(jobs[-MAX_REMEMBERED:], fh, ensure_ascii=False, indent=1)
+        json.dump([j for j in jobs if j["id"] not in expired], fh, ensure_ascii=False, indent=1)
+        fh.flush()
+        os.fsync(fh.fileno())
     os.replace(tmp, _job_file())
+    sync_dir(state_dir())
 
 
-def add_job(text: str, chat_id: int) -> dict:
+def add_job(text: str, chat_id: int, **fields) -> dict:
+    """Persist the job and its dispatch payload in a single queue write."""
     job = {
+        **fields,
         "id": uuid.uuid4().hex[:8],
         "text": text,
         "chat_id": chat_id,
@@ -49,19 +110,23 @@ def add_job(text: str, chat_id: int) -> dict:
         "finished": None,
         "summary": "",
     }
-    with _lock:
-        jobs = load_jobs()
+    with _store() as jobs:
         jobs.append(job)
         _save(jobs)
     return job
 
 
-def update_job(job_id: str, **fields) -> dict | None:
-    with _lock:
-        jobs = load_jobs()
+def update_job(job_id: str, *, allowed=None, expected_spool=None, **fields) -> dict | None:
+    """Compare ownership and write in the same critical section."""
+    with _store() as jobs:
         for job in jobs:
             if job["id"] == job_id:
+                if (allowed is not None and job["status"] not in allowed
+                        or job.get("spool") != expected_spool):
+                    return None
                 job.update(fields)
+                if job.get("spool") is None:
+                    job.pop("spool", None)
                 _save(jobs)
                 return job
     return None
@@ -87,7 +152,7 @@ def queue_stats() -> dict:
         "running_job": running[0] if running else None,
         "next_job": queued[0] if queued else None,
         "recent": [
-            j for j in reversed(jobs) if j["status"] in ("done", "error")
+            j for j in reversed(jobs) if j["status"] in FINISHED_STATUSES
         ][:5],
     }
 
@@ -134,10 +199,11 @@ def recover_interrupted() -> tuple[list[dict], list[dict]]:
                     return True
         return False
 
-    with _lock:
-        jobs = load_jobs()
+    with _store() as jobs:
         changed = False
         for job in jobs:
+            if job.get("spool"):
+                continue  # Ingest owns this ID, even across a bot restart.
             if job["status"] == "running":
                 if bounces(job):
                     job["status"] = "queued"

@@ -940,9 +940,22 @@ Ingest-Lauf anstoßen, Netzwerk-Units zurücksetzen — alles mit
 Bestätigungsdialog, ausgeführt vom Bot unter dem ingest.lock, Fortschritt
 im Bot-Jobs-Block. **Aktionen laufen nie ins Leere (Story 9.6):** Ist der
 ingest.lock durch den Dauerbetrieb des Ingest-Timers belegt, landet die
-Aktion im Spool (`state/action-spool.json`) und der Ingest führt sie
-beim **nächsten Zyklusbeginn** selbst aus — der Job-Record bekommt das
-echte Ergebnis, das Tab zeigt es unter „Meine Aufträge".
+Aktion im Feld `spool` des Auftrags in `state/bot-jobs.json`. Nur der
+Ingest führt sie beim nächsten Zyklusbeginn aus. Auch nach einem
+Bot-Neustart bleibt dieser Auftrag beim Ingest. Ergebnis und Quittung
+werden zusammen gespeichert. Nach einem Abbruch prüft der nächste
+Zyklus die Versuch-ID im Unit-State. Bei unklarem Ausgang meldet der
+Job einen Fehler. Vor erneutem Auslösen erst den Bestand prüfen.
+
+**Umstieg auf 9.13** Bei ruhendem Ingest und Bot aktualisieren, damit
+kein alter Prozess parallel in die bisherigen Dateien schreibt. Der
+erste Zugriff übernimmt `action-spool.json` und gegebenenfalls
+`action-spool.json.draining` anhand der Job-ID und benennt die Dateien
+nach erfolgreicher Speicherung mit dem Zusatz `.migrated` um.
+Diese Dateien nicht wieder als aktive Warteschlange einspielen.
+Einträge ohne Jobnachweis bleiben als Fehler mit dem ursprünglichen
+Auftrag erhalten. Vor erneutem Auslösen den Bestand prüfen.
+
 **Entscheidungen verfallen nicht mehr lautlos (Story 10.10, 2026-11-16):**
 Scheitert die Ausführung nur an einer noch nicht erfüllten Voraussetzung
 (Unit noch unbekannt/pending, oder As-is-Unit noch nicht tag-complete),

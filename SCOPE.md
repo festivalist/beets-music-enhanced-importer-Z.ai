@@ -355,3 +355,9 @@ schreibt weiterhin nie in die Plex-Konfiguration (14.7).*
 oder CSV gilt für die angezeigte ID am gewählten Rang und den angezeigten
 Stand der Unit. Das gilt auch beim Nachholen aus dem Spool. K3 hat die
 eigene Entscheidung `accept3`. Bei Abweichungen ist eine neue Auswahl nötig.*
+
+*Scope change 2026-12-19 (Story 9.13). Zurückgestellte Aktionen gehören
+dem Ingest. Sie bleiben bis zur Quittung am Job gespeichert. Ein
+unterbrochener Versuch wird über seine ID mit dem gespeicherten
+Unit-Status abgeglichen. Bei unklarem Ergebnis unterbleibt die
+automatische Wiederholung, um doppelte Importe zu vermeiden.*

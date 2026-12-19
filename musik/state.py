@@ -4,12 +4,17 @@ state.json is the crash-safe source of truth for resumable runs. It is
 written atomically after every unit.
 """
 
+from contextvars import ContextVar
 import json
 import os
 import tempfile
 import time
 
 from . import paths
+
+# Written with the status itself so a restarted spool can identify its
+# own committed changes even if the worker died before updating the job.
+spool_attempt = ContextVar("spool_attempt", default=None)
 
 STATUSES = (
     "pending",       # scanned, not yet attempted
@@ -87,6 +92,10 @@ def set_status(unit: dict, status: str, reason: str = "") -> None:
             "source of truth (Story 6.3)"
         )
     unit["status"] = status
+    if attempt := spool_attempt.get():
+        unit["spool_attempt"] = attempt
+    else:
+        unit.pop("spool_attempt", None)
     unit["reason"] = reason
     unit["updated"] = time.time()
 

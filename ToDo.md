@@ -1628,6 +1628,30 @@ Versions-Pinning für alle Import-Abhängigkeiten (Nutzer-Strategie
       ID zur erneuten Auswahl zurückgeben. CSV-Review separat berücksichtigen.
       **Codex** GPT-6.2 Astra · `high` · Test `smoke_bot_http.py`
 
+- [x] 9.13 **P1 Eine dauerhafte Zuständigkeit für zurückgestellte Aktionen**
+      19.12.2026 lokal geprüft. Spool und Job teilen einen Datensatz.
+      Übernahme und Quittung prüfen die Zuständigkeit unter Dateisperre.
+      Ein Abbruch mit unklarem Ergebnis bleibt als Fehler sichtbar.
+      `smoke_spool_recovery.py` reproduzierte Doppelzustellung und Verlust
+      bei Entnahme. Getestet mit getrennten Prozessen, parallelem Add,
+      Abbruch vor und nach Apply, alten Spool-Dateien und Bot-Neustart.
+      Für 9.14 sind die Schreibsperre und der Schutz aktiver Jobs vor
+      Kürzung vorbereitet. Monitor und vollständige Abnahme bleiben dort.
+      Keine Live-Aktionen an Bibliothek oder Pi.
+      `musik/bot.py:472–483,1045–1063` belässt Spool-Aufträge queued.
+      `musik/jobs.py:137–159` und `musik/spool.py:42–110,146` lieferten bei Neustart
+      dieselbe ID an beide Ausführer. Nach take vor Ausführung war ein zweites take
+      leer. Ein älterer Schreibstand brachte A zusammen mit B zurück.
+      **Abnahme** Auftrag prozessübergreifend eindeutig übernehmen und erst nach
+      gespeichertem Ergebnis quittieren. Nach Abbruch vor oder nach Apply über
+      dieselbe ID abgleichen. Zwei Prozesse, paralleles Add, Boot mit Spool und
+      doppelte Zustellung ergeben höchstens eine Zustandsänderung und kein
+      unsichtbares Verschwinden.
+      **Umsetzung** `_spool_or_note`, `recover_interrupted` und `drain_and_execute`
+      auf dieselbe Job-ID ansetzen. Ergebnis und Übernahme nach Neustart abgleichen.
+      Persistenz mit 9.14 abstimmen.
+      **Codex** GPT-6.2 Astra · `xhigh` · Test `smoke_spool.py`
+
 ## EPIC 10 — MusicGrabber 4.4-Flip (Analyse 2026-10-21, „los" 2026-10-21)
 
 Zielcheck: direkt am Nordstern — Reject-Keywords/Live-Version-Backstop

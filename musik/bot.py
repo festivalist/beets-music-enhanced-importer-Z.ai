@@ -403,7 +403,9 @@ def _execute_fetch_resume(job: dict, send) -> None:
 
 def _execute_job(job: dict, send) -> None:
     """Run one job end to end; `send` delivers progress messages."""
-    jobs_mod.update_job(job["id"], status="running", started=time.time())
+    if not jobs_mod.update_job(job["id"], allowed=("queued",),
+                               status="running", started=time.time()):
+        return  # Duplicate delivery, finished or already owned by ingest.
     if job.get("resume"):
         _execute_fetch_resume(job, send)
         return
@@ -472,14 +474,15 @@ def _execute_job(job: dict, send) -> None:
 def _spool_or_note(kind: str, job: dict, payload: dict, send) -> None:
     """Lock dauerhaft belegt (Ingest-Dauerbetrieb): Aktion in den Spool
     — der nächste Ingest-Zyklusstart führt sie aus und setzt das echte
-    Ergebnis in den Job-Record. Der Job bleibt absichtlich 'queued'."""
+    Ergebnis in den Job-Record. Die Übergabe erfolgt in einem Schreibzugriff."""
     from . import spool as spool_mod
 
-    spool_mod.add(kind, job["id"], payload)
     summary = ("📋 Ingest beschäftigt — Aktion ist eingeplant und wird "
                "beim nächsten Import-Zyklus ausgeführt.")
-    jobs_mod.update_job(job["id"], status="queued", summary=summary)
-    send(summary)
+    if spool_mod.add(kind, job["id"], payload, summary=summary):
+        send(summary)
+    elif not jobs_mod.get_job(job["id"]):
+        raise RuntimeError(f"Spool-Übergabe ohne gespeicherten Job: {job['id']}")
 
 
 def _execute_asis(job: dict, send) -> None:
@@ -1339,9 +1342,8 @@ async def _on_asis_callback(update: Update,
                            "schick /asis erneut", show_alert=True)
         return
     await query.answer()
-    job = jobs_mod.add_job(f"/asis {len(paths)} unit(s)", _chat_id(update))
-    job["kind"] = "asis"
-    job["unit_paths"] = paths
+    job = jobs_mod.add_job(f"/asis {len(paths)} unit(s)", _chat_id(update),
+                           kind="asis", unit_paths=paths)
     await context.bot_data["queue"].put(job)
     await update.effective_message.reply_text(
         f"✅ as-is-Import angenommen ({len(paths)} Einheit(en)) — "

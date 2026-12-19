@@ -171,11 +171,12 @@ when ignored; taps on stale offers (bot restart) get an alert.
    lands) — systemd restarts the unit and `reconcile_stale()` heals the
    zombie batch on boot; it deliberately does NOT queue a job, because
    the serial worker would only run it AFTER the running batch. Write-actions
-   are never lost: when the ingest lock is occupied (the timer chain
-   runs quasi-continuously), the action is **spooled**
-   (`state/action-spool.json`) and the **ingest executes it at the
-   start of its next cycle**, writing the real outcome back into the
-   job record. Config
+   that cannot acquire the ingest lock are deferred in the job's `spool`
+   field in `state/bot-jobs.json`. Only ingest processes these jobs, even
+   after a bot restart. It records the result and releases the job in one
+   write. After an interruption it checks the saved attempt ID. If the
+   outcome is unclear, the job reports an error for manual inspection
+   and the action is not repeated automatically. Config
    override: `musik: bot_http: {enabled, host, port}`. The **Monitor
    tab** in the MusicGrabber UI (`musicgrabber/overlay/`, EPIC 9)
    renders the snapshot AND drives the actions: per review unit the

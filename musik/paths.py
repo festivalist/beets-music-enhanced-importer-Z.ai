@@ -6,6 +6,7 @@ fpcalc.exe. Must run before `import beets` anywhere in the process.
 """
 
 import contextlib
+import errno
 import os
 import socket
 import time
@@ -24,6 +25,16 @@ DEFAULT_STATE_DIR = os.path.join(PROJECT_DIR, "state")
 DEFAULT_REPORTS_DIR = os.path.join(PROJECT_DIR, "reports")
 
 _bootstrapped = False
+
+
+def sync_dir(folder):
+    """Make directory entry changes durable where directory fsync is supported."""
+    if os.name != "nt":
+        fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
 
 
 def bootstrap() -> None:
@@ -144,6 +155,37 @@ def incoming_dir() -> str:
     d = incoming_path()
     os.makedirs(d, exist_ok=True)
     return d
+
+
+def _try_lock(fh) -> bool:
+    try:
+        if os.name == "nt":
+            import msvcrt
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as exc:
+        if exc.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+            raise
+        return False
+    return True
+
+
+@contextlib.contextmanager
+def file_lock(path: str, wait: float = 0.0):
+    """Non-reentrant file lock, released by the OS even on process death."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    deadline = time.monotonic() + wait
+    with open(path, "a+b") as fh:
+        while not _try_lock(fh):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                yield False
+                return
+            time.sleep(min(remaining, 0.025))
+        yield True
 
 
 @contextlib.contextmanager

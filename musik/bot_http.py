@@ -386,9 +386,7 @@ def _enqueue_job(text: str, **fields) -> tuple[int, dict]:
         refs = _refs
     if not refs:
         return 503, {"error": "Bot-Queue nicht bereit (Bot startet noch?)"}
-    job = jobs_mod.add_job(text, 0)
-    job.update(fields)
-    jobs_mod.update_job(job["id"], **fields)  # restart-sicher auf Disk
+    job = jobs_mod.add_job(text, 0, **fields)
     fut = asyncio.run_coroutine_threadsafe(refs["queue"].put(job),
                                            refs["loop"])
     fut.result(timeout=10)
