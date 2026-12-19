@@ -42,10 +42,10 @@ def take() -> list:
                   key=lambda e: e["queued"])
 
 
-def open_actions() -> dict:
+def open_actions(records=None) -> dict:
     """Lese-Sicht für den Snapshot (bot_http): wie viele Nutzer-
     Entscheidungen liegen offen und wie alt ist die älteste."""
-    entries = take()
+    entries = take() if records is None else [j["spool"] for j in records if j.get("spool")]
     return {
         "open": len(entries),
         "oldest_queued": min((e.get("queued") or 0 for e in entries),

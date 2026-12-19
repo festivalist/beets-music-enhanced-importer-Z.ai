@@ -127,16 +127,18 @@ def snapshot() -> dict:
     except OSError:
         backlog = None
         by_root = None
+    records = jobs_mod.load_jobs()
     all_jobs = [
         {"id": j.get("id"), "status": j.get("status"),
+         "terminal": j["status"] in jobs_mod.FINISHED_STATUSES,
          "kind": j.get("kind"),
          "text": (j.get("text") or "")[:80],
          "summary": (j.get("summary") or "")[:200],
          "created": j.get("created"), "finished": j.get("finished")}
-        for j in jobs_mod.load_jobs()[-30:]
+        for j in records
     ]
     return {
-        "jobs": jobs_mod.queue_stats(),
+        "jobs": jobs_mod.queue_stats(records),
         # komplette Historie (slim) — das Tab verfolgt damit die eigenen
         # Aufträge bis zum ECHTEN Ergebnis (Story 9.6, kein stilles
         # Verfallen mehr)
@@ -161,7 +163,7 @@ def snapshot() -> dict:
         "backlog": {"audio_files": backlog, "by_root": by_root},
         # Story 10.10: offene Nutzer-Entscheidungen im Spool — das Tab
         # zeigt den Zähler, bis der Ingest sie geflusht hat
-        "spool": spool_mod.open_actions(),
+        "spool": spool_mod.open_actions(records),
         # Story 3.3: Upgrade-Kandidaten als Leichte-Sicht (Counts + Batches;
         # die Track-Liste holt das Tab on-demand über /api/upgrades)
         "upgrades": _upgrades_summary_safe(),
@@ -448,7 +450,10 @@ class _Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         path = self.path.split("?")[0]
         if path == "/api/status":
-            self._json(200, snapshot())
+            try:
+                self._json(200, snapshot())
+            except jobs_mod.JobStoreError as exc:
+                self._json(503, {"error": str(exc)})
         elif path == "/api/upgrades":
             # Story 3.3: kompletter Upgrade-Zustand — on-demand (Tab
             # öffnet die Sektion / Scan ändert scanned_ts), nicht im 5-s-Poll
@@ -475,5 +480,9 @@ class _Handler(BaseHTTPRequestHandler):
         except ValueError:
             self._json(400, {"error": "ungültiges JSON"})
             return
-        code, out = handle_action(payload)
+        try:
+            code, out = handle_action(payload)
+        except jobs_mod.JobStoreError as exc:
+            self._json(503, {"error": str(exc)})
+            return
         self._json(code, out)

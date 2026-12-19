@@ -176,7 +176,12 @@ when ignored; taps on stale offers (bot restart) get an alert.
    after a bot restart. It records the result and releases the job in one
    write. After an interruption it checks the saved attempt ID. If the
    outcome is unclear, the job reports an error for manual inspection
-   and the action is not repeated automatically. Config
+   and the action is not repeated automatically.
+   The status API keeps all active jobs and the 100 most recently
+   completed jobs. “Meine Aufträge” shows all active
+   jobs submitted in this tab and up to eight other entries. A missing ID
+   is marked expired only if this tab saw it finish. Otherwise it is
+   marked unknown. An unreadable job store returns HTTP 503. Config
    override: `musik: bot_http: {enabled, host, port}`. The **Monitor
    tab** in the MusicGrabber UI (`musicgrabber/overlay/`, EPIC 9)
    renders the snapshot AND drives the actions: per review unit the

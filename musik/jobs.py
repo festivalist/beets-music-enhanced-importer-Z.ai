@@ -7,6 +7,7 @@ worker thread both touch it). Jobs run strictly one at a time.
 import contextlib
 import json
 import os
+import threading
 import time
 import uuid
 
@@ -15,6 +16,33 @@ from .paths import file_lock, state_dir, sync_dir
 # Album downloads can finish without proof of a library import (2.10).
 FINISHED_STATUSES = ("done", "partial", "error", "unverified")
 MAX_REMEMBERED = 100
+
+
+class JobStoreError(RuntimeError):
+    """The queue cannot safely be read or changed."""
+
+
+class _LockedJobs(list):
+    """Only the live transaction that read this list may commit it."""
+    owner = None
+
+
+def _revision():
+    try:
+        info = os.stat(_job_file())
+    except FileNotFoundError:
+        return None
+    return info.st_dev, info.st_ino, info.st_mtime_ns, info.st_size
+
+
+def _validate(jobs):
+    seen = set()
+    for job in jobs:
+        jid = job.get("id")
+        if (not isinstance(jid, str) or not jid or jid in seen
+                or not isinstance(job.get("status"), str) or not job["status"]):
+            raise JobStoreError("bot-jobs.json: ungültiger Auftrag oder doppelte ID")
+        seen.add(jid)
 
 
 def _job_file() -> str:
@@ -35,12 +63,22 @@ def _read(filename: str) -> list[dict]:
 @contextlib.contextmanager
 def _store():
     # Separate from ingest.lock: a busy importer must not block a handoff.
-    with file_lock(_job_file() + ".lock", wait=10) as locked:
-        if not locked:
-            raise TimeoutError("bot-jobs.json busy")
-        jobs = _read(_job_file())
-        _migrate_spool(jobs)
-        yield jobs
+    try:
+        with file_lock(_job_file() + ".lock", wait=10) as locked:
+            if not locked:
+                raise JobStoreError("bot-jobs.json: Schreibsperre belegt")
+            revision = _revision()
+            jobs = _LockedJobs(_read(_job_file()))
+            _validate(jobs)
+            jobs.owner = (os.getpid(), threading.get_ident())
+            jobs.revision = revision
+            try:
+                _migrate_spool(jobs)
+                yield jobs
+            finally:
+                jobs.owner = None
+    except (OSError, ValueError, KeyError) as exc:
+        raise JobStoreError(f"Jobspeicher nicht verfügbar ({type(exc).__name__})") from exc
 
 
 def load_jobs() -> list[dict]:
@@ -84,16 +122,22 @@ def _migrate_spool(jobs: list[dict]) -> None:
 
 
 def _save(jobs: list[dict]) -> None:
+    if (not isinstance(jobs, _LockedJobs)
+            or jobs.owner != (os.getpid(), threading.get_ident())
+            or jobs.revision != _revision()):
+        raise JobStoreError("bot-jobs.json: veralteter Stand, neu laden")
+    _validate(jobs)
     os.makedirs(state_dir(), exist_ok=True)
     tmp = _job_file() + ".tmp"
-    finished = sorted((j for j in jobs if j["status"] in FINISHED_STATUSES),
-                      key=lambda j: j.get("finished") or j.get("created") or 0)
-    expired = {j["id"] for j in finished[:-MAX_REMEMBERED]}
+    expired = {j["id"] for j in _recent(jobs)[MAX_REMEMBERED:]}
+    kept = [j for j in jobs if j["id"] not in expired]
     with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump([j for j in jobs if j["id"] not in expired], fh, ensure_ascii=False, indent=1)
+        json.dump(kept, fh, ensure_ascii=False, indent=1)
         fh.flush()
         os.fsync(fh.fileno())
     os.replace(tmp, _job_file())
+    jobs.revision = _revision()
+    jobs[:] = kept
     sync_dir(state_dir())
 
 
@@ -142,8 +186,16 @@ def get_job(job_id: str) -> dict | None:
     return None
 
 
-def queue_stats() -> dict:
-    jobs = load_jobs()
+def _recent(jobs):
+    # Completion order can differ from submission order for deferred jobs.
+    return sorted((j for j in reversed(jobs) if j["status"] in FINISHED_STATUSES),
+                  key=lambda j: j.get("finished") or j.get("created") or 0,
+                  reverse=True)
+
+
+def queue_stats(jobs=None) -> dict:
+    if jobs is None:
+        jobs = load_jobs()
     running = [j for j in jobs if j["status"] == "running"]
     queued = [j for j in jobs if j["status"] == "queued"]
     return {
@@ -151,9 +203,7 @@ def queue_stats() -> dict:
         "running": len(running),
         "running_job": running[0] if running else None,
         "next_job": queued[0] if queued else None,
-        "recent": [
-            j for j in reversed(jobs) if j["status"] in FINISHED_STATUSES
-        ][:5],
+        "recent": _recent(jobs)[:5],
     }
 
 

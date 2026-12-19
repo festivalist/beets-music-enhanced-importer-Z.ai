@@ -361,3 +361,8 @@ dem Ingest. Sie bleiben bis zur Quittung am Job gespeichert. Ein
 unterbrochener Versuch wird über seine ID mit dem gespeicherten
 Unit-Status abgeglichen. Bei unklarem Ergebnis unterbleibt die
 automatische Wiederholung, um doppelte Importe zu vermeiden.*
+
+*Scope change 2026-12-19 (Story 9.14). Nur abgeschlossene Jobs zählen
+zur Grenze von 100 Einträgen. Bot und Timer verwerfen veraltete
+Schreibversuche. Der Monitor zeigt alle offenen Aufträge der Sitzung
+und meldet eine abgelaufene Historie nur nach beobachtetem Abschluss.*

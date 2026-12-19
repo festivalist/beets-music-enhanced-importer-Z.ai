@@ -1652,6 +1652,26 @@ Versions-Pinning für alle Import-Abhängigkeiten (Nutzer-Strategie
       Persistenz mit 9.14 abstimmen.
       **Codex** GPT-6.2 Astra · `xhigh` · Test `smoke_spool.py`
 
+- [x] 9.14 **P1 Aktive Jobs vor Kürzung und verlorenen Updates schützen**
+      **Erledigt 2026-12-19** Gemeinsame Sperre aus 9.13 um Prüfung des
+      Dateistands ergänzt. API und Monitor verwenden denselben Stand.
+      Getestet mit 101 offenen Jobs, verspätetem Abschluss, zwei Prozessen,
+      veralteten Schreibversuchen, defektem JSON und Monitor-Sitzungsdaten.
+      Isolierte Tests ohne Bibliothekszugriff.
+      `musik/jobs.py:16–67` schneidet unabhängig vom Status auf 100 ab. Im Test
+      verschwand der laufende erste Job nach 100 weiteren Aufträgen. Der Thread-Lock
+      reicht nicht über Prozesse, Lesefehler ergeben eine leere Liste.
+      `musik/bot_http.py:128–141` liefert nur 30, `musik/monitor.html:407–425` zeigt
+      fehlende IDs als wartend.
+      **Abnahme** Nur abgeschlossene Historie begrenzen, atomare Änderungen zwischen
+      Bot und Timer koordinieren und Lesefehler sichtbar machen. 101 offene Jobs,
+      defektes JSON und konkurrierende Updates prüfen. Ältere aktive IDs bleiben
+      abfragbar und unbekannte oder abgelaufene IDs werden im Monitor unterschieden.
+      **Umsetzung** Bei `_save` und `load_jobs` auch alten Dateistand und defektes
+      JSON testen. In `myJobsHtml` aktive, abgeschlossene und unbekannte IDs
+      unterscheiden. Zuständigkeit für den Spool bleibt in 9.13.
+      **Codex** GPT-6.2 Astra · `high` · Test `smoke_job_watchdog.py`
+
 ## EPIC 10 — MusicGrabber 4.4-Flip (Analyse 2026-10-21, „los" 2026-10-21)
 
 Zielcheck: direkt am Nordstern — Reject-Keywords/Live-Version-Backstop

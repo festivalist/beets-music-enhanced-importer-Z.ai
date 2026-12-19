@@ -307,6 +307,26 @@ def main() -> int:
                            "bot_restart", "upgSigOf", "upgdone",
                            "last_action", "ing.open"):
                 assert marker in page, marker
+            # 9.14: an old running job stays addressable past the 30-row cutoff.
+            records = [{"id": str(i), "text": "test", "status": "queued"}
+                       for i in range(101)]
+            records[0]["status"] = "running"
+            store = os.path.join(sd, "bot-jobs.json")
+            with open(store, "w", encoding="utf-8") as fh:
+                json.dump(records, fh)
+            code, out, _ = _get(port, "/api/status")
+            assert code == 200 and len(out["jobs_all"]) == 101, len(out["jobs_all"])
+            assert out["jobs"]["running_job"]["id"] == "0"
+            assert out["jobs"]["queued"] == 100
+            with open(store, "wb") as fh:
+                fh.write(b"[broken")
+            code, out, _ = _get(port, "/api/status")
+            assert code == 503 and "Jobspeicher" in out["error"], (code, out)
+            code, out = _post(port, "/api/action", {"action": "ingest"})
+            assert code == 503 and "Jobspeicher" in out["error"], (code, out)
+            with open(store, "rb") as fh:
+                assert fh.read() == b"[broken"
+            assert queue.empty()
         finally:
             srv.shutdown()
             loop.call_soon_threadsafe(loop.stop)

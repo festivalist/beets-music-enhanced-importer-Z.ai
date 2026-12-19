@@ -956,6 +956,14 @@ Diese Dateien nicht wieder als aktive Warteschlange einspielen.
 Einträge ohne Jobnachweis bleiben als Fehler mit dem ursprünglichen
 Auftrag erhalten. Vor erneutem Auslösen den Bestand prüfen.
 
+Bot und Timer sperren `bot-jobs.json` gemeinsam. Alle offenen Aufträge
+bleiben erhalten, dazu die 100 zuletzt abgeschlossenen. Bei Lesefehlern
+meldet die laufende Status-API HTTP 503. Der Monitor kennzeichnet den
+letzten Stand als veraltet. Bei Startfehlern das Bot-Journal prüfen.
+Vor einer Reparatur Bot und Timer anhalten, laufenden Ingest abwarten
+und die Datei sichern. Keine leere Liste einsetzen, sonst gehen offene
+Aufträge verloren.
+
 **Entscheidungen verfallen nicht mehr lautlos (Story 10.10, 2026-11-16):**
 Scheitert die Ausführung nur an einer noch nicht erfüllten Voraussetzung
 (Unit noch unbekannt/pending, oder As-is-Unit noch nicht tag-complete),

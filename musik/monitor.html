@@ -44,6 +44,7 @@
 <h1>🎵 musik Import-Monitor</h1>
 <div class="sub">vom musik-Bot ausgeliefert (bot_http :8283, same-origin) —
     <a href="#" id="mgLink">← zurück zur MusicGrabber-UI (:38274)</a> · Poll alle 5 s</div>
+<div id="monitorErr" class="mon-err" style="display:none"></div>
 <div id="monitorContent"></div>
 <script>
 (function () {
@@ -195,6 +196,13 @@
         return `<div class="mon-rev"><h3>⚠️ Review-Queue: ${review.length} Unit(s) warten auf eine Entscheidung</h3>${items}${more}</div>`;
     }
 
+    function jobIcon(status) {
+        return status === "done" ? "✅"
+            : ["partial", "unverified"].includes(status) ? "⚠️"
+            : status === "error" ? "❌"
+            : status === "running" ? "🔄" : "⏳";
+    }
+
     function jobsHtml(jobs) {
         if (!jobs) return "";
         const parts = [];
@@ -205,7 +213,7 @@
         }
         parts.push(`<div class="mon-item mon-mut">⏳ wartend: ${jobs.queued ?? 0}</div>`);
         for (const j of (jobs.recent || []).slice(0, 5)) {
-            const icon = j.status === "done" ? "✅" : "❌";
+            const icon = jobIcon(j.status);
             const head = String(j.summary || j.text || "").split("\n")[0].slice(0, 110);
             const age = j.finished ? ` · ${esc(relAge(j.finished))}` : "";
             parts.push(`<div class="mon-item mon-mut">${icon} ${esc(head)}${age}</div>`);
@@ -391,37 +399,55 @@
 
     function myJobs() {
         try {
-            return JSON.parse(sessionStorage.getItem("monJobs") || "[]");
+            // Older tabs saved only IDs. Never infer completion from absence.
+            return JSON.parse(sessionStorage.getItem("monJobs") || "[]")
+                .map(item => typeof item === "string" ? { id: item } : item)
+                .filter(item => item && typeof item.id === "string");
         } catch (e) {
             return [];
         }
     }
 
+    function saveMyJobs(jobs) {
+        try {
+            const value = JSON.stringify(jobs);
+            if (sessionStorage.getItem("monJobs") !== value) sessionStorage.setItem("monJobs", value);
+        } catch (e) {
+            // A disabled or full session store must not hide a successful submission.
+        }
+    }
+
     function rememberJob(id) {
         if (!id) return;
-        const jobs = myJobs().filter(j => j !== id);
-        jobs.unshift(id);
-        sessionStorage.setItem("monJobs", JSON.stringify(jobs.slice(0, 8)));
+        const jobs = myJobs().filter(j => j.id !== id);
+        jobs.unshift({ id });
+        saveMyJobs(jobs);
     }
 
     function myJobsHtml(jobsAll) {
-        const ids = myJobs();
-        if (!ids.length) return "";
-        const byId = {};
-        for (const j of (jobsAll || [])) byId[j.id] = j;
-        const rows = ids.map(id => {
-            const j = byId[id];
+        const saved = myJobs();
+        if (!saved.length) return "";
+        const byId = new Map((jobsAll || []).map(j => [j.id, j]));
+        let history = 0;
+        const visible = saved.filter(item => {
+            const j = byId.get(item.id);
+            if (j) item.terminal = j.terminal;
+            return (j && !j.terminal) || ++history <= 8;
+        });
+        saveMyJobs(visible);
+        const rows = visible.map(({id, terminal}) => {
+            const j = byId.get(id);
             if (!j) {
-                return `<div class="mon-item mon-mut">⏳ ${esc(id)} ` +
-                    "(wartet auf Ausführung…)</div>";
+                const note = terminal ? "abgeschlossen, Historie abgelaufen" : "Auftrag unbekannt";
+                return `<div class="mon-item mon-mut">${esc(id)} · ${note}</div>`;
             }
-            const icon = j.status === "done" ? "✅"
-                : j.status === "error" ? "❌"
-                    : j.status === "running" ? "🔄" : "⏳";
+            const icon = jobIcon(j.status);
             const head = String(j.summary || j.text || "")
                 .split("\n")[0].slice(0, 120);
             const age = j.created ? ` · ${esc(relAge(j.created))}` : "";
-            return `<div class="mon-item">${icon} ${esc(head)}${age}</div>`;
+            const label = {queued: "wartet", running: "läuft", done: "abgeschlossen",
+                error: "Fehler", partial: "teilweise abgeschlossen", unverified: "ungeprüft"};
+            return `<div class="mon-item">${icon} ${esc(id)} · ${esc(label[j.status] || j.status)} · ${esc(head)}${age}</div>`;
         }).join("");
         return `<div class="mon-box"><h3>Meine Aufträge (diese Sitzung)</h3>${rows}</div>`;
     }
@@ -457,7 +483,6 @@
         if (!box) return;
         box.innerHTML =
             `<div class="mon-wrap">` +
-            `<div id="monitorErr" class="mon-err" style="display:none"></div>` +
             `<div id="monitorMsg" class="mon-msg" style="display:${msgText ? "" : "none"}">${esc(msgText || "")}</div>` +
             myJobsHtml(snap.jobs_all) +
             headHtml(snap) +
@@ -541,6 +566,11 @@
     async function tick() {
         try {
             const r = await fetch("/api/status");
+            if (r.status === 503) {
+                const out = await r.json().catch(() => ({}));
+                setError((out.error || "Jobspeicher nicht verfügbar") + " – Status nicht aktuell.");
+                return;
+            }
             if (!r.ok) throw new Error("HTTP " + r.status);
             lastSnap = await r.json();
             render(lastSnap);
