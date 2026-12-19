@@ -9,6 +9,7 @@ non-reviewable statuses are skipped with messages, singleton-override
 guard, and the CSV/report writers run against a patched reports dir.
 """
 
+import csv
 import os
 import sys
 import tempfile
@@ -18,6 +19,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import beets  # noqa: E402
 import musik.paths as paths_mod  # noqa: E402
+from musik import jobs, spool  # noqa: E402
 from musik import engine as engine_mod  # noqa: E402
 from musik import report as report_mod  # noqa: E402
 from musik import review as review_mod  # noqa: E402
@@ -39,6 +41,7 @@ def main() -> int:
         rd = os.path.join(tmp, "reports")
         os.makedirs(rd)
         paths_mod.state_dir = lambda: sd
+        jobs.state_dir = spool.state_dir = paths_mod.state_dir
         paths_mod.reports_dir = lambda: rd
         report_mod.reports_dir = lambda: rd  # Module-Bindung in report.py
 
@@ -61,6 +64,7 @@ def main() -> int:
         for path, status, extra in (
                 (r"C:\r\beta", "review", {}),
                 (r"C:\r\gamma", "review", {"singleton": True}),
+                (r"C:\r\third", "review", {"singleton": True}),
                 (r"C:\r\delta", "auto", {}),
                 (r"C:\r\epsilon", "review", {}),
                 (r"C:\r\zeta", "review", {"singleton": True}),
@@ -90,17 +94,80 @@ def main() -> int:
                  "year": "2004", "distance": 0.4, "source": "mb"}]})
         state_mod.save(st)
 
+        # A queued choice must never follow its rank to a different release.
+        alpha = state_mod.get_unit(st, r"C:\r\alpha")
+        stale = {"unit_path": alpha["path"], "decision": "accept",
+                 "candidate_id": "orig", "unit_version": "old"}
+        applied, deferred, msgs = review_mod.apply_decisions_rows([stale])
+        assert not CALLS and (applied, deferred) == (0, 1), (CALLS, msgs)
+        assert "neu auswählen" in msgs[0]
+
+        def choose(unit, rank):
+            return {"unit_path": unit["path"], "decision": ("accept", "accept2", "accept3")[rank-1],
+                    "candidate_id": review_mod.cand_id(unit, rank),
+                    "unit_version": review_mod.unit_version(unit)}
+
+        original = choose(alpha, 1)
+        beta = state_mod.get_unit(st, r"C:\r\beta")
+        # Spool after reordering, old rank-only records and a renewed unit.
+        def drain(row):
+            jid = jobs.add_job("review", 0)["id"]
+            spool.add("review", jid, {"decisions": [row]})
+            with paths_mod.ingest_lock() as locked:
+                assert locked and spool.drain_and_execute() == 1
+            assert not spool.take()
+            return jobs.get_job(jid)["summary"]
+
+        changed = state_mod.load()
+        state_mod.get_unit(changed, alpha["path"])["candidates"].reverse()
+        state_mod.save(changed)
+        assert "neu auswählen" in drain(original)
+        changed = state_mod.load()
+        current = state_mod.get_unit(changed, alpha["path"])
+        current["candidates"].reverse()
+        current["updated"] += 1
+        state_mod.save(changed)
+        assert "neu auswählen" in drain(original)
+        assert "neu auswählen" in drain({"unit_path": alpha["path"], "decision": "accept"})
+        assert not CALLS
+        alpha = state_mod.get_unit(state_mod.load(), alpha["path"])
+
         # 1) accept → Kandidat 1; accept2 → Kandidat 2
-        applied, deferred, msgs = review_mod.apply_decisions_rows([
-            {"unit_path": r"C:\r\alpha", "decision": "accept"},
-            {"unit_path": r"C:\r\beta", "decision": "accept2"},
-        ])
-        assert applied == 2 and deferred == 0, (applied, deferred, msgs)
+        applied, deferred, msgs = review_mod.apply_decisions_rows([choose(alpha, 1)])
+        assert applied == 1 and deferred == 0, (applied, deferred, msgs)
+        assert "1 angewandt" in drain(choose(beta, 2))
+        drain(choose(beta, 2))
+        assert len(CALLS) == 2, CALLS
         assert CALLS[0]["forced"]["album_id"] == "cand-1", CALLS
         assert CALLS[1]["forced"]["album_id"] == "beta-2", CALLS
         assert any("angewandt [auto]" in m for m in msgs), msgs
         fresh = state_mod.get_unit(state_mod.load(), r"C:\r\alpha")
         assert fresh["status"] == "auto", fresh
+
+        # CSV round trip, including numeric Discogs IDs and K3.
+        changed = state_mod.load()
+        third = state_mod.get_unit(changed, r"C:\r\third")
+        third["candidates"] = [{"id": "one"}, {"id": "two"}, {"id": 345}]
+        state_mod.save(changed)
+        csv_path = review_mod.write_review_csv(changed)
+        with open(csv_path, encoding="utf-8-sig", newline="") as fh:
+            row = next(r for r in csv.DictReader(fh) if r["unit_path"] == third["path"])
+        row["decision"] = "accept3"
+        def write_choice(**changes):
+            with open(csv_path, "w", encoding="utf-8-sig", newline="") as fh:
+                writer = csv.DictWriter(fh, fieldnames=review_mod.REVIEW_COLUMNS)
+                writer.writeheader()
+                writer.writerow({**row, **changes})
+        for invalid in ({"unit_version": ""}, {"cand3_id": "two"}):
+            write_choice(**invalid)
+            assert review_mod.apply_decisions(csv_path) == 1 and len(CALLS) == 2
+        write_choice()
+        choice = review_mod.read_decisions(csv_path)[0]
+        assert choice["candidate_id"] == "345"
+        assert review_mod.apply_decisions(csv_path) == 0
+        assert CALLS[-1]["forced"]["track_id"] == "345"
+        drain(choice)
+        assert len(CALLS) == 3
 
         # 2) ignore → Statuswechsel ohne Engine-Aufruf
         calls_before = len(CALLS)

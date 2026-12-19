@@ -1,15 +1,38 @@
 """Review queue: review.csv (user decisions) and unidentified.csv.
 
 review.csv is generated from every unit with status `review`. The user
-fills in the `decision` column (accept / accept2 / override / unmatched /
+fills in the `decision` column (accept / accept2 / accept3 / override / unmatched /
 ignore) and optional override columns, then `musik apply` processes the
 edited file in batch.
 """
 
 import csv
+import hashlib
+import json
 import os
 
 from . import state as state_mod
+
+CANDIDATE_RANK = {"accept": 1, "accept2": 2, "accept3": 3}
+RESELECT = "Auswahl veraltet oder nicht prüfbar, bitte neu auswählen"
+
+
+def unit_version(unit: dict) -> str:
+    """Bind the displayed unit, including updated, files and candidate order.
+
+    Recording a refused click must not invalidate another current selection.
+    """
+    content = {k: v for k, v in unit.items() if k != "last_action"}
+    encoded = json.dumps(content, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode()).hexdigest()
+
+
+def matches_selection(unit: dict, row: dict) -> bool:
+    rank = CANDIDATE_RANK[row["decision"]]
+    current = cand_id(unit, rank)
+    return bool(current.strip() and row.get("candidate_id") == current
+                and row.get("unit_version") == unit_version(unit))
+
 
 REVIEW_COLUMNS = [
     "unit",               # "Artist - Album (N Tracks)" — identity up front
@@ -22,7 +45,8 @@ REVIEW_COLUMNS = [
     "cand2_artist", "cand2_album", "cand2_distance", "cand2_id",
     "cand3_artist", "cand3_album", "cand3_distance", "cand3_id",
     "unit_path",          # exact key for apply — fill decisions, don't edit
-    "decision",           # accept | accept2 | override | unmatched | ignore
+    "unit_version",
+    "decision",           # accept | accept2 | accept3 | override | unmatched | ignore
     "override_artist",
     "override_album",
     "override_mbid",
@@ -64,6 +88,7 @@ def _review_row(unit: dict) -> dict:
         "guessed_album": guessed.get("album", ""),
         "n_files": unit.get("n_files", ""),
         "unit_path": unit["path"],
+        "unit_version": unit_version(unit),
         "decision": "",
         "override_artist": "",
         "override_album": "",
@@ -89,10 +114,9 @@ def write_review_csv(state: dict) -> str:
     ]
     units_with_review.sort(key=lambda u: u["path"])
     with open(path, "w", encoding="utf-8-sig", newline="") as fh:
-        w = csv.DictWriter(fh, fieldnames=REVIEW_COLUMNS)
+        w = csv.DictWriter(fh, fieldnames=REVIEW_COLUMNS, extrasaction="ignore")
         w.writeheader()
-        for u in units_with_review:
-            w.writerow({k: _review_row(u).get(k, "") for k in REVIEW_COLUMNS})
+        w.writerows(_review_row(u) for u in units_with_review)
     return path
 
 
@@ -124,9 +148,12 @@ def read_decisions(csv_path: str) -> list[dict]:
             decision = (row.get("decision") or "").strip().lower()
             if not decision:
                 continue
+            rank = CANDIDATE_RANK.get(decision)
             out.append({
                 "unit_path": row.get("unit_path", ""),
                 "decision": decision,
+                "candidate_id": row.get(f"cand{rank}_id", "") if rank else "",
+                "unit_version": row.get("unit_version", ""),
                 "override_artist": (row.get("override_artist") or "").strip(),
                 "override_album": (row.get("override_album") or "").strip(),
                 "override_mbid": (row.get("override_mbid") or "").strip(),
@@ -137,19 +164,24 @@ def read_decisions(csv_path: str) -> list[dict]:
 
 def apply_decisions(csv_path: str | None = None) -> int:
     """Process an edited review.csv: re-import accepted/overridden units."""
-    from .paths import reports_dir
+    from .paths import ingest_lock, reports_dir
 
-    csv_path = csv_path or os.path.join(reports_dir(), "review.csv")
-    if not os.path.isfile(csv_path):
-        print(f"no review csv at {csv_path}")
-        return 1
-    apply_decisions_rows(read_decisions(csv_path))
-    return 0
+    with ingest_lock() as locked:
+        if not locked:
+            print("Review: Import läuft, bitte später erneut versuchen")
+            return 1
+        csv_path = csv_path or os.path.join(reports_dir(), "review.csv")
+        if not os.path.isfile(csv_path):
+            print(f"no review csv at {csv_path}")
+            return 1
+        _, deferred, _ = apply_decisions_rows(read_decisions(csv_path))
+        return int(bool(deferred))
 
 
 def apply_decisions_rows(rows: list[dict]) -> tuple[int, int, list[str]]:
     """Entscheidungen direkt ausführen (Shape wie read_decisions-Zeilen:
-    unit_path/decision/override_*/notes). Der CSV-freie Einstieg für den
+    unit_path/decision/override_*/notes sowie candidate_id und unit_version
+    bei Kandidatenwahl). Der CSV-freie Einstieg für den
     Import-Monitor (Story 9.5) — Aufrufer koordiniert den ingest.lock.
     Liefert (angewandt, zurückgestellt, Meldungen je Entscheidung).
     Story 5.11: „zurückgestellt" = der Apply lief, aber die Unit fiel in
@@ -196,12 +228,16 @@ def apply_decisions_rows(rows: list[dict]) -> tuple[int, int, list[str]]:
             continue
 
         forced = {}
-        if d["decision"] == "accept":
-            forced["album_id"] = cand_id(unit, 1)
-            forced["track_id"] = cand_id(unit, 1)
-        elif d["decision"] == "accept2":
-            forced["album_id"] = cand_id(unit, 2)
-            forced["track_id"] = cand_id(unit, 2)
+        if d["decision"] in CANDIDATE_RANK:
+            if not matches_selection(unit, d):
+                state_mod.record_action(unit, d["decision"], "zurückgestellt", RESELECT)
+                state_mod.save(st)
+                deferred += 1
+                msg = f"{RESELECT}: {os.path.basename(d['unit_path'])}"
+                print(f"  {msg}")
+                messages.append(msg)
+                continue
+            forced["album_id"] = forced["track_id"] = d["candidate_id"]
         elif d["decision"] == "override":
             if d.get("override_mbid"):
                 forced["album_id"] = d["override_mbid"]

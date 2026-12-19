@@ -91,7 +91,7 @@ def main() -> int:
                              "album": "Alpha", "year": "2001",
                              "distance": 0.1, "source": "mb",
                              "n_tracks": 12},
-                            {"id": "cand-2", "artist": "A Two",
+                            {"id": 12345, "artist": "A Two",
                              "album": "Beta", "year": "2002",
                              "distance": 0.2, "source": "mb"}]
         # Story 5.12: letzte Entscheidung hängt an der Unit und wandert
@@ -226,13 +226,24 @@ def main() -> int:
             #    kind-review-Job; ohne decisions / unbekanntes Vokabular → 400
             code, out = _post(port, "/api/action", {"action": "review"})
             assert code == 400 and "decisions fehlt" in out["error"], (code, out)
+            shown = snap["review"][0]
+            assert [c["id"] for c in shown["candidates"]] == ["cand-1", "12345"]
+            selection = {"unit_path": shown["path"], "decision": "accept",
+                         "candidate_id": shown["candidates"][0]["id"],
+                         "unit_version": shown["unit_version"]}
+            for change in ({"candidate_id": None}, {"candidate_id": "12345"},
+                           {"unit_version": "old"}, {"unit_version": None}):
+                code, out = _post(port, "/api/action", {
+                    "action": "review", "decisions": [{**selection, **change}]})
+                assert code == 409 and "neu auswählen" in out["error"], out
             code, out = _post(port, "/api/action", {
                 "action": "review",
-                "decisions": [{"unit_path": r"C:\lib\review-album",
-                               "decision": "accept"}]})
+                "decisions": [selection]})
             assert code == 200, (code, out)
             revjob = qget()
             assert revjob["kind"] == "review", revjob
+            assert revjob["decisions"][0]["candidate_id"] == "cand-1"
+            assert revjob["decisions"][0]["unit_version"] == shown["unit_version"]
             assert revjob["decisions"][0]["decision"] == "accept", revjob
             assert revjob["decisions"][0]["unit_path"].endswith(
                 "review-album"), revjob

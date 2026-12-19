@@ -692,7 +692,8 @@ class Decider:
                 if prop.candidates:
                     task.candidates = list(prop.candidates) + list(candidates)
                     candidates = task.candidates
-                    match = prop.candidates[0]
+                    match = next((c for c in prop.candidates
+                                  if str(c.info.album_id) == str(forced_id)), None)
             if match is not None:
                 return "apply", self._apply_record(
                     match, "review-apply", f"forced album id {forced_id}", guessed

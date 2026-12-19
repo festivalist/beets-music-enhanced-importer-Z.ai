@@ -1607,6 +1607,27 @@ Bewusst später (eigene Story, kein Teil dieses EPICs): generelles
 Versions-Pinning für alle Import-Abhängigkeiten (Nutzer-Strategie
 2026-10-19).
 
+- [x] 9.12 **P1 Review an die angezeigte Aufnahme binden**
+      19.12.2026 lokal geprüft. Monitor und CSV binden K1–K3 an ID und
+      Unit-Version. Der Executor prüft beide erneut unter dem Ingest-Lock.
+      Alte oder veränderte Auswahlen bleiben zur erneuten Prüfung offen.
+      Auch die direkte ID-Suche akzeptiert nur den gewünschten Treffer.
+      Smokes für HTTP, Apply, CSV, Spool und Decider sowie JavaScript-Test
+      mit Aktualisierung zwischen Anzeige und Klick bestanden. Isolierte
+      Album- und Singleton-Fälle, keine Live-Importe oder Änderungen am Fetch.
+      Folge zu 9.5/9.6. `musik/monitor.html:445–448` und `musik/bot_http.py:318–348`
+      übermitteln für K1/K2 Pfad und Rang. `musik/review.py:198–204` ermittelt die
+      ID erst beim Ausführen. Im Test wurde nach Wechsel der Kandidaten statt orig
+      die ID changed erzwungen.
+      **Abnahme** Angezeigte ID und Unit-Version beim Einreihen festhalten, unter
+      Lock vor Ausführung vergleichen. Reihenfolge geändert, Unit erneuert und
+      verzögerter Spool müssen ohne fremde Anwendung eine neue Prüfung anfordern.
+      Unveränderte Auswahl genau einmal anwenden.
+      **Umsetzung** Die ID von `doReview` über `_action_review` bis
+      `apply_decisions_rows` verfolgen. Verzögerte Entscheidungen ohne verifizierbare
+      ID zur erneuten Auswahl zurückgeben. CSV-Review separat berücksichtigen.
+      **Codex** GPT-6.2 Astra · `high` · Test `smoke_bot_http.py`
+
 ## EPIC 10 — MusicGrabber 4.4-Flip (Analyse 2026-10-21, „los" 2026-10-21)
 
 Zielcheck: direkt am Nordstern — Reject-Keywords/Live-Version-Backstop

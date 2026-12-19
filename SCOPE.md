@@ -350,3 +350,8 @@ Servers erschöpfte. Ergebnis: Filmbestand mit unveränderten IDs, 241
 Junk-Einträge aus der Plex-Bibliothek entfernt (Dateien unberührt)
 — Zahlen s. ToDo 14.8. Einzelfall mit Freigabe, keine Regel: `musik`
 schreibt weiterhin nie in die Plex-Konfiguration (14.7).*
+
+*Scope change 2026-12-19 (Story 9.12). Eine Kandidatenwahl aus Monitor
+oder CSV gilt für die angezeigte ID am gewählten Rang und den angezeigten
+Stand der Unit. Das gilt auch beim Nachholen aus dem Spool. K3 hat die
+eigene Entscheidung `accept3`. Bei Abweichungen ist eine neue Auswahl nötig.*

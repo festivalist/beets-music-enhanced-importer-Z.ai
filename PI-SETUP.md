@@ -914,6 +914,12 @@ Web-UI: `http://192.168.50.43:38274` — nur LAN, kein Port-Forwarding (von
 unterwegs läuft alles über Telegram-Bot und Plexamp, nicht über MG).
 
 **9.3b Overlay-UI (Story 9.3–9.5, ADR-0001; Flip 4.4.0 = Story 10.1):**
+
+Nach dem Update den Monitor neu laden. Bei K1–K3 prüft der Bot die
+Kandidaten-ID und die Version der Unit beim Einreihen und vor dem
+Import. Bei einer veralteten Auswahl zeigt der Monitor „bitte neu
+auswählen“. Das gilt auch für alte Spool-Aufträge ohne ID und Version.
+Für ältere `review.csv` die Auswahl im aktuellen Export erneut treffen.
 Das Image ist **gepinnt
 (`g33kphr33k/musicgrabber:4.5.3`; seit 4.4 wohnt die App in
 `/opt/musicgrabber`)**; Updates sind bewusste Tag-Bumps mit
@@ -927,7 +933,7 @@ dort lebt der **Import-Monitor-Eintrag** (Nav „Monitor"): seit Story 11.7
 ausliefert: `http://192.168.50.43:8283/monitor`** — Laufstatus,
 filterbare Unit-Liste, Review-Queue, `_incoming`-Stau, Bot-Jobs (Poll
 alle 5 s, same-origin) **plus Aktionen**: Review-Units
-direkt entscheiden (K1/K2-Kandidat — mit Track-Anzahl zum
+direkt entscheiden (K1/K2/K3-Kandidat — mit Track-Anzahl zum
 Abgleich mit den eigenen Dateien (Story 9.10) —, As-is, Override,
 Ignorieren),
 Ingest-Lauf anstoßen, Netzwerk-Units zurücksetzen — alles mit

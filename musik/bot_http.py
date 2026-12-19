@@ -27,6 +27,7 @@ from . import cookies as cookies_mod
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import jobs as jobs_mod
+from . import review as review_mod
 from . import spool as spool_mod
 from . import state as state_mod
 
@@ -36,7 +37,7 @@ DEFAULT_PORT = 8283
 # (deckungsgleich mit _asis_candidates im Bot).
 CANDIDATE_STATUSES = ("review", "unmatched", "network", "pending")
 # review.csv-Vokabular (review.py) + reviewbare Ausgangs-Statusse
-REVIEW_DECISIONS = ("accept", "accept2", "override", "unmatched", "ignore")
+REVIEW_DECISIONS = (*review_mod.CANDIDATE_RANK, "override", "unmatched", "ignore")
 REVIEWABLE_STATUSES = ("review", "unmatched", "network")
 
 _refs: dict | None = None
@@ -74,14 +75,14 @@ def snapshot() -> dict:
          for u in state_mod.units(st).values()),
         key=lambda u: (u["status"], u["path"] or ""))
     # Review-Liste reicher als die slim Units: Kandidaten-Labels für die
-    # Aktions-Buttons im Tab (Story 9.5), ohne ids — die Apply-Logik liest
-    # sie selbst aus dem state.
+    # Aktions-Buttons mit genau der angezeigten ID und Unit-Version.
     review = []
     for u in state_mod.units(st).values():
         if u.get("status") != "review":
             continue
         review.append({
             "path": u.get("path"),
+            "unit_version": review_mod.unit_version(u),
             "reason": (u.get("reason") or "")[:200],
             "updated": u.get("updated"),
             "n_files": len(u.get("files") or []),
@@ -91,11 +92,12 @@ def snapshot() -> dict:
             "guessed": {k: (u.get("guessed") or {}).get(k, "")
                         for k in ("artist", "album")},
             "candidates": [
-                {"source": c.get("source", ""), "artist": c.get("artist", ""),
+                {"id": review_mod.cand_id(u, rank),
+                 "source": c.get("source", ""), "artist": c.get("artist", ""),
                  "album": c.get("album", ""), "year": c.get("year", ""),
                  "distance": c.get("distance", ""),
                  "n_tracks": c.get("n_tracks")}
-                for c in (u.get("candidates") or [])[:3]
+                for rank, c in enumerate((u.get("candidates") or [])[:3], 1)
             ],
         })
     review.sort(key=lambda u: u["path"] or "")
@@ -329,8 +331,15 @@ def _action_review(payload: dict) -> tuple[int, dict]:
                 or unit.get("status") not in REVIEWABLE_STATUSES):
             bad.append(d.get("unit_path", "?"))
             continue
+        selection = {}
+        if decision in review_mod.CANDIDATE_RANK:
+            selection = {"candidate_id": d.get("candidate_id"),
+                         "unit_version": d.get("unit_version")}
+            if not review_mod.matches_selection(unit, {"decision": decision, **selection}):
+                return 409, {"error": review_mod.RESELECT}
         canon.append({
             "unit_path": unit.get("path") or d["unit_path"],
+            **selection,
             "decision": decision,
             "override_artist": (d.get("override_artist") or "").strip(),
             "override_album": (d.get("override_album") or "").strip(),

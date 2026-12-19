@@ -159,7 +159,12 @@ when ignored; taps on stale offers (bot restart) get an alert.
    retry | ingest | review | upgrade_scan | upgrade_batch |
    upgrade_decide}` jobs into the same serial queue the
    Telegram bot uses (`review` carries `decisions` in the review.csv
-   vocabulary: accept/accept2/override/unmatched/ignore). The exception
+   vocabulary of `accept`, `accept2`, `accept3`, `override`, `unmatched` and
+   `ignore`). For K1–K3, send the displayed candidate's `id` as `candidate_id`
+   and the displayed unit's `unit_version`. HTTP 409 means the selection
+   needs to be made again. The worker checks both values again before
+   importing. For CSV review, keep the exported `candN_id` and `unit_version`
+   columns unchanged. Use a fresh export for older files. The exception
    is `bot_restart` (Story 13.8, the 13.4-acceptance "Pause" button):
    it validates that the given batch is `running` and then kills the
    bot process itself (delayed 5.9-style exit so the HTTP answer still

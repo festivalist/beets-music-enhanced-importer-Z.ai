@@ -172,7 +172,7 @@
             const label = [g.artist, g.album].filter(Boolean).join(" - ")
                 || baseName(u.path);
             const cands = (u.candidates || []).map((c, ci) =>
-                `<button class="mon-act" data-rev="${i}" data-dec="${ci ? "accept2" : "accept"}">K${ci + 1}: ${esc([c.artist, c.album].filter(Boolean).join(" - ") || c.source || "?")}${c.year ? " (" + c.year + ")" : ""} · ${c.n_tracks ?? "?"} Tracks</button>`);
+                `<button class="mon-act" data-rev="${i}" data-dec="${ci ? "accept" + (ci + 1) : "accept"}" ${c.id ? "" : "disabled"}>K${ci + 1}: ${esc([c.artist, c.album].filter(Boolean).join(" - ") || c.source || "?")}${c.year ? " (" + c.year + ")" : ""} · ${c.n_tracks ?? "?"} Tracks</button>`);
             // Story 5.12: letzter Entscheidungsversuch + Ergebnis an der
             // Unit — ein abgelehnter Klick bleibt sichtbar, kein Kreis
             const la = u.last_action;
@@ -443,9 +443,12 @@
             if (!artist && !album && !mbid) { alert("Override ohne Felder — abgebrochen."); return; }
             if (!confirm("Override-Import ausführen? Schreibt die Bibliothek.\n" + name)) return;
             postAction({ action: "review", decisions: [{ unit_path: u.path, decision: "override", override_artist: artist, override_album: album, override_mbid: mbid }] });
-        } else { // accept / accept2
+        } else { // accept / accept2 / accept3
+            const candidate = u.candidates[Number(dec.slice(6) || 1) - 1];
+            if (!candidate?.id || !u.unit_version) return setError("Bitte neu laden und erneut auswählen.");
             if (!confirm("Mit diesem Kandidaten importieren? Schreibt die Bibliothek.\n" + name)) return;
-            postAction({ action: "review", decisions: [{ unit_path: u.path, decision: dec }] });
+            postAction({ action: "review", decisions: [{ unit_path: u.path, decision: dec,
+                candidate_id: candidate.id, unit_version: u.unit_version }] });
         }
     }
 
@@ -468,9 +471,10 @@
                 filter = (filter === ch.dataset.st) ? null : ch.dataset.st;
                 if (lastSnap) render(lastSnap);
             }));
-        box.querySelectorAll(".mon-act[data-rev]").forEach(b =>
-            b.addEventListener("click", () =>
-                doReview(lastReviewShown[Number(b.dataset.rev)], b.dataset.dec)));
+        box.querySelectorAll(".mon-act[data-rev]").forEach(b => {
+            const shown = lastReviewShown[Number(b.dataset.rev)];
+            b.addEventListener("click", () => doReview(shown, b.dataset.dec));
+        });
         const upgScan = document.getElementById("monUpgScan");
         if (upgScan) upgScan.addEventListener("click", () => {
             if (confirm("Upgrade-Kandidaten neu scannen? (liest die Bibliothek, schreibt nur Report/Plan)")) {

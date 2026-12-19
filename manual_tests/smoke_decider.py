@@ -254,6 +254,16 @@ assert action == "skip" and record["status"] == "review", (action, record)
 assert "not among candidates" in record["reason"], record
 print("M6) forced id miss -> clean review skip OK")
 
+# A lookup by ID can return a different release first (Story 9.12).
+S.tag_album_compat = lambda items, **kw: types.SimpleNamespace(candidates=[rejected])
+action, record = dec.decide_album(fake_task([present]))
+assert action == "skip" and record["status"] == "review", record
+wanted = fake_match("Some Artist", "Some Album", dec.forced_album_id)
+S.tag_album_compat = lambda items, **kw: types.SimpleNamespace(candidates=[rejected, wanted])
+task = fake_task([present])
+action, record = dec.decide_album(task)
+assert action == "apply" and sess._match_for(task, record) is wanted, record
+
 # --- Story 2.8(a): apply-asis singletons hit the cross-engine dedup -------
 # same contract as case 5, but through choose_item's apply-asis branch
 # (the KK-upgrade path): a worse asis copy skips as duplicate, a better
