@@ -371,3 +371,8 @@ und meldet eine abgelaufene Historie nur nach beobachtetem Abschluss.*
 Audioprüfungen mit Dateiversion und Verfahren. Der Bericht weist
 Fingerprint-Stichproben, vollständige FLAC-Tests, Cache-Treffer und
 fehlende Prüfabdeckung getrennt aus. Alte Einträge verfallen.*
+
+*Scope change 2026-12-19 (Story 2.15). Die lokale Playlist-Planung
+ermittelt das MusicGrabber-Staging aus dem gewählten Verzeichnis oder
+dessen direktem Unterordner `musicgrabber`. Damit funktioniert auch der
+Standardpfad ohne Watchlist-API.*

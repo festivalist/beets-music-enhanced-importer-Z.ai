@@ -349,6 +349,9 @@ duplicate quality comparison, Plex refresh included. The dropzone is a
 configured ingest root (`musik: ingest: roots` in the Pi's config.yaml;
 default without that key: MusicGrabber staging only, behavior unchanged).
 Manual ingest of any folder on the Pi: `musik.py ingest --root <folder>`.
+For local MusicGrabber playlists, select either `_incoming/musicgrabber`
+or its parent `_incoming`. Both find `musicgrabber/Playlists/<Name>/`
+without the watchlist API. An M3U file preserves the track order.
 Same-named drops never merge (a `-2` suffix keeps them separate album
 folders), leftovers that need review stay in the dropzone until decided.
 

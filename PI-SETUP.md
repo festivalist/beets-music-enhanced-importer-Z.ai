@@ -1055,6 +1055,10 @@ Installer (70-musicgrabber) prüft Overlay-Datei und
   Singletons (nicht als VA-Album) und legt automatisch die Plex-Playlist an —
   die echte Reihenfolge liefert aber nur MGs eigene M3U; ohne sie gilt
   alphabetische Sortierung als bester Kompromiss.
+  Für lokale Listen genügt als Ingest-Root entweder `_incoming/musicgrabber`
+  oder `_incoming`. Beide finden dieselben Listen unter
+  `musicgrabber/Playlists/<Name>/` auch ohne Watchlist-API. Ein benachbarter
+  `windows/Playlists/`-Ordner bleibt bei der MG-Planung außen vor.
 - **Watched Playlists/Artists anlegen (Story 3.1/3.2):** im Watched-Tab
   bzw. Artists-Tab der MG-UI. Pflichtwerte je Playlist: **„Playlists-
   Ordner benutzen"** (use_playlists_dir — sonst landen die Tracks in
@@ -1087,8 +1091,8 @@ transient — `musik-ingest.timer` (mit `install.sh` installiert, alle 15 min,
 `flock`-gesichert) läuft die Kette scan → import (MusicBrainz) → asis →
 cleanup → Genre/Cover → Plex-Scan über `_incoming/musicgrabber`. Manuell:
 `.venv/bin/python musik.py ingest`. Damit landet MusicGrabber-Ausgabe
-zuverlässig getagggt und nach config.yaml einsortiert in der Bibliothek
-(MG-`Playlists/*.m3u` folgen mit Story 2.2). Hinweis: Der Timer kollidiert
+getaggt und nach `config.yaml` einsortiert in der Bibliothek.
+Hinweis: Der Timer kollidiert
 selten mit einem laufenden Bot-Import (beide schreiben die beets-DB) — dann
 errors einer Seite, der nächste Timer-Lauf holt nach.
 **Seit 2026-10-20 (Enrich-Gate):** Der art/genre-Backfill fasst nur noch

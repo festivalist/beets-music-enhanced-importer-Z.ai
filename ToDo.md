@@ -353,6 +353,22 @@ musik-dev-prinzipien):**
       smoke_playlists 3b (beide Matcher-Regeln + Negativfall); Suite
       28/28 auf Win und Pi. PI-SETUP 9.4-Watchlist-Absatz ergänzt.
 
+- [x] 2.15 **P2 MG-Playlist-Verzeichnis bei direktem Einstieg erkennen**
+      **Erledigt 2026-12-19** Gemeinsame Erkennung des MG-Verzeichnisses.
+      `smoke_ingest_roots` prüft beide Einstiege ohne Watchlist-API mit
+      zwei WAV-Dateien, mit und ohne M3U, Singleton-Aufteilung und fremden
+      Nachbarordnern. Die Änderung betrifft nur lokale Playlist-Planung.
+      `musik/ingest.py:56–75,295–334,550–565` ergänzt am direkten MG-Root nochmals
+      `musicgrabber`. Eine gewöhnliche Playlist unter `Playlists/` ergab im Test
+      null Pläne am MG-Root und einen am Elternverzeichnis. API-Watchlists decken
+      diesen Fall nicht ab.
+      **Abnahme** Beide erlaubten Root-Varianten auf dasselbe Staging auflösen.
+      Dieselbe lokale MG-Playlist in beiden Fällen genau einmal planen. Fremde
+      Nachbarverzeichnisse auslassen.
+      **Umsetzung** `_mg_playlist_plans` mit derselben lokalen Liste unter beiden
+      Root-Varianten prüfen. Die API-Watchlist dabei abschalten.
+      **Codex** GPT-6.1 Sol · `medium` · Test `smoke_ingest_roots.py`
+
 ## EPIC 3 — Beschaffung ohne Nutzerinteraktion
 
 - **3.3-Report-Fall 1 (16.11., Klare Kante):** Playlist vom Nutzer abgenommen

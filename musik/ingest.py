@@ -248,9 +248,13 @@ def _ingest_run(root: str | None, tok_before: str | None) -> int:
     return 0
 
 
-def _has_mg_layout(root: str) -> bool:
-    return (os.path.basename(os.path.normpath(root)).lower() == "musicgrabber"
-            or os.path.isdir(os.path.join(root, "musicgrabber")))
+def _mg_staging_root(root: str) -> str | None:
+    """Resolve the selected root only, never a sibling dropzone."""
+    root = os.path.normpath(root)
+    if os.path.basename(root).lower() == "musicgrabber":
+        return root
+    child = os.path.join(root, "musicgrabber")
+    return child if os.path.isdir(child) else None
 
 
 def _mg_root(roots: list[str]) -> str:
@@ -262,7 +266,7 @@ def _mg_root(roots: list[str]) -> str:
     review unit from this staging gets as-is'd (rebuild keys on "unit
     paths live under job_dir")."""
     for r in roots:
-        if _has_mg_layout(r):
+        if _mg_staging_root(r) is not None:
             return r
     from .paths import incoming_dir
 
@@ -296,8 +300,8 @@ def _mg_playlist_plans(root: str, ids=None) -> list[dict]:
     """Story 2.2: MusicGrabber playlist staging (Playlists/<Name>/) —
     the scanned units force singleton split (playlist tracks belong on
     their real albums / Singles, not as one VA album) and the playlist
-    specs get prepared for the post-import build. [] on roots without a
-    musicgrabber/Playlists subtree. `ids`: the run's pre-import item-id
+    specs get prepared for the post-import build. Accept the MG staging
+    directory or its parent. `ids`: the run's pre-import item-id
     snapshot (14.5 — one library load per run instead of one per plan)."""
     from types import SimpleNamespace
 
@@ -305,8 +309,10 @@ def _mg_playlist_plans(root: str, ids=None) -> list[dict]:
     from . import state as state_mod
     from .playlists import _safe_filename
 
-    orig_marker = os.path.normpath(
-        os.path.join(root, "musicgrabber", "Playlists"))
+    staging = _mg_staging_root(os.path.abspath(root))
+    if staging is None:
+        return []
+    orig_marker = os.path.join(staging, "Playlists")
     norm_marker = os.path.normcase(orig_marker)
     if not os.path.isdir(orig_marker):
         return []
