@@ -366,3 +366,8 @@ automatische Wiederholung, um doppelte Importe zu vermeiden.*
 zur Grenze von 100 Einträgen. Bot und Timer verwerfen veraltete
 Schreibversuche. Der Monitor zeigt alle offenen Aufträge der Sitzung
 und meldet eine abgelaufene Historie nur nach beobachtetem Abschluss.*
+
+*Scope change 2026-12-19 (Story 12.7). Doctor speichert erfolgreiche
+Audioprüfungen mit Dateiversion und Verfahren. Der Bericht weist
+Fingerprint-Stichproben, vollständige FLAC-Tests, Cache-Treffer und
+fehlende Prüfabdeckung getrennt aus. Alte Einträge verfallen.*

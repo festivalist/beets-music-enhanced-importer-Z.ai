@@ -3,9 +3,8 @@
 Report-only by default; writing happens only with --fix:
 - dead DB rows (file gone) — removed with --fix
 - orphan audio files under the library root that no DB row knows
-- bitrot: FLAC decode-tested against their internal MD5 via flac.exe,
-  other formats via fpcalc when chroma has no stored fingerprint;
-  passes are cached by (mtime, size) and --quick skips unchanged files
+- FLAC decode tests and fingerprint samples for other formats
+  with a positive cache keyed by file version and check method
 - albums without art / genre counts (backfilled with --fix)
 - items whose paths are near the Windows MAXPATH limit
 - Plex sections that enclose the library root (report only — the
@@ -26,85 +25,83 @@ from .paths import BIN_DIR, FPCALC, PROJECT_DIR, reports_dir
 from .scan import openable
 from . import engine
 
-FLAC_EXE = os.path.join(BIN_DIR, "flac.exe") if os.name == "nt" else (
-    shutil.which("flac") or ""
-)
+FLAC_EXE = os.path.join(BIN_DIR, "flac.exe")
+AUDIO_TIMEOUT = 120
 LONG_PATH_LIMIT = 240
 BEETS_ENV = {**os.environ, "BEETSDIR": PROJECT_DIR}
 
 
-def _decode_test(exe: str, args: list[str], path: str) -> str | None:
-    """Run a decode-tool on one file; None = ok, else a short error."""
+def _audio_tool(bundled, name):
+    if os.name == "nt" and os.path.isfile(bundled):
+        return bundled
+    return shutil.which(name)
+
+
+def _decode_test(exe: str, args: list[str], path: str, *, fingerprint=False) -> str | None:
+    """Return a diagnostic on rejection. Tool failures raise OSError."""
     try:
         r = subprocess.run(
-            [exe, *args, openable(path)],
+            [exe, *args, openable(path)], timeout=AUDIO_TIMEOUT,
             capture_output=True, text=True, errors="replace",
         )
-    except OSError as e:
-        return str(e)
+    except subprocess.TimeoutExpired as exc:
+        raise TimeoutError(f"timeout after {AUDIO_TIMEOUT}s") from exc
     if r.returncode == 0:
+        if fingerprint and not any(line.startswith("FINGERPRINT=") and line[12:].strip()
+                                   for line in r.stdout.splitlines()):
+            raise OSError("no fingerprint returned")
         return None
     out = (r.stderr or r.stdout or "").strip().replace("\n", " ")
     return (out or f"exit code {r.returncode}")[:200]
 
 
-def _cache_key(path: str) -> str:
-    try:
-        st = os.stat(openable(path))
-        return f"{int(st.st_mtime)}:{st.st_size}"
-    except OSError:
-        return ""
+def _cache_key(path: str, method: str) -> str:
+    st = os.stat(openable(path))
+    return f"{method}:{st.st_dev}:{st.st_ino}:{st.st_size}:{st.st_mtime_ns}:{st.st_ctime_ns}"
 
 
-def check_audio(items, ok_cache: dict, quick: bool) -> tuple[list[str], list[str], dict]:
-    """Decode-test library files. Returns (corrupt, skipped_notes, new_cache)."""
-    if not os.path.isfile(FLAC_EXE):
-        print("note: bin\\flac.exe missing — re-run install.bat to enable "
-              "FLAC bitrot checks")
-    corrupt: list[str] = []
-    notes: list[str] = []
-    new_cache: dict = {}
-    checked = skipped = 0
+def check_audio(items, ok_cache: dict, quick: bool, *, stats=None) -> tuple[list[str], list[str], dict]:
+    """Return failed checks, untested paths with reasons, and verified passes."""
+    flac = _audio_tool(FLAC_EXE, "flac")
+    fpcalc = _audio_tool(FPCALC, "fpcalc")
+    corrupt, notes, new_cache = [], [], {}
+    counts = {"flac": 0, "fpcalc": 0, "cached": 0}
     for item in items:
         path = os.fsdecode(item.path)
-        if not os.path.isfile(openable(path)):
+        name = os.path.normcase(path)
+        is_flac = path.lower().endswith(".flac")
+        tool, exe = ("flac", flac) if is_flac else ("fpcalc", fpcalc)
+        method = "flac-test-v1" if is_flac else "fpcalc-sample-v1"
+        try:
+            key = _cache_key(path, method)
+            if not exe:
+                notes.append(f"{path} — {tool} missing")
+                continue
+            if quick and ok_cache.get(name) == key:
+                new_cache[name] = key
+                counts["cached"] += 1
+                continue
+            args = ["-t", "--totally-silent"] if is_flac else []
+            err = _decode_test(exe, args, path, fingerprint=not is_flac)
+            if key != _cache_key(path, method):
+                notes.append(f"{path} — changed during {tool} check")
+                continue
+        except OSError as exc:
+            notes.append(f"{path} — {tool}: {exc}")
             continue
-        key = _cache_key(path)
-        cached = ok_cache.get(os.path.normcase(path))
-        if cached and key and cached == key and quick:
-            new_cache[os.path.normcase(path)] = cached
-            skipped += 1
-            continue
-        ext = os.path.splitext(path)[1].lower()
-        err = None
-        if ext == ".flac":
-            if os.path.isfile(FLAC_EXE):
-                err = _decode_test(FLAC_EXE, ["-t", "--totally-silent"], path)
-            # without flac.exe: no FLAC coverage (note printed once)
-        elif item.get("acoustid_fingerprint"):
-            # decoded fine at import; only re-test when changed since the
-            # last pass (mtime/size differ from the cache)
-            if not (cached and key and cached == key) and os.path.isfile(FPCALC):
-                err = _decode_test(FPCALC, [], path)
-        elif os.path.isfile(FPCALC):
-            # chroma stored no fingerprint -> never fully decoded anywhere
-            err = _decode_test(FPCALC, [], path)
-        else:
-            notes.append(path)
-        checked += 1
+        counts[tool] += 1
         if err:
-            corrupt.append(f"{path} — {err}")
-            print(f"  CORRUPT: {path} — {err}")
+            corrupt.append(f"{path} — {tool}: {err}")
+            print(f"  FAILED: {corrupt[-1]}")
         else:
-            if key:
-                new_cache[os.path.normcase(path)] = key
+            new_cache[name] = key
+        checked = counts["flac"] + counts["fpcalc"]
         if checked % 250 == 0:
-            print(f"  ... {checked} files decode-tested, {len(corrupt)} corrupt so far")
-    if notes:
-        print(f"note: {len(notes)} non-FLAC file(s) without fingerprint skipped "
-              "(fpcalc missing)")
-    print(f"audio decode test: {checked} tested, {skipped} skipped via cache "
-          f"(--quick), {len(corrupt)} corrupt")
+            print(f"  ... {checked} audio checks, {len(corrupt)} failed so far")
+    if stats is not None:
+        stats.update(counts)
+    print(f"audio: {counts['flac']} FLAC decode tests, {counts['fpcalc']} fingerprint samples, "
+          f"{counts['cached']} cache hits, {len(notes)} untested, {len(corrupt)} failed")
     return corrupt, notes, new_cache
 
 
@@ -268,7 +265,7 @@ def cmd_doctor(fix: bool = False, quick: bool = False, limit: int | None = None)
     if limit and limit < len(items):
         step = max(1, len(items) // limit)
         audio_items = items[::step][:limit]
-        audio_note = f"decode test limited to {len(audio_items)} of {len(items)} files (spot check)"
+        audio_note = f"audio checks limited to {len(audio_items)} of {len(items)} files (spot check)"
 
     dead: list[tuple[int, str]] = []  # (item id, printable path)
     long_paths: list[str] = []
@@ -299,7 +296,8 @@ def cmd_doctor(fix: bool = False, quick: bool = False, limit: int | None = None)
     missing_genre = [a for a in albums if not getattr(a, "genres", None)]
 
     ok_cache = (state_mod.load().get("meta") or {}).get("doctor_ok") or {}
-    corrupt, skip_notes, new_cache = check_audio(audio_items, ok_cache, quick)
+    audio_stats = {}
+    corrupt, skip_notes, new_cache = check_audio(audio_items, ok_cache, quick, stats=audio_stats)
 
     # persist the pass-cache (only files seen healthy this run survive)
     st = state_mod.load()
@@ -340,7 +338,7 @@ def cmd_doctor(fix: bool = False, quick: bool = False, limit: int | None = None)
         plex_findings, os.fsdecode(lib.directory))
     ignore_row, ignore_listing = plex_ignore_lines(plex_ignore)
     problems = (len(dead) + len(orphans) + len(corrupt)
-                + len(missing_art) + len(missing_genre)
+                + len(skip_notes) + len(missing_art) + len(missing_genre)
                 + len(plex_findings or []) + len(plex_ignore or []))
     lines = [
         "# Doctor report",
@@ -355,7 +353,11 @@ def cmd_doctor(fix: bool = False, quick: bool = False, limit: int | None = None)
         f"| dead DB rows (file gone) | {len(dead)} |",
         f"| orphan audio files (no DB row) | {len(orphans)} |",
         f"| incoming files in staging (not yet imported) | {len(incoming)} |",
-        f"| corrupt files (decode test) | {len(corrupt)} |",
+        f"| FLAC decode tests | {audio_stats['flac']} |",
+        f"| fingerprint samples (partial audio only) | {audio_stats['fpcalc']} |",
+        f"| cached audio checks | {audio_stats['cached']} |",
+        f"| untested audio files | {len(skip_notes)} |",
+        f"| failed audio checks | {len(corrupt)} |",
         f"| albums missing art | {len(missing_art)} |",
         f"| albums missing genre | {len(missing_genre)} |",
         f"| items over {LONG_PATH_LIMIT} chars | {len(long_paths)} |",
@@ -386,7 +388,8 @@ def cmd_doctor(fix: bool = False, quick: bool = False, limit: int | None = None)
         lines += [f"- `{e}`" for e in incoming[:15]]
         if len(incoming) > 15:
             lines.append(f"- ... and {len(incoming) - 15} more")
-    listing("Corrupt files", corrupt)
+    listing("Failed audio checks", corrupt)
+    listing("Untested audio files", skip_notes)
     listing("Albums missing art", [f"{a.albumartist} - {a.album}" for a in missing_art])
     listing("Albums missing genre", [f"{a.albumartist} - {a.album}" for a in missing_genre])
     listing(f"Paths over {LONG_PATH_LIMIT} chars", long_paths)

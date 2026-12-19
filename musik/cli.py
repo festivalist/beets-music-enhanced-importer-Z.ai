@@ -177,9 +177,9 @@ def _run(argv: list[str] | None = None) -> int:
     p_doc.add_argument("--fix", action="store_true",
                        help="remove dead DB rows, backfill missing art/genre")
     p_doc.add_argument("--quick", action="store_true",
-                       help="skip files already decode-tested (mtime/size cache)")
+                       help="reuse successful audio checks for unchanged files and methods")
     p_doc.add_argument("--limit", type=int, default=None,
-                       help="decode-test at most N files spread across the library (spot check)")
+                       help="check audio for at most N files spread across the library (spot check)")
 
     sub.add_parser("stats", help="library statistics (totals, formats, decades, top artists)")
 

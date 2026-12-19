@@ -692,8 +692,14 @@ sudo systemctl start musik-bot
 - Download-Playlists (m3u), die auf Pi-Tracks zeigen, die hierbei als
   Duplikat ersetzt wurden: einmal `.venv/bin/python musik.py plex
   --playlist all` neu hochladen.
-- `doctor --quick` ohne Limit decode-testet beim ersten Lauf ALLES
-  (Stunden) — für den Anfang `--limit 200` als Spot-Check nutzen.
+- `doctor --quick` prüft nach dem Update einmal alle Dateien neu. Das
+  kann Stunden dauern. Für eine erste Stichprobe genügt `--limit 200`.
+  Der Bericht trennt vollständige FLAC-Tests (`flac -t`) von
+  Fingerprint-Stichproben (`fpcalc`) für andere Formate. Beide Programme
+  müssen im PATH liegen. Fehlt ein Programm oder dauert der Aufruf länger
+  als 120 Sekunden, erscheint die Datei unter „Untested audio files“.
+  Beim nächsten Lauf prüft Doctor sie erneut. Nur bestandene Prüfungen
+  derselben Dateiversion und desselben Verfahrens zählen als Cache-Treffer.
 
 ## Phase 6 — Erst-Test (Checkliste)
 

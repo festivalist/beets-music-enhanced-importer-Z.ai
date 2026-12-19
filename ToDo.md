@@ -2262,6 +2262,27 @@ Timer daily 03:30 + weekly So 04:00 aktiv, ingest-timer unberührt.
 Suite 31/31 Win; Pi 30/31 (smoke_album_offer-Timing-Flake unter
 Restore/Backfill-Volllast — Smoke ist monkeypatched, kein Code-Defekt).
 
+- [x] 12.7 **P1 Doctor darf nur tatsächlich geprüfte Dateien positiv cachen**
+      **Erledigt 2026-12-19** Nur erfolgreiche Tests mit stabiler Dateiversion
+      und bekanntem Verfahren zählen. Zeitlimit 120 Sekunden pro Datei.
+      Geprüft mit simuliertem Toolausfall, Nachinstallation, Dateitausch und
+      echten lokalen Tools an synthetischem WAV, gültigem und defektem FLAC.
+      `musik/doctor.py:23–107` zählt und speichert auch ohne Decoder. Test ohne
+      Tools mit WAV und kaputtem FLAC ergab null Aufrufe, zwei positive
+      Cache-Einträge und anschließende Quick-Skips. `musik/paths.py:21` zeigt auf
+      fpcalc.exe, Linux stellt fpcalc über PATH bereit. Der Schlüssel nutzt Sekunden
+      und Größe.
+      **Abnahme** Systemtool auflösen, Decoder zeitlich begrenzen, ungeprüft separat
+      ausweisen und nur erfolgreiche Prüfungen mit genauer Dateiversion und
+      Prüfverfahren cachen. Altcache invalidieren. Tool fehlt, wird nachinstalliert,
+      hängt, Datei wechselt bei gleicher Größe in derselben Sekunde und echter
+      Cache-Hit sind unterscheidbar. Fingerprint nicht als vollständigen Decode
+      ausgeben.
+      **Umsetzung** `check_audio` erst ohne Tools, dann mit verfügbarer Prüfung und
+      anschließend im Quick-Modus aufrufen. Decoderaufrufe und gespeicherte
+      `doctor_ok`-Einträge zählen.
+      **Codex** GPT-6.2 Sol · `high` · Test neu `smoke_doctor_audio.py`
+
 ## EPIC 13 — Plex/Ingest-Last-Entzerrung (Diagnose 2026-12-14, Streaming-Ruckler)
 
 *Befund: 14.12. gegen Mittag stockte der Plex-Stream (Simpsons S37E07, Fire TV).

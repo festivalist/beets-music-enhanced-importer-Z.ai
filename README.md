@@ -424,8 +424,11 @@ musik.bat doctor                            :: health check: dead DB rows, orpha
                                             ::    long paths, Plex sections enclosing the library,
                                             ::    .plexignore patterns for _incoming/_trash/_backups
                                             ::    -> reports\doctor-report.md
-musik.bat doctor --quick                    :: skip files already decode-tested
-musik.bat doctor --limit 100                :: decode-test only ~100 files (spot check)
+musik.bat doctor --quick                    :: reuse verified checks for unchanged files
+                                            ::    FLAC full decode, other formats fpcalc sample
+                                            ::    missing tools and timeouts appear as untested
+                                            ::    old cache entries require a fresh check
+musik.bat doctor --limit 100                :: check audio for only ~100 files (spot check)
 musik.bat doctor --fix                      :: remove dead rows, backfill art/genre,
                                             ::    complete .plexignore
 musik.bat stats                             :: totals, formats, decades, top artists,
