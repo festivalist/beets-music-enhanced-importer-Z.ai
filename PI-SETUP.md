@@ -731,6 +731,8 @@ Nach kurzer Zeit muss das Album in **Plexamp** auftauchen.
 
 ## Phase 7 — Betrieb & Wartung
 
+Bei fehlender Plex-Bestätigung wiederholt Ingest die Watchlist-Zustellung am bisherigen M3U-Pfad. Entscheidend sind Anzahl und Reihenfolge der exportierten Dateipfade.
+
 | Aufgabe | Befehl |
 |---|---|
 | Bot-Status | `systemctl status musik-bot` |

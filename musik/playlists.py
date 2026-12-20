@@ -17,6 +17,7 @@ of parked review tracks can fill the missing entries and re-upload.
 """
 
 import difflib
+import hashlib
 import json
 import os
 import re
@@ -649,6 +650,33 @@ def _save_state(pl: dict) -> None:
     os.replace(tmp, p)
 
 
+def source_key(entry: dict) -> tuple:
+    """Ordered tracks already persist the source fields, even across repath."""
+    return (entry.get("source_id"), entry.get("artist"), entry.get("title"),
+            entry.get("file"))
+
+
+def _export_key(pl: dict) -> str:
+    paths = [t["dest"] for t in pl["tracks"] if t.get("dest")]
+    data = json.dumps([pl["m3u"], pl["name"], paths], ensure_ascii=False)
+    return hashlib.sha256(data.encode("utf-8")).hexdigest()
+
+
+def needs_upload(pl: dict) -> bool:
+    return bool(pl.get("m3u") and any(t.get("dest") for t in pl["tracks"])
+                and (pl.get("plex_pending")
+                     or pl.get("plex", {}).get("export") != _export_key(pl)))
+
+
+def _fill_repeats(tracks: list[dict]) -> None:
+    # Older watchlist states may have resolved only one repeated position.
+    resolved = {source_key(t): t for t in tracks if t.get("dest")}
+    for t in tracks:
+        match = resolved.get(source_key(t))
+        if match and not t.get("dest"):
+            t.update(dest=match["dest"], item_id=match.get("item_id"))
+
+
 def write_m3u(pl: dict, path: str | None = None) -> str:
     """(Re)write the .m3u for a playlist state; returns its path.
 
@@ -659,6 +687,8 @@ def write_m3u(pl: dict, path: str | None = None) -> str:
     'Umbenennung idempotent')."""
     path = path or pl.get("m3u") \
         or os.path.join(m3u_dir(), _safe_filename(pl["name"]) + ".m3u")
+    if pl.get("watchlist"):
+        _fill_repeats(pl["tracks"])
     lines = ["#EXTM3U"]
     for t in pl["tracks"]:
         if not t.get("dest"):
@@ -668,6 +698,7 @@ def write_m3u(pl: dict, path: str | None = None) -> str:
     with open(path, "w", encoding="utf-8") as fh:
         fh.write("\n".join(lines) + "\n")
     pl["m3u"] = path
+    pl["plex_pending"] = True
     return path
 
 
@@ -707,10 +738,13 @@ def build(job, specs: list[dict] | None, ids_before: set[int] | None) -> list[di
                 # steady-state markers (13.5, token since 14.5) — the
                 # watchlist planner skips the rebuild when the match count
                 # AND the library state this build saw are unchanged
-                "matched": sum(1 for t in tracks if t.get("dest")),
+                "watchlist": spec.get("watchlist", False),
                 "lib_token": library_token(),
             }
+            if old and old.get("plex"):
+                pl["plex"] = old["plex"]  # last confirmation, possibly older
             write_m3u(pl, prev_m3u)
+            pl["matched"] = sum(1 for t in tracks if t.get("dest"))
             _save_state(pl)
             states.append(pl)
     except Exception as e:
@@ -771,10 +805,14 @@ def upload(states: list[dict]) -> list[str]:
         ok, note = plex_mod.upload_playlist(pl["m3u"], title=title)
         if ok:
             msgs.append(f"🎵 {note}")
-            pl["plex"] = {"uploaded": time.time(), "message": note}
+            pl["plex"] = {"uploaded": time.time(), "message": note,
+                          "export": _export_key(pl)}
+            pl["plex_pending"] = False
             _save_state(pl)
         elif note:  # configured but failed
             msgs.append(f"⚠️ {note}")
+            pl["plex_pending"] = True
+            _save_state(pl)
     return msgs
 
 

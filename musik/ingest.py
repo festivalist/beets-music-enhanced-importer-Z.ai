@@ -216,8 +216,10 @@ def _ingest_run(root: str | None, tok_before: str | None) -> int:
     # yet this chain used to run per staging root — two roots rebuilt all
     # playlists twice per cycle.
     _activity("playlists")
-    watchlist_plans = _watchlist_playlist_plans(_mg_root(roots), ids_before)
-    wl_names = {p["specs"][0]["name"] for p in watchlist_plans}
+    # Even an unchanged watchlist owns its name. A local sidecar must
+    # never overwrite its saved order while the planner skips the build.
+    wl_names: set[str] = set()
+    watchlist_plans = _watchlist_playlist_plans(_mg_root(roots), ids_before, wl_names)
     pl_states = _build_plans(
         [p for p in plans if p["specs"][0]["name"] not in wl_names])
     pl_states += _build_plans(watchlist_plans, drop_empty=True)
@@ -233,14 +235,11 @@ def _ingest_run(root: str | None, tok_before: str | None) -> int:
         print("ingest:", msg)
     elif not plex_mod._changed_since(tok_before):
         print("ingest: nichts importiert — Plex-Scan übersprungen (13.7)")
-    if pl_states:
-        for line in playlists_mod.upload(pl_states):
-            print("ingest:", line)
-    # Story 2.8: quality replacements age playlist m3u paths (the old
-    # library file is trashed when a better copy wins). Re-resolve aged
-    # entries and re-upload the touched playlists — upload replaces by
-    # file path, so this is idempotent.
-    for line in playlists_mod.upload(playlists_mod.repath()):
+    # Repath can supersede a build or a retry in this same run. Send only
+    # the final version per M3U, after the scan decision (2.8/2.14).
+    uploads = {pl["m3u"]: pl for pl in pl_states + playlists_mod.repath()
+               if pl.get("m3u") and any(t.get("dest") for t in pl["tracks"])}
+    for line in playlists_mod.upload(list(uploads.values())):
         print("ingest:", line)
     _activity("idle")
     if failed:
@@ -280,12 +279,22 @@ def _build_plans(plans: list[dict], drop_empty: bool = False) -> list[dict]:
 
     states: list[dict] = []
     for plan in plans:
-        got = playlists_mod.build(plan["job"], plan["specs"], plan["ids"])
+        if "retry" in plan:
+            pl = plan["retry"]
+            try:
+                # Restore a lost or stale M3U from the saved mapping.
+                playlists_mod.write_m3u(pl)
+            except OSError as e:
+                print(f"ingest: Playlist {pl['name']} bleibt offen ({e})")
+                continue
+            got = [pl]
+        else:
+            got = playlists_mod.build(plan["job"], plan["specs"], plan["ids"])
+        for s in got:
+            print("ingest: " + playlists_mod.summarize(s))
         if drop_empty:
             got = [s for s in got
                    if any(t.get("dest") for t in s.get("tracks", []))]
-        for s in got:
-            print("ingest: " + playlists_mod.summarize(s))
         if not got:
             print("ingest: playlist build leer")
         states += got
@@ -406,18 +415,17 @@ def _fetch_playlist_plans(root: str, ids=None) -> list[dict]:
     return plans
 
 
-def _watchlist_playlist_plans(root: str, ids=None) -> list[dict]:
+def _watchlist_playlist_plans(root: str, ids=None,
+                              active_names: set[str] | None = None) -> list[dict]:
     """Story 2.9: playlist specs straight from MG's watchlist DB — the
     API provides name + the full tracked order for EVERY enabled
     watchlist, regardless of where the files landed (use_playlists_dir=0
     writes into Singles/<Artist>/ where the 2.2 machinery never looks;
     live case 'Techno Beats Mix' 18.11.) and independent of MG's own m3u
     regeneration timing. The watchlist spec therefore SUPERSEDES the 2.2
-    plan for the same name (caller skips it). Steady-state cheap: a
-    watchlist is only planned when its state is missing, incomplete
-    (fewer tracks than the API lists — new downloads arrived), has
-    unmatched entries that were not yet checked against the current
-    library, or when the library changed since the last build (heal).
+    plan for the same name (caller skips it). Compare the ordered source
+    before skipping a build. A pending delivery alone reuses the saved
+    mapping without loading the library.
     [] when MG is unreachable. `root` is the MusicGrabber staging root
     (doubles as the states' job_dir), `ids` the run's pre-import
     snapshot."""
@@ -445,7 +453,9 @@ def _watchlist_playlist_plans(root: str, ids=None) -> list[dict]:
             print(f"ingest: watchlist {pl.get('name')} tracks nicht "
                   f"lesbar ({str(e)[:80]})")
             continue
-        tracks = tr.get("tracks", tr) if isinstance(tr, dict) else (tr or [])
+        tracks = tr.get("tracks") if isinstance(tr, dict) else tr
+        if not isinstance(tracks, list):
+            continue
         entries = []
         for t in tracks:
             artist = (t.get("artist") or "").strip()
@@ -456,31 +466,37 @@ def _watchlist_playlist_plans(root: str, ids=None) -> list[dict]:
                 "file": f"{artist} - {title}",
                 "artist": artist, "title": title,
             })
-        if not entries:
+            for field in ("spotify_track_id", "spotify_id", "track_id", "uri", "id"):
+                if t.get(field) is not None and t[field] != "":
+                    entries[-1]["source_id"] = f"{field}:{t[field]}"
+                    break
+        if tracks and not entries:
             continue
         name = (pl.get("name") or "").strip() or "MG Watchlist"
+        if active_names is not None:
+            active_names.add(name)
         states = playlists_mod.state_for_job(f"mg-{_safe_filename(name)}")
         prev = states[0] if len(states) == 1 else None
+        if not entries and not prev:
+            continue
         if prev is not None:
             ts = prev.get("tracks") or []
+            same = ([playlists_mod.source_key(t) for t in ts]
+                    == [playlists_mod.source_key(e) for e in entries])
             unmatched = sum(1 for t in ts if not t.get("dest"))
-            if len(ts) >= len(entries) and not unmatched:
-                continue  # steady state: complete and fully matched
-            # 13.5: permanently-unmatched entries made the old guard fire
-            # every cycle (~970 re-matched tracks/15 min). Steady also when
-            # NOTHING changed. 14.5: "unchanged" is decided on the DB FILE
-            # (library_token: mtime+size) — the 13.5 variant compared two
-            # item counts, each paid for with a full 12 s library load per
-            # watchlist, and never agreed when one side skipped dead rows.
-            # The heal path stays intact: every import writes the DB file
-            # and thereby re-arms the rebuild.
-            tok = playlists_mod.library_token()
-            if (tok is not None
-                    and len(ts) >= len(entries)
-                    and prev.get("matched") == len(ts) - unmatched
-                    and prev.get("lib_token") == tok
-                    and [t.get("file") for t in ts]
-                    == [e["file"] for e in entries]):
+            # 13.5/14.5: fully matched lists need no DB lookup. For gaps
+            # only a known, unchanged token can suppress a new match.
+            steady = same and not unmatched
+            if same and unmatched and prev.get("matched") == len(ts) - unmatched:
+                tok = playlists_mod.library_token()
+                steady = tok is not None and prev.get("lib_token") == tok
+            if steady:
+                if playlists_mod.needs_upload(prev):
+                    from .plex import plex_config
+                    cfg = plex_config()
+                    if cfg and cfg.get("playlists", True):
+                        plans.append({"specs": [{"name": name, "entries": entries}],
+                                      "retry": prev})
                 continue
         plans.append({
             "job": SimpleNamespace(
@@ -488,7 +504,7 @@ def _watchlist_playlist_plans(root: str, ids=None) -> list[dict]:
                 job_dir=os.path.normpath(root),
                 query="",
             ),
-            "specs": [{"name": name, "entries": entries}],
+            "specs": [{"name": name, "entries": entries, "watchlist": True}],
             "ids": ids,
         })
         print(f"ingest: watchlist playlist „{name}“ "

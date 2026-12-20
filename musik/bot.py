@@ -379,9 +379,9 @@ def _execute_fetch_resume(job: dict, send) -> None:
             summary = "\n".join(lines) if lines else \
                 "Import war schon abgeschlossen; Playlist-Upload übersprungen " \
                 "(Plex nicht konfiguriert)."
-            send(f"🎵 Import war schon abgeschlossen — Playlist nachgeholt:\n"
-                 f"{summary}")
-            jobs_mod.update_job(job["id"], status="done",
+            pending = any(pl.get("plex_pending") for pl in states)
+            send(summary if pending else f"🎵 Playlist nachgeholt:\n{summary}")
+            jobs_mod.update_job(job["id"], status="error" if pending else "done",
                                 finished=time.time(), summary=summary[:1500])
             print(f"bot: job {job['id']} resume done (playlist only)")
             return

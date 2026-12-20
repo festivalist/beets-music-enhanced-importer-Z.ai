@@ -362,6 +362,8 @@ musik-dev-prinzipien):**
       bis zur M3U geprüft. 600 Vergleiche mit der Vollsuche und 44/44
       Smoke-Tests auf Basis von `38426d3` bestanden. Pi/Plex live offen.
 
+- [x] 2.14 Watchlist-Änderungen und bestätigte Plex-Zustellung getrennt verfolgen. Reihenfolge, Wiederholungen und Upload-Retry mit `smoke_plex_upload.py` prüfen.
+
 ## EPIC 3 — Beschaffung ohne Nutzerinteraktion
 
 - **3.3-Report-Fall 1 (16.11., Klare Kante):** Playlist vom Nutzer abgenommen

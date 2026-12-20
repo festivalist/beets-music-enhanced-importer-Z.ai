@@ -4,6 +4,8 @@
 
 ## 1. Purpose
 
+*2026-12-17 (2.14). Track ordered watchlist sources separately from confirmed Plex delivery.*
+
 Build a tool that automatically tags and reorganizes a large personal music library
 (~1000+ albums) against **MusicBrainz**, with **Discogs** as fallback, and brings every
 file into the folder layout, naming, and metadata format defined in `config.yaml` —

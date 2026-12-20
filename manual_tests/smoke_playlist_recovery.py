@@ -251,6 +251,7 @@ pending_pl = {"job_id": os.path.basename(gone_staging), "name": "Klare Kante",
               "tracks": [{"file": "a", "title": "Eins", "dest": "x"}]}
 uploaded_pl = dict(pending_pl, job_id="uploaded-job")
 uploaded_pl["plex"] = {"uploaded": 123.0, "message": "ok"}
+pending_pl.update(m3u=m3u_v1, plex_pending=True, plex={"uploaded": 122.0})
 P._save_state(pending_pl)
 P._save_state(uploaded_pl)
 

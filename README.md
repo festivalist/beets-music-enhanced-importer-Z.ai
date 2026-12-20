@@ -690,6 +690,8 @@ Beets-level knobs (`match:`, `paths:`, `fetchart:` …) are documented in the
 [beets docs](https://beets.readthedocs.io/); the generated config already
 contains a tuned starting point.
 
+Watchlists preserve source order and repeats. Failed or incomplete Plex uploads stay pending until Plex confirms the exported paths in order.
+
 ## Troubleshooting
 
 - **"no config.yaml found"** → run `musik.bat setup`.

@@ -30,6 +30,7 @@ import os
 import sys
 import time
 import xml.etree.ElementTree as ET
+from urllib.parse import unquote
 
 import requests
 
@@ -546,10 +547,10 @@ def _find_uploaded_playlist(cfg: dict, m3u_path: str) -> dict | None:
         timeout=TIMEOUT,
     )
     r.raise_for_status()
-    suffix = os.path.abspath(m3u_path).replace("\\", "/").lower()
+    suffix = os.path.normcase(os.path.abspath(m3u_path)).replace("\\", "/")
     for pl in ET.fromstring(r.text).iter("Playlist"):
-        guid = (pl.get("guid") or "").replace("\\", "/").lower()
-        if guid.endswith(suffix):
+        guid = os.path.normcase(pl.get("guid") or "").replace("\\", "/")
+        if guid.endswith(suffix) or unquote(guid).endswith(suffix):
             return {
                 "id": pl.get("ratingKey", ""),
                 "title": pl.get("title", ""),
@@ -566,6 +567,23 @@ def _rename_playlist(cfg: dict, playlist_id: str, title: str) -> bool:
         timeout=TIMEOUT,
     )
     return r.status_code == 200
+
+
+def _playlist_matches(cfg: dict, playlist_id: str, expected: list[str]) -> bool:
+    """A previous version can have exactly the right count but stale order."""
+    r = requests.get(f"{cfg['url']}/playlists/{playlist_id}/items",
+                     headers=_headers(cfg), timeout=TIMEOUT)
+    r.raise_for_status()
+    tracks = list(ET.fromstring(r.text).iter("Track"))
+    if len(tracks) != len(expected):
+        return False
+
+    def key(path):
+        return os.path.normcase(os.path.normpath(path))
+
+    return all(any(key(part.get("file", "")) == key(path)
+                   for part in track.iter("Part"))
+               for track, path in zip(tracks, expected))
 
 
 def upload_playlist(m3u_path: str, title: str | None = None) -> tuple[bool, str]:
@@ -587,6 +605,11 @@ def upload_playlist(m3u_path: str, title: str | None = None) -> tuple[bool, str]
         return False, f"Plex-Playlist: Datei fehlt: {m3u_path}"
     name = title or os.path.splitext(os.path.basename(m3u_path))[0]
     try:
+        with open(m3u_path, encoding="utf-8-sig") as fh:
+            expected = [line.rstrip("\r\n") for line in fh
+                        if line.strip() and not line.startswith("#")]
+        if not expected:
+            return False, "Plex-Playlist: keine exportierten Einträge"
         sec = _resolve_section(cfg)
         if not sec:
             return False, "Plex-Playlist: keine nutzbare Musik-Section gefunden"
@@ -609,13 +632,17 @@ def upload_playlist(m3u_path: str, title: str | None = None) -> tuple[bool, str]
             if pl is None:
                 last_err = "Playlist wurde nicht erzeugt"
                 continue
-            if pl["leaf_count"] > 0:
-                if name and pl["title"] != name:
-                    _rename_playlist(cfg, pl["id"], name)
-                return True, (f"Plex-Playlist „{name}“: {pl['leaf_count']}"
-                              f" Track(s) in Plexamp verfügbar")
-            # tracks not scanned yet — replacing on the next round
-            last_err = "0 Tracks (Plex hat die neuen Dateien noch nicht gescannt)"
+            if pl["leaf_count"] != len(expected):
+                last_err = f"{pl['leaf_count']}/{len(expected)} Tracks übernommen"
+                continue
+            if not pl["id"] or not _playlist_matches(cfg, pl["id"], expected):
+                last_err = "Pfade oder Reihenfolge nicht bestätigt"
+                continue
+            if name and pl["title"] != name and not _rename_playlist(cfg, pl["id"], name):
+                last_err = "Umbenennung fehlgeschlagen"
+                continue
+            return True, (f"Plex-Playlist „{name}“: {len(expected)}"
+                          f" Track(s) in Plexamp verfügbar")
         hint = " — später erneut: musik plex --playlist " \
                f"\"{os.path.splitext(os.path.basename(m3u_path))[0]}\""
         return False, f"Plex-Playlist-Import fehlgeschlagen ({last_err}){hint}"
@@ -623,3 +650,5 @@ def upload_playlist(m3u_path: str, title: str | None = None) -> tuple[bool, str]
         return False, f"Plex nicht erreichbar: {str(e)[:120]}"
     except (ET.ParseError, ValueError) as e:
         return False, f"Plex-Playlist: unerwartete Server-Antwort: {e}"
+    except OSError as e:
+        return False, f"Plex-Playlist: M3U nicht lesbar: {e}"

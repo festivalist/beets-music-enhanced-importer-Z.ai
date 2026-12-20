@@ -198,7 +198,8 @@ def fake_ingest_one(root, ids_before):
     return out
 
 
-def fake_watchlist(root, ids=None):
+def fake_watchlist(root, ids=None, active_names=None):
+    active_names.update(p["specs"][0]["name"] for p in WL)
     CALLS["watchlist"] += 1
     CALLS["watchlist_root"] = root
     return WL
@@ -253,7 +254,7 @@ assert CALLS["watchlist"] == 1, "watchlist planned once per run, not per root"
 assert CALLS["watchlist_root"] == r1, "watchlist keyed on the MusicGrabber root"
 assert CALLS["build"] == 3, ("mg + fetch (root-specific) + watchlist = 3 builds", CALLS)
 assert CALLS["refresh"] == 0, "DB unchanged -> no Plex scan (13.7)"
-assert CALLS["upload"] == 2, "one upload round: built states + repath"
+assert CALLS["upload"] == 1, "one combined upload after repath"
 print("10) 14.5 two roots: playlist chain + uploads once, Plex scan skipped OK")
 
 CALLS.update(build=0, refresh=0, upload=0)

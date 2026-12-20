@@ -130,7 +130,7 @@ def recover_interrupted() -> tuple[list[dict], list[dict]]:
 
             pl_id = os.path.basename(os.path.normpath(staging))
             for pl in state_for_job(pl_id):
-                if not pl.get("plex", {}).get("uploaded"):
+                if pl.get("plex_pending") or not pl.get("plex", {}).get("uploaded"):
                     return True
         return False
 

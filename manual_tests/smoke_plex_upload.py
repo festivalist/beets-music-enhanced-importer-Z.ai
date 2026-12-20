@@ -8,13 +8,17 @@ No Plex server needed: requests is monkeypatched; state is isolated.
 import os
 import sys
 import tempfile
+from pathlib import Path
+from xml.sax.saxutils import quoteattr
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-tmp = tempfile.mkdtemp()
+scratch = tempfile.TemporaryDirectory()
+tmp = scratch.name
+audio = os.path.join(tmp, "x.m4a")
 m3u = os.path.join(tmp, "Best of 2026.m3u")
 with open(m3u, "w", encoding="utf-8") as f:
-    f.write("#EXTM3U\nC:\\Music\\x.m4a\n")
+    f.write(f"#EXTM3U\n{audio}\n")
 
 from musik import plex as PX  # noqa: E402
 
@@ -37,14 +41,11 @@ class FakeResp:
             raise RuntimeError(f"HTTP {self.status_code}")
 
 
+guid = quoteattr("file://" + Path(m3u).as_posix().replace(" ", "%20"))
 PLAYLISTS_EMPTY = (
-    '<Playlist ratingKey="42" guid="file://C:/playlists/Best%20of%202026.m3u"'
-    ' title="Best of 2026" leafCount="0"/>'
+    f'<Playlist ratingKey="42" guid={guid} title="Best of 2026" leafCount="0"/>'
 )
-PLAYLISTS_FILLED = (
-    '<Playlist ratingKey="42" guid="com.plexapp.plugins.library:'
-    + m3u.replace("\\", "/") + '" title="Best of 2026" leafCount="97"/>'
-)
+PLAYLISTS_FILLED = PLAYLISTS_EMPTY.replace('leafCount="0"', 'leafCount="1"')
 
 
 def fake_post(url, **kw):
@@ -53,6 +54,9 @@ def fake_post(url, **kw):
 
 
 def fake_get(url, **kw):
+    if url.endswith("/items"):
+        return FakeResp(200, f'<MediaContainer><Track><Media><Part file={quoteattr(audio)}/>'
+                        '</Media></Track></MediaContainer>')
     calls["get"] += 1
     # first poll: playlist there but tracks not scanned yet -> retry
     if calls["get"] == 1:
@@ -74,7 +78,7 @@ print("result:", ok, "|", note)
 assert ok, note
 assert calls["post"] == 2, calls          # retried once while leafCount=0
 assert calls["put"] and calls["put"][0][1]["title"] == "Best of 2026 – Sommer"
-assert "97 Track(s)" in note
+assert "1 Track(s)" in note
 
 # error path: server rejects the upload
 PX.requests.post = lambda url, **kw: FakeResp(404, "nope")
@@ -86,4 +90,121 @@ assert not ok2 and "HTTP 404" in note2
 PX.plex_config = lambda: dict(CFG, playlists=False)
 ok3, note3 = PX.upload_playlist(m3u)
 assert not ok3 and note3 == ""
+
+# 2.14: real planner, build, JSON, m3u and HTTP client against fake MG/PMS.
+from musik import playlists as PL, ingest as IN, musicgrabber as MG
+
+PL.state_dir = PL.m3u_dir = lambda: tmp
+PL.library_token = lambda: "stable"
+MG.available = lambda: True
+source = [{"artist": "Artist", "title": title, "track_id": i}
+          for i, title in enumerate(["Quartz", "Piano", "Ocean", "Bells"])]
+current = source[:3]
+MG._api = lambda method, path: ({"tracks": current} if path.endswith("/tracks")
+                                else {"playlists": [{"enabled": True, "id": 7, "name": "Mix"}]})
+items = [dict(t, id=i+1, path=os.path.join(tmp, str(i)+".flac"), albumartist="Artist")
+         for i, t in enumerate(source)]
+for item in items:
+    Path(item["path"]).touch()
+PL._items_since = lambda ids: items
+PX.plex_config = lambda: dict(CFG)
+posts = []
+accepted = [items[0]["path"]]
+
+
+def post(url, **kw):
+    posts.append(kw["params"]["path"])
+    return FakeResp()
+
+
+def get(url, **kw):
+    if url.endswith("/items"):
+        xml = "".join(f'<Track><Media><Part file={quoteattr(p)}/></Media></Track>'
+                      for p in accepted)
+    else:
+        xml = (f'<Playlist ratingKey="42" guid={quoteattr("file://" + posts[-1])} '
+               f'title="Mix" leafCount="{len(accepted)}"/>')
+    return FakeResp(200, "<MediaContainer>" + xml + "</MediaContainer>")
+
+
+PX.requests.post, PX.requests.get = post, get
+
+
+def plans():
+    return IN._watchlist_playlist_plans(tmp)
+
+
+states = IN._build_plans(plans(), drop_empty=True)
+assert states[0]["matched"] == 3
+messages = PL.upload(states)
+retry = plans()
+changes = []
+for current in (source[1:], source[2::-1], source[:2]):
+    changes.append(len(plans()))
+print("partial:", messages, "retry:", len(retry), "swap/order/shrink:", changes)
+assert len(posts) == CFG["playlist_attempts"] and "1/3" in str(messages)
+assert not PL._load_state("mg-Mix").get("plex")
+assert len(retry) == 1 and changes == [1, 1, 1]
+current = source[:3]
+PX.plex_config = lambda: dict(CFG, playlists=False)
+assert not plans()
+PX.plex_config = lambda: dict(CFG)
+Path(posts[-1]).write_text("#EXTM3U\nwrong.flac\n", encoding="utf-8")
+
+# Same saved state, valid paths, no new library lookup. A stale PMS result
+# with the correct count is not confirmation either.
+current = source[:3]
+original_items = PL._items_since
+PL._items_since = lambda ids: sys.exit("retry unexpectedly loaded the library")
+accepted = [i["path"] for i in items[2::-1]]
+assert "Reihenfolge" in str(PL.upload(IN._build_plans(retry)))
+accepted.reverse()
+assert "verfügbar" in str(PL.upload(IN._build_plans(plans())))
+names = set()
+assert not IN._watchlist_playlist_plans(tmp, active_names=names)
+assert names == {"Mix"} and len(set(posts)) == 1
+confirmed = PL._load_state("mg-Mix")["plex"]
+PL._items_since = original_items
+
+# A failure after a previous confirmation must not lose the old receipt
+# or make the new source look delivered.
+current = source[1:]
+changed = IN._build_plans(plans())
+assert [t["dest"] for t in changed[0]["tracks"]] == [i["path"] for i in items[1:]]
+PX.requests.post = lambda *a, **kw: FakeResp(503)
+assert "503" in str(PL.upload(changed))
+saved = PL._load_state("mg-Mix")
+assert saved["plex"] == confirmed and saved["plex_pending"]
+PX.requests.post = post
+accepted = [i["path"] for i in items[1:]]
+assert "verfügbar" in str(PL.upload(IN._build_plans(plans())))
+assert not plans() and PL._load_state("mg-Mix")["plex"] != confirmed
+
+for current in (source[3:0:-1], source[2:0:-1]):
+    accepted = [items[t["track_id"]]["path"] for t in current]
+    assert "verfügbar" in str(PL.upload(IN._build_plans(plans())))
+    assert not plans()
+
+# Identity changes with unchanged display metadata, duplicates and gaps.
+current[0] = dict(current[0], track_id=99)
+assert plans()
+current = [source[0], source[0], {"title": "Missing", "artist": "Unknown"}]
+gap = IN._build_plans(plans())[0]
+assert "2/3" in PL.summarize(gap) and "Missing" in PL.summarize(gap)
+accepted = [items[0]["path"]] * 2
+assert "2 Track(s)" in str(PL.upload([gap]))
+assert not plans() and len(set(posts)) == 1
+# Repath heals both copies, invalidating the old confirmation.
+old_path = items[0]["path"]
+items[0]["path"] = os.path.join(tmp, "upgraded.flac")
+Path(old_path).rename(items[0]["path"])
+touched = PL.repath()
+assert len(touched) == 1 and PL.needs_upload(touched[0])
+accepted = [items[0]["path"]] * 2
+assert "2 Track(s)" in str(PL.upload(touched))
+assert not plans() and not PL.repath()
+current = []
+assert IN._build_plans(plans(), drop_empty=True) == []
+assert PL._load_state("mg-Mix")["tracks"] == [] and not plans()
+scratch.cleanup()
 print("ALL PLEX SMOKE TESTS PASSED")
