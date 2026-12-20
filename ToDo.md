@@ -653,6 +653,18 @@ drin sein.*
       smoke_error_retire.py (Seed mit normcase-Keys — die Pipeline
       normcased Unit-Keys, mixed-case-Seeds matchen nie).
 
+- [x] 6.13 **P2 Smoke-Suite vom Entwickler-Checkout trennen** — erledigt 2026-12-20.
+      Pro Test kopiert der Runner die benötigten Quellen in ein eigenes
+      temporäres Projekt mit separatem Home, BEETSDIR, State und Reports.
+      `smoke_runner.py` prüft zwei Durchläufe mit unveränderten lokalen
+      Testdaten (Konfiguration, DB, State und Zugangsdaten), gesperrtem
+      externem Python-Netzwerk und echtem Loopback. Eigener Windows-CI-Job.
+      Windows lokal 66/66, auf dem separaten Story-Branch 45/45.
+      Debian 12 (QEMU) 4/4 mit Loopback-HTTP, Runner, echtem beets-ImportTask
+      (4.6) und konkurrierenden Prozessen (5.14). Die letzten beiden Tests
+      stammen aus dem lokalen Arbeitsstand und laufen bei vorhandenen
+      Testdateien automatisch mit. Sie fehlen noch auf der Basis 38426d3.
+
 ## EPIC 5 + Späteres
 
 - [x] 5.1 Routing umstellen (MG primär, spotDL/SomeDL Fallback) + README-

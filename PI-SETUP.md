@@ -728,6 +728,14 @@ Nach kurzer Zeit muss das Album in **Plexamp** auftauchen.
 
 ## Phase 7 — Betrieb & Wartung
 
+Die Tests im Projektordner mit `.venv/bin/python manual_tests/run_smokes.py`
+starten. Der optionale Filter `smoke_runner.py` prüft den Schutz lokaler
+Daten. Jeder Test erhält eine temporäre Quellkopie mit eigenem Home,
+`BEETSDIR`, State und Berichtsordner. Die Tests brauchen keine Live-Dienste.
+Python erlaubt nur Loopback. Shell-Tests und native Programme verwenden
+lokale Testdoubles. Einzelne Testdateien direkt zu starten umgeht den
+Schutz des Runners.
+
 | Aufgabe | Befehl |
 |---|---|
 | Bot-Status | `systemctl status musik-bot` |

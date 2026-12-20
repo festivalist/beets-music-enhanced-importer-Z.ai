@@ -60,6 +60,19 @@ jobs:
           fi
           exit 1
 
+  windows-smoke-isolation:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Check temporary project paths and loopback on Windows
+        run: |
+          python -m venv .venv
+          .venv\Scripts\python.exe -m pip install -q PyYAML
+          .venv\Scripts\python.exe manual_tests/run_smokes.py smoke_runner.py
+
   install:
     strategy:
       fail-fast: false

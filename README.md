@@ -687,6 +687,16 @@ Beets-level knobs (`match:`, `paths:`, `fetchart:` …) are documented in the
 [beets docs](https://beets.readthedocs.io/); the generated config already
 contains a tuned starting point.
 
+## Smoke tests
+
+From the repository root, run `.venv\Scripts\python.exe manual_tests/run_smokes.py`.
+Append `smoke_runner.py` for the checkout isolation test. On Windows, install
+Git Bash for the shell tests. Run tests through the runner so each gets a
+temporary copy of the current source, its own home, configuration, beets
+database and state. Local edits are included. Keep service calls mocked.
+The Python network guard permits loopback for local HTTP tests. Native
+programs and shell commands still need test doubles.
+
 ## Troubleshooting
 
 - **"no config.yaml found"** → run `musik.bat setup`.

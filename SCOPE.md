@@ -4,6 +4,10 @@
 
 ## 1. Purpose
 
+*Scope change 2026-12-20 (6.13). The smoke runner tests current source
+in a fresh temporary project per test. Local data and credentials stay
+outside the copy. Service interactions use fixtures or loopback.*
+
 Build a tool that automatically tags and reorganizes a large personal music library
 (~1000+ albums) against **MusicBrainz**, with **Discogs** as fallback, and brings every
 file into the folder layout, naming, and metadata format defined in `config.yaml` —
