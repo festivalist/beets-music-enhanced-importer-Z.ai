@@ -12,7 +12,7 @@ import traceback
 import requests
 
 from . import engine, jobs, musicgrabber as mg, paths, scan, tips
-from .tip_tracks import candidate, owned, resolve
+from .tip_tracks import candidate, matches, owned, resolve
 
 ENABLED = tips.REMOTE.with_name("tips-enabled")
 
@@ -100,7 +100,7 @@ async def watch(app, allowlist):
         await asyncio.sleep(60)
 
 
-def dispatch(db, lib, day, slot, track):
+def dispatch(db, lib, day, slot, track, genre=""):
     key = day, slot, track.number
     exclude_source = None
     previous = db.execute("SELECT status,mg_id,title FROM tip_downloads "
@@ -112,7 +112,12 @@ def dispatch(db, lib, day, slot, track):
         if state not in ("queued", "unconfirmed") or not old_id:
             return state, old_id
         old = mg._api("GET", f"/api/jobs/{old_id}")
-        if old.get("status") != "failed" or old.get("final_path") or old.get("title") != title:
+        if old.get("status") != "failed" or old.get("final_path"):
+            return state, old_id
+        # MG may replace our title with a label's catalogue suffix.
+        if old.get("title") != title and not (track.seconds and matches(track, {
+                "artist": old.get("artist") or "", "title": old.get("title") or "",
+                "duration_secs": old.get("selected_duration_secs")})):
             return state, old_id
         reason = old.get("error") or ""
         if reason.startswith("Audio quality too low") and old.get("source"):
@@ -122,7 +127,7 @@ def dispatch(db, lib, day, slot, track):
     if owned(lib, track):
         return "owned", None
     try:
-        token, pick = candidate(track, exclude_source=exclude_source)
+        token, pick = candidate(track, exclude_source=exclude_source, genre=genre)
     except mg.MGUnavailable:
         pick = None
     if not pick:
@@ -190,7 +195,7 @@ def acquire(db, day, lib):
             counts["held"] += 1
         for track in tracks:
             try:
-                status, mg_id = dispatch(db, lib, day, slot, track)
+                status, mg_id = dispatch(db, lib, day, slot, track, tip["genre"])
             except (mg.MGUnavailable, mg.MGJobFailed) as exc:
                 print("tips: MG unavailable", slot, track.number, type(exc).__name__)
                 status, mg_id = "uncertain", None

@@ -119,13 +119,15 @@ def matches(track, result):
     return norm(artist) == norm(track.artist) and norm(title) == norm(track.title)
 
 
-def candidate(track, *, exclude_source=None):
+def candidate(track, *, exclude_source=None, genre=""):
     queries = [f"{track.artist} - {primary(track.title)}"]
     if primary(track.artist) != track.artist:
         guest = re.split(r"\s+feat(?:uring)?\.?\s+", track.artist, flags=re.I)[-1]
         queries.append(f"{track.title} {guest}")
     searches = [(query, "all") for query in queries]
     searches.append((queries[-1], "youtube"))
+    if genre and track.seconds:
+        searches.append((f"{track.title} {track.artist} {genre}", "youtube"))
     for query, source in searches:
         token, results = mg.search(query, limit=15, source=source)
         valid = [r for r in results if r["source"] != exclude_source and matches(track, r)]

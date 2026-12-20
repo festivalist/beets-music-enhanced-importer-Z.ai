@@ -36,6 +36,8 @@ def smoke(root):
         assert not tracks.matches(track, dict(pick, artist="Other"))
         assert not tracks.matches(track, dict(pick, title="First Remix"))
         assert not tracks.matches(track, dict(pick, duration_secs=142))
+        with patch.object(tracks.mg, "search", side_effect=[("", []), ("", []), ("good", [pick])]):
+            assert tracks.candidate(track, genre="Techno") == ("good", pick)
         assert tracks.matches(track, dict(pick, artist="Records", title="Test - First [AB12]"))
         assert not tracks.matches(tracks.Track("Test", "First"),
                                   dict(pick, artist="Records", title="Test - First [AB12]"))
@@ -85,7 +87,8 @@ def smoke(root):
             assert db.execute("SELECT failed_id FROM tip_interruptions").fetchall() == [("old",)]
             db.execute("INSERT INTO tip_downloads VALUES(?,4,1,'First','unconfirmed','low',NULL)",
                        (day,))
-            low = dict(restart, source="youtube", error="Audio quality too low (96kbps)")
+            low = dict(restart, source="youtube", error="Audio quality too low (96kbps)",
+                       title="FIRST [AB123C]", artist=artist, selected_duration_secs=120)
             api.side_effect = [low, low, {"id": "better"}]
             assert worker.dispatch(db, lib, day, 4, track) == ("held", None)
             with patch.object(worker.mg, "search", return_value=("tok", [pick, dict(
