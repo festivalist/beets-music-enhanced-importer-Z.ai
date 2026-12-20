@@ -9,6 +9,8 @@ import subprocess
 import time
 import traceback
 
+import requests
+
 from . import engine, jobs, musicgrabber as mg, paths, scan, tips
 from .tip_tracks import candidate, owned, resolve
 
@@ -30,15 +32,27 @@ def connect():
             day TEXT, slot INTEGER, number INTEGER, failed_id TEXT NOT NULL,
             PRIMARY KEY(day,slot,number)
         );
+        CREATE TABLE IF NOT EXISTS tip_rechecks(
+            day TEXT PRIMARY KEY, done INTEGER DEFAULT 0, edit INTEGER DEFAULT 0
+        );
     """)
     return db
 
 
 def next_job(db, start):
+    # A previous version could finish a day after a source timeout even
+    # when an interrupted order still needed reconciliation.
+    with db:
+        db.execute("""INSERT OR IGNORE INTO tip_rechecks(day)
+                      SELECT day FROM tip_downloads JOIN tip_days USING(day)
+                      WHERE status='queued' AND day>=?""", (start,))
     busy = {j["tip_day"] for j in jobs.load_jobs()
-            if j.get("kind") == "tips" and j["status"] in ("queued", "running")}
+            if j.get("kind") == "tips" and (j["status"] in ("queued", "running")
+                or (j["status"] == "error" and time.time() - (j.get("finished") or 0) < 300))}
     for day, in db.execute("""
-        SELECT day FROM issues WHERE day>=? AND day NOT IN (SELECT day FROM tip_days)
+        SELECT day FROM issues WHERE day>=?
+        AND (day NOT IN (SELECT day FROM tip_days)
+             OR day IN (SELECT day FROM tip_rechecks WHERE done=0))
         AND EXISTS (SELECT 1 FROM checks WHERE checks.day=issues.day
                     AND origin='pi' AND result='ok' AND added=0)
         ORDER BY day
@@ -50,13 +64,21 @@ def next_job(db, start):
 async def notify(db, bot, chats):
     if len(chats) != 1 or chats[0] <= 0:
         return
-    row = db.execute("SELECT day,summary FROM tip_days WHERE message_id IS NULL "
-                     "ORDER BY day LIMIT 1").fetchone()
+    row = db.execute("""SELECT day,summary,message_id FROM tip_days
+                        LEFT JOIN tip_rechecks USING(day)
+                        WHERE coalesce(done,1)=1 AND (message_id IS NULL OR edit=1)
+                        ORDER BY day LIMIT 1""").fetchone()
     if row:
-        message = await asyncio.wait_for(bot.send_message(
-            chat_id=chats[0], text=row[1], disable_web_page_preview=True), 20)
+        day, summary, message_id = row
+        kwargs = dict(chat_id=chats[0], text=summary, disable_web_page_preview=True)
+        if message_id:
+            await asyncio.wait_for(bot.edit_message_text(message_id=message_id, **kwargs), 20)
+        else:
+            message = await asyncio.wait_for(bot.send_message(**kwargs), 20)
+            message_id = message.message_id
         with db:
-            db.execute("UPDATE tip_days SET message_id=? WHERE day=?", (message.message_id, row[0]))
+            db.execute("UPDATE tip_days SET message_id=? WHERE day=?", (message_id, day))
+            db.execute("UPDATE tip_rechecks SET edit=0 WHERE day=?", (day,))
 
 
 async def watch(app, allowlist):
@@ -93,8 +115,14 @@ def dispatch(db, lib, day, slot, track):
             return state, old_id
     if owned(lib, track):
         return "owned", None
-    token, pick = candidate(track)
+    try:
+        token, pick = candidate(track)
+    except mg.MGUnavailable:
+        pick = None
     if not pick:
+        # A partial response from search_all can omit a busy provider.
+        with db:
+            db.execute("INSERT OR IGNORE INTO tip_rechecks(day) VALUES(?)", (day,))
         return "held", None
     # Reserve BEFORE the POST. A lost reply must never cause a second download.
     with db:
@@ -143,10 +171,16 @@ def acquire(db, day, lib):
         results.append((tip, counts))
         try:
             tracks = resolve(tip)
-        except Exception as exc:
+        except (requests.RequestException, ValueError, TypeError, KeyError, IndexError) as exc:
             print("tips: source unavailable", slot, type(exc).__name__)
+            if isinstance(exc, requests.RequestException):
+                with db:
+                    db.execute("INSERT OR IGNORE INTO tip_rechecks(day) VALUES(?)", (day,))
             tracks = []
         if not tracks:
+            counts["loaded"] = db.execute(
+                "SELECT COUNT(*) FROM tip_downloads WHERE day=? AND slot=? AND status='loaded'",
+                (day, slot)).fetchone()[0]
             counts["held"] += 1
         for track in tracks:
             try:
@@ -161,7 +195,7 @@ def acquire(db, day, lib):
             counts[status] += 1
     lines = ["🎵 Musiktipps vom " + day + "\nMusicGrabber · vor dem beets-Import"]
     for tip, counts in results:
-        note = ", ".join(f"{n} {LABELS[state]}" for state, n in counts.items())
+        note = ", ".join(f"{n} {LABELS[state]}" for state, n in counts.items() if n)
         lines.append(f"{tip['genre'][:40]} · {tip['artist'][:90]} – {tip['title'][:110]}\n{note}")
     return "\n\n".join(lines)[:4000]
 
@@ -194,7 +228,8 @@ def execute(job):
             raise ValueError("tips disabled")
         with closing(connect()) as db:
             done = db.execute("SELECT summary FROM tip_days WHERE day=?", (day,)).fetchone()
-            if done:
+            pending = db.execute("SELECT 1 FROM tip_rechecks WHERE day=? AND done=0", (day,)).fetchone()
+            if done and not pending:
                 summary = done[0]
             else:
                 with paths.ingest_lock(wait=120) as locked:
@@ -204,7 +239,12 @@ def execute(job):
                     with engine.library_snapshot(temp_dir="/dev/shm") as lib:
                         summary = acquire(db, day, lib)
                 with db:
-                    db.execute("INSERT INTO tip_days(day,summary) VALUES(?,?)", (day, summary))
+                    if done:
+                        db.execute("UPDATE tip_days SET summary=? WHERE day=?", (summary, day))
+                        db.execute("UPDATE tip_rechecks SET done=1,edit=? WHERE day=?",
+                                   (summary != done[0], day))
+                    else:
+                        db.execute("INSERT INTO tip_days(day,summary) VALUES(?,?)", (day, summary))
         status = "done"
     except Exception as exc:
         traceback.print_exc()

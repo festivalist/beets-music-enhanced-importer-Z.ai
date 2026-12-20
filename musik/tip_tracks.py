@@ -124,8 +124,10 @@ def candidate(track):
     if primary(track.artist) != track.artist:
         guest = re.split(r"\s+feat(?:uring)?\.?\s+", track.artist, flags=re.I)[-1]
         queries.append(f"{track.title} {guest}")
-    for query in queries:
-        token, results = mg.search(query, limit=15)
+    searches = [(query, "all") for query in queries]
+    searches.append((queries[-1], "youtube"))
+    for query, source in searches:
+        token, results = mg.search(query, limit=15, source=source)
         valid = [r for r in results if matches(track, r)]
         ranked = mg.ranked_results(query, valid)
         if ranked:

@@ -1,7 +1,7 @@
 """15.2: isolate the Pi inbox, MG responses, library and Telegram."""
 
 import asyncio
-from contextlib import closing
+from contextlib import closing, nullcontext
 from pathlib import Path
 import sys
 import tempfile
@@ -86,6 +86,9 @@ def smoke(root):
 
         with db:
             db.execute("INSERT INTO tip_days(day,summary) VALUES(?,?)", (day, result))
+        assert worker.next_job(db, day)["kind"] == "tips"
+        with db:
+            db.execute("UPDATE tip_rechecks SET done=1 WHERE day=?", (day,))
         assert worker.next_job(db, day) is None
         bot = SimpleNamespace(send_message=AsyncMock(side_effect=TimeoutError))
         try:
@@ -98,8 +101,50 @@ def smoke(root):
             asyncio.run(worker.notify(db, bot, recipients))
         assert bot.send_message.await_count == 1
         assert db.execute("SELECT message_id FROM tip_days").fetchone() == (7,)
+        with db:
+            db.execute("UPDATE tip_rechecks SET edit=1 WHERE day=?", (day,))
+        bot.edit_message_text = AsyncMock()
+        for _ in range(2):
+            asyncio.run(worker.notify(db, bot, [1]))
+        assert bot.send_message.await_count == bot.edit_message_text.await_count == 1
+        assert bot.edit_message_text.call_args.kwargs["message_id"] == 7
+
+
+def retry_timeout(root):
+    path = root / "retry.db"
+    enabled = root / "enabled"
+    enabled.write_text(day)
+    with closing(tips.open_db(path)) as db:
+        for _ in range(2):
+            tips.record(db, issue, "pi")
+    job = dict(id="tiptest", tip_day=day)
+    bot = SimpleNamespace(send_message=AsyncMock(return_value=SimpleNamespace(message_id=5)))
+    lib = Mock()
+    lib.items.return_value = []
+    with patch.object(tips, "REMOTE", path), patch.object(worker, "ENABLED", enabled), \
+            patch.object(worker.jobs, "load_jobs", return_value=[]), \
+            patch.object(worker.jobs, "update_job") as update, \
+            patch.object(worker.jobs, "add_job", return_value=job), \
+            patch.object(worker, "check_staging"), \
+            patch.object(worker.paths, "ingest_lock", side_effect=lambda **k: nullcontext(True)), \
+            patch.object(worker.engine, "library_snapshot", side_effect=lambda **k: nullcontext(lib)), \
+            patch.object(worker, "resolve", side_effect=[worker.requests.Timeout(),
+                         [tracks.Track("Test", "Song")]]), \
+            patch.object(worker, "candidate", return_value=("token", {"video_id": "id"})), \
+            patch.object(worker.mg, "download", return_value="confirmed") as download, \
+            patch.object(worker, "settle", return_value="loaded"), closing(worker.connect()) as db:
+        for attempt in range(2):
+            assert worker.next_job(db, day) == job
+            worker.execute(job)
+            assert update.call_args.kwargs["status"] == "done"
+            asyncio.run(worker.notify(db, bot, [1]))
+            assert bot.send_message.await_count == attempt
+        assert worker.next_job(db, day) is None
+        worker.execute(job)
+        assert download.call_count == 1
 
 
 with tempfile.TemporaryDirectory() as folder:
     smoke(Path(folder))
+    retry_timeout(Path(folder))
 print("tip jobs ok")

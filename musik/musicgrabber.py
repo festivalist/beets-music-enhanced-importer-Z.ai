@@ -102,12 +102,12 @@ def _tokens(text: str) -> set[str]:
     return {t for t in re.split(r"[^a-z0-9]+", (text or "").lower()) if t}
 
 
-def search(query: str, limit: int = 10) -> tuple[str, list[dict]]:
+def search(query: str, limit: int = 10, *, source: str = "all") -> tuple[str, list[dict]]:
     """Returns (search_token, normalized results) in MG's own ranking.
     The search_token enables MusicGrabber's completeness check when the
     chosen result is passed to download()."""
     d = _api("POST", "/api/search",
-             {"query": query, "limit": limit, "source": "all"},
+             {"query": query, "limit": limit, "source": source},
              timeout=(5, 60))
     out = []
     for r in d.get("results") or []:

@@ -771,7 +771,10 @@ nach einem Verbindungsabbruch wird nicht blind erneut ausgelöst.
 Bei einem ausdrücklich von MusicGrabber gemeldeten Neustartabbruch
 ohne Zielpfad prüft der Bot Bestand und Identität neu und bestellt
 höchstens einmal nach. `tip_interruptions` bewahrt die alte Job-ID.
-Suche und Download laufen pro Aufnahme nacheinander. Die
+Suche und Download laufen pro Aufnahme nacheinander. Bei einem
+Quellenausfall oder fehlendem Treffer prüft der Bot den Tag einmal nach
+(`tip_rechecks`). Ein geändertes Ergebnis aktualisiert die Tagesmeldung.
+Bereits bestätigte Aufnahmen bleiben dabei gesperrt. Die
 Tagesmeldung geht nur bei genau einem privaten Eintrag in `bot_allowlist`
 an diesen Chat. Ausstehende Meldungen werden unabhängig vom Download
 erneut versucht. „Geladen“ bestätigt eine lesbare Datei im Staging.
