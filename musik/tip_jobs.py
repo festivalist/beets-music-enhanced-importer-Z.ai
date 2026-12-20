@@ -26,6 +26,10 @@ def connect():
             status TEXT NOT NULL, mg_id TEXT, detail TEXT,
             PRIMARY KEY(day,slot,number)
         );
+        CREATE TABLE IF NOT EXISTS tip_interruptions(
+            day TEXT, slot INTEGER, number INTEGER, failed_id TEXT NOT NULL,
+            PRIMARY KEY(day,slot,number)
+        );
     """)
     return db
 
@@ -75,10 +79,18 @@ async def watch(app, allowlist):
 
 def dispatch(db, lib, day, slot, track):
     key = day, slot, track.number
-    previous = db.execute("SELECT status,mg_id FROM tip_downloads "
+    previous = db.execute("SELECT status,mg_id,title FROM tip_downloads "
                           "WHERE day=? AND slot=? AND number=?", key).fetchone()
     if previous:
-        return previous
+        state, old_id, title = previous
+        if title != track.title:
+            return "held", None
+        if state != "queued":
+            return state, old_id
+        old = mg._api("GET", f"/api/jobs/{old_id}")
+        if (old.get("status") != "failed" or old.get("error") != "Interrupted by a restart"
+                or old.get("final_path") or old.get("title") != title):
+            return state, old_id
     if owned(lib, track):
         return "owned", None
     token, pick = candidate(track)
@@ -86,8 +98,15 @@ def dispatch(db, lib, day, slot, track):
         return "held", None
     # Reserve BEFORE the POST. A lost reply must never cause a second download.
     with db:
-        db.execute("INSERT INTO tip_downloads(day,slot,number,title,status) "
-                   "VALUES(?,?,?,?,'uncertain')", (*key, track.title))
+        if previous:
+            if not db.execute("INSERT OR IGNORE INTO tip_interruptions VALUES(?,?,?,?)",
+                              (*key, old_id)).rowcount:
+                return "unconfirmed", old_id
+            db.execute("UPDATE tip_downloads SET status='uncertain',mg_id=NULL "
+                       "WHERE day=? AND slot=? AND number=?", key)
+        else:
+            db.execute("INSERT INTO tip_downloads(day,slot,number,title,status) "
+                       "VALUES(?,?,?,?,'uncertain')", (*key, track.title))
     mg_id = mg.download(pick, token, tip_track=track)
     with db:
         db.execute("UPDATE tip_downloads SET status='queued',mg_id=? "
@@ -119,7 +138,6 @@ def acquire(db, day, lib):
     issue = tips.read_issue(db, day)
     tips.validate(issue)
     results = []
-    waiting = []
     for slot, tip in enumerate(issue["tips"]):
         counts = Counter()
         results.append((tip, counts))
@@ -136,12 +154,11 @@ def acquire(db, day, lib):
             except (mg.MGUnavailable, mg.MGJobFailed) as exc:
                 print("tips: MG unavailable", slot, track.number, type(exc).__name__)
                 status, mg_id = "uncertain", None
+            # Do not let downloads compete with subsequent searches for
+            # the same provider slot on the Pi.
             if status == "queued":
-                waiting.append((counts, mg_id))
-            else:
-                counts[status] += 1
-    for counts, mg_id in waiting:
-        counts[settle(db, mg_id)] += 1
+                status = settle(db, mg_id)
+            counts[status] += 1
     lines = ["🎵 Musiktipps vom " + day + "\nMusicGrabber · vor dem beets-Import"]
     for tip, counts in results:
         note = ", ".join(f"{n} {LABELS[state]}" for state, n in counts.items())

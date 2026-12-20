@@ -2624,6 +2624,10 @@ eines Kerns. Bei echten Imports blieb der Walk (11:45–11:48: 5 Trigger
   Abnahme mit der Ausgabe vom 20.12.2026. Pro Tipp Bestand und Identität
   prüfen, den Ausgang in der separaten SQLite-Datei festhalten und eine
   Tagesmeldung an den freigeschalteten privaten Bot-Chat schicken.
+  **Wiederanlauf 20.12.** Der Pi startete im ersten Test ungeplant neu.
+  Drei MG-Aufträge endeten nachweislich vor der Lieferung. Nur bei diesem
+  bestätigten Abbruch einmal neu suchen, Bestand und Identität erneut
+  prüfen. Bei unklarer Antwort keine weitere Bestellung.
 - [ ] **15.3 [needs-triage] P3 — Plexamp-Playlist nach 15.1 und 15.2.**
   „Meine täglichen Musiktipps“ aus bestätigten Bibliothekstreffern aufbauen.
   Akzeptanz: Ein erneuter Lauf erzeugt weder eine zweite Playlist noch

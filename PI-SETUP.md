@@ -767,7 +767,11 @@ Bei anderen Alben und EPs ist eine eindeutige offizielle MusicBrainz-Ausgabe
 erforderlich. Unsichere Treffer bleiben vorgemerkt. Die Tabellen
 `tip_downloads` und `tip_days` der separaten Datenbank halten Aufträge,
 Tagesergebnis und Telegram-Bestätigung fest. Ein unbestätigter Auftrag
-nach einem Verbindungsabbruch wird nicht blind erneut ausgelöst. Die
+nach einem Verbindungsabbruch wird nicht blind erneut ausgelöst.
+Bei einem ausdrücklich von MusicGrabber gemeldeten Neustartabbruch
+ohne Zielpfad prüft der Bot Bestand und Identität neu und bestellt
+höchstens einmal nach. `tip_interruptions` bewahrt die alte Job-ID.
+Suche und Download laufen pro Aufnahme nacheinander. Die
 Tagesmeldung geht nur bei genau einem privaten Eintrag in `bot_allowlist`
 an diesen Chat. Ausstehende Meldungen werden unabhängig vom Download
 erneut versucht. „Geladen“ bestätigt eine lesbare Datei im Staging.

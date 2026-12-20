@@ -74,6 +74,15 @@ def smoke(root):
                 pass
             assert worker.dispatch(db, lib, day, 2, track) == ("uncertain", None)
             assert api.call_count == 2
+            db.execute("INSERT INTO tip_downloads VALUES(?,3,1,'First','queued','old',NULL)",
+                       (day,))
+            restart = dict(status="failed", error="Interrupted by a restart", title="First")
+            api.side_effect = [dict(restart, final_path="/music/test.flac"), restart,
+                               {"id": "retry"}, restart]
+            assert worker.dispatch(db, lib, day, 3, track) == ("queued", "old")
+            assert worker.dispatch(db, lib, day, 3, track) == ("queued", "retry")
+            assert worker.dispatch(db, lib, day, 3, track) == ("unconfirmed", "retry")
+            assert db.execute("SELECT failed_id FROM tip_interruptions").fetchall() == [("old",)]
 
         with db:
             db.execute("INSERT INTO tip_days(day,summary) VALUES(?,?)", (day, result))
