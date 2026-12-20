@@ -45,7 +45,8 @@ def next_job(db, start):
     with db:
         db.execute("""INSERT OR IGNORE INTO tip_rechecks(day)
                       SELECT day FROM tip_downloads JOIN tip_days USING(day)
-                      WHERE status='queued' AND day>=?""", (start,))
+                      WHERE (status='queued' OR (status='unconfirmed'
+                             AND detail LIKE 'Audio quality too low%')) AND day>=?""", (start,))
     busy = {j["tip_day"] for j in jobs.load_jobs()
             if j.get("kind") == "tips" and (j["status"] in ("queued", "running")
                 or (j["status"] == "error" and time.time() - (j.get("finished") or 0) < 300))}
@@ -101,22 +102,27 @@ async def watch(app, allowlist):
 
 def dispatch(db, lib, day, slot, track):
     key = day, slot, track.number
+    exclude_source = None
     previous = db.execute("SELECT status,mg_id,title FROM tip_downloads "
                           "WHERE day=? AND slot=? AND number=?", key).fetchone()
     if previous:
         state, old_id, title = previous
         if title != track.title:
             return "held", None
-        if state != "queued":
+        if state not in ("queued", "unconfirmed") or not old_id:
             return state, old_id
         old = mg._api("GET", f"/api/jobs/{old_id}")
-        if (old.get("status") != "failed" or old.get("error") != "Interrupted by a restart"
-                or old.get("final_path") or old.get("title") != title):
+        if old.get("status") != "failed" or old.get("final_path") or old.get("title") != title:
+            return state, old_id
+        reason = old.get("error") or ""
+        if reason.startswith("Audio quality too low") and old.get("source"):
+            exclude_source = old["source"]
+        elif reason != "Interrupted by a restart":
             return state, old_id
     if owned(lib, track):
         return "owned", None
     try:
-        token, pick = candidate(track)
+        token, pick = candidate(track, exclude_source=exclude_source)
     except mg.MGUnavailable:
         pick = None
     if not pick:
@@ -130,7 +136,7 @@ def dispatch(db, lib, day, slot, track):
             if not db.execute("INSERT OR IGNORE INTO tip_interruptions VALUES(?,?,?,?)",
                               (*key, old_id)).rowcount:
                 return "unconfirmed", old_id
-            db.execute("UPDATE tip_downloads SET status='uncertain',mg_id=NULL "
+            db.execute("UPDATE tip_downloads SET status='uncertain',mg_id=NULL,detail=NULL "
                        "WHERE day=? AND slot=? AND number=?", key)
         else:
             db.execute("INSERT INTO tip_downloads(day,slot,number,title,status) "

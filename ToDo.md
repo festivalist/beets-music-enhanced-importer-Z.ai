@@ -2631,6 +2631,8 @@ eines Kerns. Bei echten Imports blieb der Walk (11:45–11:48: 5 Trigger
   **Quellenausfall beim Wiederanlauf.** Ein Timeout darf keinen offenen
   Auftrag hinter einer fertigen Tagesmeldung verstecken. Einmal nachprüfen,
   bestätigte Downloads beibehalten, dieselbe Telegram-Meldung aktualisieren.
+  Bei nachweislicher Ablehnung wegen zu niedriger Bitrate ohne Zieldatei
+  einmal eine andere geprüfte Quelle versuchen. Mindestqualität beibehalten.
 - [ ] **15.3 [needs-triage] P3 — Plexamp-Playlist nach 15.1 und 15.2.**
   „Meine täglichen Musiktipps“ aus bestätigten Bibliothekstreffern aufbauen.
   Akzeptanz: Ein erneuter Lauf erzeugt weder eine zweite Playlist noch

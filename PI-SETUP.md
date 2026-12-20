@@ -770,7 +770,9 @@ Tagesergebnis und Telegram-Bestätigung fest. Ein unbestätigter Auftrag
 nach einem Verbindungsabbruch wird nicht blind erneut ausgelöst.
 Bei einem ausdrücklich von MusicGrabber gemeldeten Neustartabbruch
 ohne Zielpfad prüft der Bot Bestand und Identität neu und bestellt
-höchstens einmal nach. `tip_interruptions` bewahrt die alte Job-ID.
+höchstens einmal nach. Bei einer ausdrücklichen Qualitätsablehnung ohne
+Zieldatei ist ein Versuch über eine andere passende Quelle möglich.
+`tip_interruptions` bewahrt die alte Job-ID.
 Suche und Download laufen pro Aufnahme nacheinander. Bei einem
 Quellenausfall oder fehlendem Treffer prüft der Bot den Tag einmal nach
 (`tip_rechecks`). Ein geändertes Ergebnis aktualisiert die Tagesmeldung.

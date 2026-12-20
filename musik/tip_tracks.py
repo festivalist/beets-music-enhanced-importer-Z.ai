@@ -119,7 +119,7 @@ def matches(track, result):
     return norm(artist) == norm(track.artist) and norm(title) == norm(track.title)
 
 
-def candidate(track):
+def candidate(track, *, exclude_source=None):
     queries = [f"{track.artist} - {primary(track.title)}"]
     if primary(track.artist) != track.artist:
         guest = re.split(r"\s+feat(?:uring)?\.?\s+", track.artist, flags=re.I)[-1]
@@ -128,7 +128,7 @@ def candidate(track):
     searches.append((queries[-1], "youtube"))
     for query, source in searches:
         token, results = mg.search(query, limit=15, source=source)
-        valid = [r for r in results if matches(track, r)]
+        valid = [r for r in results if r["source"] != exclude_source and matches(track, r)]
         ranked = mg.ranked_results(query, valid)
         if ranked:
             return token, max(ranked, key=lambda r: (r["quality_tier"], r["relevance"],

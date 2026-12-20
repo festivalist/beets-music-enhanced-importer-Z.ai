@@ -83,6 +83,15 @@ def smoke(root):
             assert worker.dispatch(db, lib, day, 3, track) == ("queued", "retry")
             assert worker.dispatch(db, lib, day, 3, track) == ("unconfirmed", "retry")
             assert db.execute("SELECT failed_id FROM tip_interruptions").fetchall() == [("old",)]
+            db.execute("INSERT INTO tip_downloads VALUES(?,4,1,'First','unconfirmed','low',NULL)",
+                       (day,))
+            low = dict(restart, source="youtube", error="Audio quality too low (96kbps)")
+            api.side_effect = [low, low, {"id": "better"}]
+            assert worker.dispatch(db, lib, day, 4, track) == ("held", None)
+            with patch.object(worker.mg, "search", return_value=("tok", [pick, dict(
+                    pick, source="soundcloud", video_id="bbb")])):
+                assert worker.dispatch(db, lib, day, 4, track) == ("queued", "better")
+                assert api.call_args.args[2]["source"] == "soundcloud"
 
         with db:
             db.execute("INSERT INTO tip_days(day,summary) VALUES(?,?)", (day, result))
