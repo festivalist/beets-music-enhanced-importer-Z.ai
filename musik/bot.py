@@ -973,6 +973,10 @@ def _run_job(job: dict, app, loop) -> None:
         except Exception as e:  # never let a telegram hiccup kill a job
             print(f"bot: send failed: {e}")
 
+    if job.get("kind") == "tips":
+        from . import tip_jobs
+        tip_jobs.execute(job)
+        return
     if _defer_to_heavy_window(job, app, loop):
         return
     # Story 5.6: a job ends like a CLI command — Plex learns what it
@@ -1061,6 +1065,8 @@ async def _post_init(app) -> None:
         print(f"bot: reconciled zombie batch(es) running -> ingest-pending: "
               f"{', '.join(healed)}")
     app.create_task(_worker(app))
+    from . import tip_jobs
+    app.create_task(tip_jobs.watch(app, _allowlist))
     http_cfg = musik_config().get("bot_http") or {}
     if http_cfg.get("enabled", True):
         from . import bot_http

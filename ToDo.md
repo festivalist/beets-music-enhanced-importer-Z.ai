@@ -2616,11 +2616,14 @@ eines Kerns. Bei echten Imports blieb der Walk (11:45–11:48: 5 Trigger
   neue Tipps an. SQLite-Abgleich vor und nach der dritten Übertragung
   bestätigt vier unveränderte Datensätze, jeden genau einmal. Die lokale
   Warteschlange ist leer.
-- [ ] **15.2 [needs-triage] P2 — Beschaffung und Telegram nach 15.1.**
+- [ ] **15.2 [ready-for-agent] P2 — Beschaffung und Telegram nach 15.1.**
   Eindeutige, fehlende Tracks und Releases über die bestehende Bot-Queue
   an MusicGrabber geben. Nur unter `_incoming/` bereitstellen. Unklare
   Tipps nur vormerken. Akzeptanz: Telegram-Ausfall blockiert keinen Auftrag,
   Wiederholung löst keinen zweiten Download aus, beets bleibt Bestandsquelle.
+  Abnahme mit der Ausgabe vom 20.12.2026. Pro Tipp Bestand und Identität
+  prüfen, den Ausgang in der separaten SQLite-Datei festhalten und eine
+  Tagesmeldung an den freigeschalteten privaten Bot-Chat schicken.
 - [ ] **15.3 [needs-triage] P3 — Plexamp-Playlist nach 15.1 und 15.2.**
   „Meine täglichen Musiktipps“ aus bestätigten Bibliothekstreffern aufbauen.
   Akzeptanz: Ein erneuter Lauf erzeugt weder eine zweite Playlist noch

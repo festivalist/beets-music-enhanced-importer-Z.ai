@@ -1,0 +1,195 @@
+"""Opt-in consumer of the Pi inbox. Only the serial bot worker contacts MG."""
+
+import asyncio
+from collections import Counter
+from contextlib import closing
+from pathlib import Path
+import sqlite3
+import subprocess
+import time
+import traceback
+
+from . import engine, jobs, musicgrabber as mg, paths, scan, tips
+from .tip_tracks import candidate, owned, resolve
+
+ENABLED = tips.REMOTE.with_name("tips-enabled")
+
+
+def connect():
+    db = sqlite3.connect(tips.REMOTE.as_uri() + "?mode=rw", uri=True, timeout=10)
+    db.executescript("""
+        CREATE TABLE IF NOT EXISTS tip_days(
+            day TEXT PRIMARY KEY, summary TEXT NOT NULL, message_id INTEGER
+        );
+        CREATE TABLE IF NOT EXISTS tip_downloads(
+            day TEXT, slot INTEGER, number INTEGER, title TEXT NOT NULL,
+            status TEXT NOT NULL, mg_id TEXT, detail TEXT,
+            PRIMARY KEY(day,slot,number)
+        );
+    """)
+    return db
+
+
+def next_job(db, start):
+    busy = {j["tip_day"] for j in jobs.load_jobs()
+            if j.get("kind") == "tips" and j["status"] in ("queued", "running")}
+    for day, in db.execute("""
+        SELECT day FROM issues WHERE day>=? AND day NOT IN (SELECT day FROM tip_days)
+        AND EXISTS (SELECT 1 FROM checks WHERE checks.day=issues.day
+                    AND origin='pi' AND result='ok' AND added=0)
+        ORDER BY day
+    """, (start,)):
+        if day not in busy:
+            return jobs.add_job("Musiktipps " + day, 0, kind="tips", tip_day=day)
+
+
+async def notify(db, bot, chats):
+    if len(chats) != 1 or chats[0] <= 0:
+        return
+    row = db.execute("SELECT day,summary FROM tip_days WHERE message_id IS NULL "
+                     "ORDER BY day LIMIT 1").fetchone()
+    if row:
+        message = await asyncio.wait_for(bot.send_message(
+            chat_id=chats[0], text=row[1], disable_web_page_preview=True), 20)
+        with db:
+            db.execute("UPDATE tip_days SET message_id=? WHERE day=?", (message.message_id, row[0]))
+
+
+async def watch(app, allowlist):
+    while True:
+        try:
+            if ENABLED.is_file() and tips.REMOTE.is_file():
+                start = tips.issue_date(ENABLED.read_text().strip())
+                with closing(connect()) as db:
+                    job = next_job(db, start)
+                    if job:
+                        app.bot_data["queue"].put_nowait(job)
+                    try:
+                        await notify(db, app.bot, allowlist())
+                    except Exception as exc:
+                        print("tips: Telegram pending", type(exc).__name__)
+        except Exception:
+            traceback.print_exc()
+        await asyncio.sleep(60)
+
+
+def dispatch(db, lib, day, slot, track):
+    key = day, slot, track.number
+    previous = db.execute("SELECT status,mg_id FROM tip_downloads "
+                          "WHERE day=? AND slot=? AND number=?", key).fetchone()
+    if previous:
+        return previous
+    if owned(lib, track):
+        return "owned", None
+    token, pick = candidate(track)
+    if not pick:
+        return "held", None
+    # Reserve BEFORE the POST. A lost reply must never cause a second download.
+    with db:
+        db.execute("INSERT INTO tip_downloads(day,slot,number,title,status) "
+                   "VALUES(?,?,?,?,'uncertain')", (*key, track.title))
+    mg_id = mg.download(pick, token, tip_track=track)
+    with db:
+        db.execute("UPDATE tip_downloads SET status='queued',mg_id=? "
+                   "WHERE day=? AND slot=? AND number=?", (mg_id, *key))
+    return "queued", mg_id
+
+
+def settle(db, mg_id):
+    try:
+        job = mg.wait_for_job(mg_id)
+        detail = job.get("final_path") or ""
+        relative = Path(detail).relative_to("/music")
+        base = (Path(paths.incoming_path()) / "musicgrabber").resolve(strict=True)
+        path = (base / relative).resolve(strict=True)
+        state = "loaded" if path.is_relative_to(base) and scan.readable_file(str(path)) else "unconfirmed"
+    except (mg.MGJobFailed, mg.MGUnavailable, OSError, ValueError) as exc:
+        state, detail = "unconfirmed", str(exc)[:200]
+    with db:
+        db.execute("UPDATE tip_downloads SET status=?,detail=? WHERE mg_id=?",
+                   (state, detail, mg_id))
+    return state
+
+
+LABELS = {"loaded": "geladen", "owned": "im Bestand", "held": "vorgemerkt",
+          "uncertain": "Übergabe unklar", "unconfirmed": "nicht bestätigt"}
+
+
+def acquire(db, day, lib):
+    issue = tips.read_issue(db, day)
+    tips.validate(issue)
+    results = []
+    waiting = []
+    for slot, tip in enumerate(issue["tips"]):
+        counts = Counter()
+        results.append((tip, counts))
+        try:
+            tracks = resolve(tip)
+        except Exception as exc:
+            print("tips: source unavailable", slot, type(exc).__name__)
+            tracks = []
+        if not tracks:
+            counts["held"] += 1
+        for track in tracks:
+            try:
+                status, mg_id = dispatch(db, lib, day, slot, track)
+            except (mg.MGUnavailable, mg.MGJobFailed) as exc:
+                print("tips: MG unavailable", slot, track.number, type(exc).__name__)
+                status, mg_id = "uncertain", None
+            if status == "queued":
+                waiting.append((counts, mg_id))
+            else:
+                counts[status] += 1
+    for counts, mg_id in waiting:
+        counts[settle(db, mg_id)] += 1
+    lines = ["🎵 Musiktipps vom " + day + "\nMusicGrabber · vor dem beets-Import"]
+    for tip, counts in results:
+        note = ", ".join(f"{n} {LABELS[state]}" for state, n in counts.items())
+        lines.append(f"{tip['genre'][:40]} · {tip['artist'][:90]} – {tip['title'][:110]}\n{note}")
+    return "\n\n".join(lines)[:4000]
+
+
+def check_staging():
+    root = Path(paths.library_root()).resolve(strict=True)
+    incoming = Path(paths.incoming_path())
+    stage = incoming / "musicgrabber"
+    config = mg.mg_config()
+    if (not config.get("enabled") or config["url"].rstrip("/") != mg.DEFAULTS["url"] or
+            stage.resolve(strict=True) != root / "_incoming" / "musicgrabber"):
+        raise ValueError("MG staging not configured")
+    mount = subprocess.check_output(
+        ["docker", "inspect", "-f",
+         '{{range .Mounts}}{{if eq .Destination "/music"}}{{.Source}}{{end}}{{end}}',
+         "musicgrabber"], text=True, timeout=15).strip()
+    if not mount or Path(mount).resolve(strict=True) != stage.resolve():
+        raise ValueError("wrong MusicGrabber mount")
+    mg.ensure_staging_layout()
+    for sub in ("Singles", "Albums"):
+        if (stage / sub).resolve(strict=True).parent != stage.resolve():
+            raise ValueError("unsafe MG staging")
+
+
+def execute(job):
+    day = job["tip_day"]
+    jobs.update_job(job["id"], status="running", started=time.time())
+    try:
+        if not ENABLED.is_file() or day < tips.issue_date(ENABLED.read_text().strip()):
+            raise ValueError("tips disabled")
+        with closing(connect()) as db:
+            done = db.execute("SELECT summary FROM tip_days WHERE day=?", (day,)).fetchone()
+            if done:
+                summary = done[0]
+            else:
+                with paths.ingest_lock(wait=120) as locked:
+                    if not locked:
+                        raise TimeoutError("ingest busy")
+                    check_staging()
+                    with engine.library_snapshot(temp_dir="/dev/shm") as lib:
+                        summary = acquire(db, day, lib)
+                with db:
+                    db.execute("INSERT INTO tip_days(day,summary) VALUES(?,?)", (day, summary))
+        status = "done"
+    except Exception as exc:
+        traceback.print_exc()
+        status, summary = "error", f"Musiktipps {day} · {type(exc).__name__}"
+    jobs.update_job(job["id"], status=status, finished=time.time(), summary=summary)

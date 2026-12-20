@@ -8,6 +8,7 @@ decisions but never touches the database or files.
 
 import os
 import time
+from contextlib import closing, contextmanager
 
 from . import state as state_mod
 from . import trash as trash_mod
@@ -37,19 +38,45 @@ def setup_beets() -> None:
     _BEETS_READY = True
 
 
-def open_library():
+def library_paths() -> tuple[str, str]:
+    """Effective DB and music directory, without opening or migrating the DB."""
+    from beets import config as beets_config
+
+    return (beets_config["library"].as_filename(),
+            beets_config["directory"].as_filename())
+
+
+def open_library(*, db_path=None):
     """Open the beets library DB + directory — the ONE library factory
     (Story 6.3: zuvor 14 baugleiche Konstruktionen in 10 Modulen). Callers
     that must not pay the plugin load can call setup_beets() themselves;
     open_library is idempotent in that regard."""
     setup_beets()
-    from beets import config as beets_config
     from beets.library import Library
 
-    return Library(
-        beets_config["library"].as_filename(),
-        beets_config["directory"].as_filename(),
-    )
+    configured, directory = library_paths()
+    return Library(db_path or configured, directory)
+
+
+@contextmanager
+def library_snapshot(*, temp_dir=None):
+    """Keep beets startup migrations off the original DB, including WAL data."""
+    import sqlite3
+    import tempfile
+    from pathlib import Path
+
+    setup_beets()
+    database, _ = library_paths()
+    uri = Path(database).absolute().as_uri() + "?mode=ro"
+    with tempfile.TemporaryDirectory(prefix="musik-dry-", dir=temp_dir) as folder:
+        copy = os.path.join(folder, "library.db")
+        with closing(sqlite3.connect(uri, uri=True)) as src, closing(sqlite3.connect(copy)) as dst:
+            src.backup(dst)
+        lib = open_library(db_path=copy)
+        try:
+            yield lib
+        finally:
+            lib._close()
 
 
 def fill_empty_original_years(lib) -> int:

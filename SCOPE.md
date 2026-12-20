@@ -4,6 +4,12 @@
 
 ## 1. Purpose
 
+*Scope change 2026-12-20 (15.2). An opt-in Pi bot worker consumes confirmed
+daily music tips through the existing queue, checks a beets snapshot,
+requests verified missing recordings from MusicGrabber in staging and
+sends a private Telegram summary. The regular ingest service owns imports.
+The daily Plexamp playlist remains a separate story.*
+
 *Scope change 2026-12-20 (15.1). Test automatic handoff of the music
 section of the daily overview to a separate SQLite store on the Pi.
 Keep undelivered issues on Windows and check repeated delivery. Only

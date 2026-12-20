@@ -181,7 +181,7 @@ def pick_result(query: str, results: list[dict]) -> dict | None:
     return ranked[0] if ranked else None
 
 
-def download(result: dict, search_token: str = ""):
+def download(result: dict, search_token: str = "", *, tip_track=None):
     """Queue a single-track download; returns the MusicGrabber job id
     (a string in current MG builds — live-probed 2026-10-08)."""
     body = {
@@ -196,6 +196,12 @@ def download(result: dict, search_token: str = ""):
         body["search_token"] = search_token
     if result.get("duration_secs"):
         body["selected_duration_secs"] = result["duration_secs"]
+    if tip_track:
+        body.update(artist=tip_track.artist, title=tip_track.title, convert_audio=False)
+        if tip_track.album:
+            body.update(album_artist=tip_track.artist, album_name=tip_track.album,
+                        album_track_title=tip_track.title, album_track_number=tip_track.number,
+                        album_track_total=tip_track.total)
     d = _api("POST", "/api/download", body, timeout=(5, 60))
     for key in ("id", "job_id"):
         v = d.get(key)

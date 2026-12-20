@@ -390,7 +390,7 @@ musik.bat report --verify
 Finished albums land in your library root as `<Artist>\<year - Album>\<disc-><track> <title>`,
 with `Singles\` and `Compilations\` branches — all configurable in `config.yaml`.
 
-## Daily music tips (15.1, dry run)
+## Daily music tips
 
 A local Codex schedule reads the completed daily overview. Only the music
 recommendations enter `state/musiktipps.db`. The PC must be awake with Codex
@@ -406,9 +406,12 @@ on stdin or substitute its Base64 encoding for `-`. Use the source day as
 Each tip has `artist`, `title`, `kind` (track, album, ep or unknown), `genre`
 and a direct HTTP(S) `source`. A conflicting replay fails without changing
 the first version. Use `--scheduled missing YYYY-MM-DD` for unavailable or
-incomplete issues and retry from the original output. No downloads or messages.
+incomplete issues and retry from the original output. Windows only forwards
+metadata. With the optional Pi worker enabled, a confirmed issue triggers
+MusicGrabber and a private Telegram summary. Replaying a completed day
+does not submit its recordings again.
 
-For Pi delivery see [PI-SETUP.md](PI-SETUP.md#musiktipps-im-trockenlauf).
+For Pi delivery see [PI-SETUP.md](PI-SETUP.md#musiktipps).
 From the project directory, set up PuTTY once in an interactive Windows shell.
 
 ```powershell

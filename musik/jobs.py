@@ -38,8 +38,9 @@ def _save(jobs: list[dict]) -> None:
     os.replace(tmp, _job_file())
 
 
-def add_job(text: str, chat_id: int) -> dict:
+def add_job(text: str, chat_id: int, **fields) -> dict:
     job = {
+        **fields,
         "id": uuid.uuid4().hex[:8],
         "text": text,
         "chat_id": chat_id,

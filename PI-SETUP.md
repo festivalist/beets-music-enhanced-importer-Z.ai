@@ -726,10 +726,10 @@ Dann der Bot-Live-Test vom Handy: Album-Link an @<dein-bot-name>
 schicken und die Meldungen verfolgen (`⬇️ → 📦 → importiert → 🎧 Plex-Scan`).
 Nach kurzer Zeit muss das Album in **Plexamp** auftauchen.
 
-## Musiktipps im Trockenlauf
+## Musiktipps
 
 Story 15.1 läuft unabhängig von beets und den Musikdiensten. Das
-[Windows-Setup](README.md#daily-music-tips-151-dry-run) benötigt PuTTY,
+[Windows-Setup](README.md#daily-music-tips) benötigt PuTTY,
 den in `musik-tips.ps1` hinterlegten geprüften Hostkey und den SSH-Zugang
 des Pi-Nutzers. Es überträgt nur den Python-Empfänger nach
 `~/musik-tips-dryrun.py`. Nach Änderungen daran das Setup wiederholen.
@@ -744,6 +744,33 @@ lokal offen. Zur Kontrolle auf dem Pi ausführen
 ```sh
 python3 -I musik-tips-dryrun.py receive-status
 ```
+
+### Beschaffung und Telegram (15.2)
+
+Der Bot prüft minütlich auf bestätigte Tagesausgaben. Die Beschaffung ist
+standardmäßig aus. Nach erfolgreicher Übergabe den aktuellen Bot-Code
+installieren, bei leerer laufender Queue den Dienst neu starten und als
+Pi-Nutzer das gewünschte erste Ausgabedatum setzen.
+
+```sh
+date +%F > ~/.local/state/musik/tips-enabled
+```
+
+Zum Pausieren die Datei in `tips-disabled` umbenennen. Laufende Aufträge
+enden regulär. Der Bot braucht Zugriff auf den lokalen Docker-Container
+`musicgrabber` mit Standardport und dem Mount `_incoming/musicgrabber`
+auf `/music`. Der Bestandscheck nutzt eine beets-Kopie in `/dev/shm`.
+Der normale Ingest-Timer übernimmt die bereitgestellten Dateien.
+
+Für Bandcamp dienen Veröffentlichungsdaten und Laufzeiten zur Zuordnung.
+Bei anderen Alben und EPs ist eine eindeutige offizielle MusicBrainz-Ausgabe
+erforderlich. Unsichere Treffer bleiben vorgemerkt. Die Tabellen
+`tip_downloads` und `tip_days` der separaten Datenbank halten Aufträge,
+Tagesergebnis und Telegram-Bestätigung fest. Ein unbestätigter Auftrag
+nach einem Verbindungsabbruch wird nicht blind erneut ausgelöst. Die
+Tagesmeldung geht nur bei genau einem privaten Eintrag in `bot_allowlist`
+an diesen Chat. Ausstehende Meldungen werden unabhängig vom Download
+erneut versucht. „Geladen“ bestätigt eine lesbare Datei im Staging.
 
 ## Phase 7 — Betrieb & Wartung
 
