@@ -14,6 +14,7 @@ made programmatically instead of interactively:
 
 import logging
 import os
+import unicodedata
 import re
 import threading
 
@@ -903,6 +904,11 @@ class Decider:
         }
 
 
+def _singleton_name(value):
+    """Keep punctuation, versions and script intact for duplicate decisions."""
+    return unicodedata.normalize("NFC", " ".join((value or "").split()).lower())
+
+
 class MusikSession(ImportSession):
     """Non-interactive ImportSession driven by a Decider."""
 
@@ -916,6 +922,7 @@ class MusikSession(ImportSession):
         self.results: list[dict] = []
         self.duplicate_losers: list[str] = []   # new files that lost -> trash
         self.duplicate_replacements: list[dict] = []
+        self.deferred_duplicate = ""
         self.extra_files: list[str] = []        # unmapped tracks -> trash
 
     def set_config(self, config) -> None:
@@ -1019,16 +1026,10 @@ class MusikSession(ImportSession):
                     record["reason"] += (
                         f"; artist filled from albumartist on {n} item(s)"
                     )
-            # Story 2.8: quality upgrades through the asis path must hit
-            # the same cross-engine dedup as MB-matched singletons —
-            # without this, an upgraded copy silently paired with the held
-            # one (KK case 16.11.: 17 pairs, resolved manually). The dupe
-            # check falls back to the item's own tags (no MB match here);
-            # a better copy replaces the held one (loser -> _trash), a
-            # worse one archives the new file and skips the import.
+            # Check both original tags and proposed matches for duplicates.
             if self._singleton_dupe(task, None):
-                record["status"] = "duplicate"
-                record["reason"] = (
+                record["status"] = "review" if self.deferred_duplicate else "duplicate"
+                record["reason"] = self.deferred_duplicate or (
                     "singleton duplicate of a held track "
                     "(quality loser archived, Story 2.3/2.8)"
                 )
@@ -1039,8 +1040,8 @@ class MusikSession(ImportSession):
             # Story 2.3: cross-engine singleton dedup (beets' duplicate
             # detection misses same-song items whose album tags differ).
             if self._singleton_dupe(task, match):
-                record["status"] = "duplicate"
-                record["reason"] = (
+                record["status"] = "review" if self.deferred_duplicate else "duplicate"
+                record["reason"] = self.deferred_duplicate or (
                     "singleton duplicate of a held track "
                     "(quality loser archived, Story 2.3)"
                 )
@@ -1054,48 +1055,59 @@ class MusikSession(ImportSession):
         return Action.SKIP
 
     def _singleton_dupe(self, task, match) -> bool:
-        """True when the track about to import duplicates a held item:
-        same normalized artist+title within a duration grace (15 s —
-        different recordings of the same title pass). The quality loser
-        goes to _trash: a better new copy replaces the held one, a worse
-        one is archived and the import skipped. Covers both 2.3 findings:
-        cross-engine singletons (MG 320k vs YouTube fallback) and
-        gap-fills whose source release carried duplicate track numbers."""
-        from .scan import norm_name
-
+        """Skip a confirmed duplicate or defer an unsafe choice to review."""
+        if self.lib is None:
+            return False
         info = getattr(match, "info", None)
-        artist = getattr(info, "artist", "") or (task.item.artist or "")
-        title = getattr(info, "title", "") or (task.item.title or "")
-        if not artist or not title or self.lib is None:
+        source = task.item
+        # A proposed tag must not silently erase a source version qualifier.
+        pair = []
+        for field in ("artist", "title"):
+            raw = _singleton_name(getattr(source, field, ""))
+            proposed = _singleton_name(getattr(info, field, ""))
+            if raw and proposed and raw != proposed:
+                return False
+            key = proposed or raw
+            if not any(c.isalnum() for c in key):
+                return False
+            pair.append(key)
+        recordings = {r for r in (getattr(source, "mb_trackid", ""),
+                                   getattr(info, "track_id", "")) if r}
+        length = float(getattr(source, "length", 0) or 0)
+        if len(recordings) > 1 or not length > 0:
             return False
-        pair = (norm_name(artist), norm_name(title))
-        length = float(getattr(task.item, "length", 0) or 0)
-        old = []
+        held = None
         for item in self.lib.items():
-            if (norm_name(getattr(item, "artist", "")),
-                    norm_name(getattr(item, "title", ""))) != pair:
+            if (_singleton_name(item.artist) != pair[0]
+                    or _singleton_name(item.title) != pair[1]):
                 continue
-            if abs(float(getattr(item, "length", 0) or 0) - length) > 15:
+            duration = float(getattr(item, "length", 0) or 0)
+            if not (duration > 0 and abs(duration - length) <= 15):
                 continue
-            old.append(item)
-        if not old:
+            recording = getattr(item, "mb_trackid", "")
+            if recordings and recording and recording not in recordings:
+                continue
+            if held is not None:
+                self.deferred_duplicate = "Mehrere passende Einzeltracks im Bestand"
+                return True
+            held = item
+        if held is None:
             return False
-        new_file = os.fsdecode(task.item.path)
-        old_files = [os.fsdecode(i.path) for i in old]
-        if quality.better([new_file], old_files):
-            from . import trash as trash_mod
-
-            losers = [p for p in old_files if os.path.isfile(p)]
-            trash_mod.trash_files(
-                losers, "duplicate",
-                f"replaced by {new_file} (singleton dedup, Story 2.3)",
-            )
-            for item in old:
-                try:
-                    item.remove(with_album=False)
-                except Exception:
-                    pass
-            return False
+        if getattr(held, "album_id", None) or getattr(source, "album_id", None):
+            self.deferred_duplicate = "Einzeltrack mit Albumzuordnung"
+            return True
+        for field in ("mb_albumid", "album", "albumartist"):
+            a = _singleton_name(getattr(source, field, ""))
+            b = _singleton_name(getattr(held, field, ""))
+            if a and b and a != b:
+                self.deferred_duplicate = "Abweichende Albumzuordnung"
+                return True
+        new_file = os.fsdecode(source.path)
+        better = quality.better([new_file], [os.fsdecode(held.path)])
+        if better is not False:
+            self.deferred_duplicate = ("Dateien nicht eindeutig lesbar" if better is None
+                                       else "Einzeltrack ohne gesicherten Ersatz")
+            return True
         self.duplicate_losers.extend(
             p for p in [new_file] if os.path.isfile(p)
         )

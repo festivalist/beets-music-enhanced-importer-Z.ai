@@ -4,6 +4,8 @@
 
 ## 1. Purpose
 
+*2026-12-18 (6.10). Preserve Unicode and version labels in singleton comparisons. Ambiguous matches and replacements require review.*
+
 Build a tool that automatically tags and reorganizes a large personal music library
 (~1000+ albums) against **MusicBrainz**, with **Discogs** as fallback, and brings every
 file into the folder layout, naming, and metadata format defined in `config.yaml` —

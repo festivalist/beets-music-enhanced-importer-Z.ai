@@ -257,7 +257,7 @@ print("M6) forced id miss -> clean review skip OK")
 # --- Story 2.8(a): apply-asis singletons hit the cross-engine dedup -------
 # same contract as case 5, but through choose_item's apply-asis branch
 # (the KK-upgrade path): a worse asis copy skips as duplicate, a better
-# one replaces the held item (loser -> _trash), no held copy imports.
+# one waits for a secured switch (3.6/6.11), no held copy imports.
 import musik.session as sess_mod  # noqa: E402
 from beets.importer.actions import Action as _Action  # noqa: E402
 
@@ -274,6 +274,7 @@ def asis_session(lib_items, better):
     s = MusikSession.__new__(MusikSession)
     s.lib = _FakeLib(lib_items)
     s.duplicate_losers = []
+    s.deferred_duplicate = ""
     s.results = []
     s.decider = types.SimpleNamespace(
         decide_item=lambda t: ("apply-asis", {"status": "asis"}))
@@ -294,7 +295,7 @@ assert sA.results[-1]["status"] == "duplicate", sA.results[-1]
 assert "2.3/2.8" in sA.results[-1]["reason"], sA.results[-1]
 print("2.8-A) apply-asis loser skipped as duplicate OK")
 
-# B) better asis copy -> replaces the held item (loser archived), imports
+# B) better asis copy without target proof -> preserve both copies
 sB = asis_session([_OldItem()], better=True)
 removed = []
 
@@ -306,9 +307,10 @@ class _OldItem2(_OldItem):
 
 sB.lib = _FakeLib([_OldItem2()])
 actionB = sB.choose_item(asis_task)
-assert actionB == _Action.ASIS, actionB
-assert sB.results[-1].get("status") != "duplicate", sB.results[-1]
-print("2.8-B) apply-asis upgrade replaces held item OK")
+assert actionB == _Action.SKIP, actionB
+assert sB.results[-1]["status"] == "review", sB.results[-1]
+assert not removed and not sB.duplicate_losers and sB.deferred_duplicate
+print("3.6-B) unbound asis upgrade preserves both copies OK")
 
 # C) no held copy -> plain asis import, untouched
 sC = asis_session([], better=True)

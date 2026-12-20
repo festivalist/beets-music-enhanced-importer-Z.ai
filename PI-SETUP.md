@@ -976,8 +976,8 @@ BEVOR sie importieren können (Befund 18.11.: Sunfly-Karaoke/Hip-Hop-
 Tribute-Kopien waren sonst über die reine Qualitätsbetrachtung als
 „besser" durchgerutscht). Artist/Title-Tags werden aus dem Bestands-Row
 gestempelt (MG-Quellen schreiben teils `Unknown`), dann importiert je
-Datei als Singleton per asis, wo der 2.3/2.8-Dupe-Vergleich rein
-qualitätsbasiert ersetzt/archiviert. Ohne Quelle / nicht besser =
+Datei als Singleton per asis. Bei mehreren Treffern, Albumkonflikten oder
+einer besseren neuen Kopie bleibt der Fall im Review (6.10). Ohne Quelle / nicht besser =
 dokumentiertes Ergebnis; Reststände im Staging → Status `partial`,
 erneutes Anstoßen holt nur Import + Auswertung nach. **⏸️ Pause /
 ▶️ Fortsetzen (Stories 13.4/13.8, 16.12.):** ein Batch im Status

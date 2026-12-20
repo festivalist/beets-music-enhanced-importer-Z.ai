@@ -653,6 +653,8 @@ drin sein.*
       smoke_error_retire.py (Seed mit normcase-Keys — die Pipeline
       normcased Unit-Keys, mixed-case-Seeds matchen nie).
 
+- [x] 6.10 Einzeltracks mit Unicode und Versionszusätzen vergleichen. Mehrdeutige Treffer und Ersatz ins Review. `smoke_singleton_identity.py` bestanden.
+
 ## EPIC 5 + Späteres
 
 - [x] 5.1 Routing umstellen (MG primär, spotDL/SomeDL Fallback) + README-

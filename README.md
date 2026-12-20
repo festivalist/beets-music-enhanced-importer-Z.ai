@@ -549,18 +549,16 @@ review/unmatched/network units whose source files have vanished entirely
 a `unit` identity column ("Artist - Album (N Tracks)") and the short
 `blocker` reason right behind it.
 
-**Duplicate boundaries:** beets' own duplicate detection compares album
+**Duplicate boundaries.** beets' own duplicate detection compares album
 identity and misses same-song tracks held under different albums and
-singletons with differing album tags. musik adds two layers: singletons
-and gap-fill tracks are compared against the library by normalized
-artist+title within a 15 s duration grace — the quality loser goes to
-`_trash\duplicate\`, the winner stays (Story 2.3); the same check runs
-for asis-imported singletons (upgrades through the asis path replace a
-held weaker copy instead of pairing with it, Story 2.8); full releases
-are covered by the redundancy guard (tier 4 above). Cross-album
-duplicates of *genuinely different recordings* remain a manual
-`dedupe --fingerprint` case — no tag-level signal can catch those.
-Because replacements retire the old library file, the ingest cycle also
+singletons with differing album tags. For singletons, including asis
+imports, musik compares artist and title within a 15 s duration grace.
+It normalizes Unicode (NFC), case and whitespace while preserving punctuation
+and version labels such as `(Live)`. Both names must contain a letter or
+number. Conflicting recording IDs rule out a match. Multiple matches,
+album members, conflicting album tags and proposed replacements stay
+in review.
+Full releases use the redundancy guard. The ingest cycle also
 re-resolves playlist m3u entries whose target file vanished and
 re-uploads the affected playlists (same file path → Plex replaces,
 Story 2.8).
