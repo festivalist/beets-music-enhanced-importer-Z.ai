@@ -2600,7 +2600,7 @@ eines Kerns. Bei echten Imports blieb der Walk (11:45–11:48: 5 Trigger
 
 ## EPIC 15 — Musiktipps aus dem täglichen Themenüberblick (Start 2026-12-20)
 
-- [ ] **15.1 [needs-info] P1 — Übergabe im Trockenlauf prüfen.** Ein
+- [x] **15.1 P1 — Übergabe im Trockenlauf prüfen.** Ein
   geplanter lokaler Lauf liest nur den Musikteil der fertigen Ausgabe und
   übergibt Datum, Interpret, Titel, Typ, Genre und Quelle an den Pi.
   Akzeptanz: Zugriff im geplanten Lauf belegt, zwei Läufe derselben Ausgabe
@@ -2611,9 +2611,11 @@ eines Kerns. Bei echten Imports blieb der Walk (11:45–11:48: 5 Trigger
   Separater Empfängertest mit simulierter SSH-Verbindung für 17.–20.12.
   bestätigt 16 von 16 Tipps. `smoke_tips` prüft auch fehlende Ausgaben,
   Konflikte und Antwortverlust. Nur Metadaten (Track, Album, EP, unbekannt),
-  da keine Beschaffung oder Imports stattfinden. Offen ist die einmalige
-  PuTTY-Einrichtung laut README und der Nachweis auf dem echten Pi. Bis
-  dahin bleibt die Ausgabe in der lokalen Warteschlange.
+  da keine Beschaffung oder Imports stattfinden. **Pi-Abnahme 20.12.2026**
+  abgeschlossen. Drei Übertragungen derselben Ausgabe legten 4, 0 und 0
+  neue Tipps an. SQLite-Abgleich vor und nach der dritten Übertragung
+  bestätigt vier unveränderte Datensätze, jeden genau einmal. Die lokale
+  Warteschlange ist leer.
 - [ ] **15.2 [needs-triage] P2 — Beschaffung und Telegram nach 15.1.**
   Eindeutige, fehlende Tracks und Releases über die bestehende Bot-Queue
   an MusicGrabber geben. Nur unter `_incoming/` bereitstellen. Unklare
