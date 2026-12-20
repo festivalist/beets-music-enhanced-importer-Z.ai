@@ -390,6 +390,38 @@ musik.bat report --verify
 Finished albums land in your library root as `<Artist>\<year - Album>\<disc-><track> <title>`,
 with `Singles\` and `Compilations\` branches — all configurable in `config.yaml`.
 
+## Daily music tips (15.1, dry run)
+
+A local Codex schedule reads the completed daily overview. Only the music
+recommendations enter `state/musiktipps.db`. The PC must be awake with Codex
+running. Schedule the local project after the overview and again later for
+retries. On this PC the checks run at 08:20, 10:20 and 19:20 Berlin time.
+The source task is unchanged. The schedule belongs to this device.
+
+Run `.venv\Scripts\python.exe musik\tips.py status` for issue dates, counts,
+pending deliveries, missing issues and recent checks (UTC). For each completed
+source run, pass one UTF-8 JSON object to `musik/tips.py --scheduled collect -`
+on stdin or substitute its Base64 encoding for `-`. Use the source day as
+`date` (YYYY-MM-DD), its UUID as `run_id` and a nonempty `tips` list.
+Each tip has `artist`, `title`, `kind` (track, album, ep or unknown), `genre`
+and a direct HTTP(S) `source`. A conflicting replay fails without changing
+the first version. Use `--scheduled missing YYYY-MM-DD` for unavailable or
+incomplete issues and retry from the original output. No downloads or messages.
+
+For Pi delivery see [PI-SETUP.md](PI-SETUP.md#musiktipps-im-trockenlauf).
+From the project directory, set up PuTTY once in an interactive Windows shell.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\musik-tips.ps1 -Setup
+```
+
+This uploads the receiver, checks that it starts and saves the login with
+Windows DPAPI in `%LOCALAPPDATA%\musik\tips-pi.xml` for the current Windows
+user and machine. PuTTY receives the password as a process argument during
+connections. Use only on a trusted PC. Setup also sends pending issues.
+Subsequent checks use `.venv\Scripts\python.exe musik\tips.py sync` when
+configured. Removing the saved credential disables future deliveries.
+
 ## Library care & discovery
 
 Once the importing is done, these commands keep the library healthy and

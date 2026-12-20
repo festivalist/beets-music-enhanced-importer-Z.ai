@@ -726,6 +726,25 @@ Dann der Bot-Live-Test vom Handy: Album-Link an @<dein-bot-name>
 schicken und die Meldungen verfolgen (`⬇️ → 📦 → importiert → 🎧 Plex-Scan`).
 Nach kurzer Zeit muss das Album in **Plexamp** auftauchen.
 
+## Musiktipps im Trockenlauf
+
+Story 15.1 läuft unabhängig von beets und den Musikdiensten. Das
+[Windows-Setup](README.md#daily-music-tips-151-dry-run) benötigt PuTTY,
+den in `musik-tips.ps1` hinterlegten geprüften Hostkey und den SSH-Zugang
+des Pi-Nutzers. Es überträgt nur den Python-Empfänger nach
+`~/musik-tips-dryrun.py`. Nach Änderungen daran das Setup wiederholen.
+Der Pi braucht dafür Python 3.9 oder neuer, keinen zusätzlichen Dienst.
+
+Der Empfänger liest pro Aufruf eine Ausgabe von stdin und schreibt nur in
+`~/.local/state/musik/musiktipps.db`. Windows sendet jede offene Ausgabe
+zweimal und erwartet dasselbe Datum, dieselbe Lauf-ID und Anzahl sowie null
+neue Tipps beim zweiten Mal. Bei Verbindungsfehlern bleibt die Ausgabe
+lokal offen. Zur Kontrolle auf dem Pi ausführen
+
+```sh
+python3 -I musik-tips-dryrun.py receive-status
+```
+
 ## Phase 7 — Betrieb & Wartung
 
 | Aufgabe | Befehl |

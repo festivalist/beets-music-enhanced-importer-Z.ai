@@ -2598,6 +2598,32 @@ eines Kerns. Bei echten Imports blieb der Walk (11:45–11:48: 5 Trigger
 → ~3 min Scan-Sturm, 60 MB Log) — mit 14.8 (12:33) entfällt er: der
 12:45-Lauf löste keinen Filme-Scan mehr aus.
 
+## EPIC 15 — Musiktipps aus dem täglichen Themenüberblick (Start 2026-12-20)
+
+- [ ] **15.1 [needs-info] P1 — Übergabe im Trockenlauf prüfen.** Ein
+  geplanter lokaler Lauf liest nur den Musikteil der fertigen Ausgabe und
+  übergibt Datum, Interpret, Titel, Typ, Genre und Quelle an den Pi.
+  Akzeptanz: Zugriff im geplanten Lauf belegt, zwei Läufe derselben Ausgabe
+  ergeben je Tipp nur einen Eintrag in einer separaten SQLite-Datei.
+  Keine Downloads oder Nachrichten. Fehlende Ausgaben erkennen und erneut prüfen.
+  **Stand 20.12.2026:** Geplanter Windows-Lauf hat die fertige Ausgabe
+  gelesen. Vier lokale Tipps, bei beiden Wiederholungen null neue Einträge.
+  Separater Empfängertest mit simulierter SSH-Verbindung für 17.–20.12.
+  bestätigt 16 von 16 Tipps. `smoke_tips` prüft auch fehlende Ausgaben,
+  Konflikte und Antwortverlust. Nur Metadaten (Track, Album, EP, unbekannt),
+  da keine Beschaffung oder Imports stattfinden. Offen ist die einmalige
+  PuTTY-Einrichtung laut README und der Nachweis auf dem echten Pi. Bis
+  dahin bleibt die Ausgabe in der lokalen Warteschlange.
+- [ ] **15.2 [needs-triage] P2 — Beschaffung und Telegram nach 15.1.**
+  Eindeutige, fehlende Tracks und Releases über die bestehende Bot-Queue
+  an MusicGrabber geben. Nur unter `_incoming/` bereitstellen. Unklare
+  Tipps nur vormerken. Akzeptanz: Telegram-Ausfall blockiert keinen Auftrag,
+  Wiederholung löst keinen zweiten Download aus, beets bleibt Bestandsquelle.
+- [ ] **15.3 [needs-triage] P3 — Plexamp-Playlist nach 15.1 und 15.2.**
+  „Meine täglichen Musiktipps“ aus bestätigten Bibliothekstreffern aufbauen.
+  Akzeptanz: Ein erneuter Lauf erzeugt weder eine zweite Playlist noch
+  doppelte Titel. Offene Tipps bleiben für spätere Läufe vorgemerkt.
+
 ## Beim Nutzer anfragen (bei nächster Gelegenheit)
 
 - **CI-Status (Stand 16.12.):** der `smokes`-Job ist seit cf230c4

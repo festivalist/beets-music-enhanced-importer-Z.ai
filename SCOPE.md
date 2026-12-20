@@ -4,6 +4,12 @@
 
 ## 1. Purpose
 
+*Scope change 2026-12-20 (15.1). Test automatic handoff of the music
+section of the daily overview to a separate SQLite store on the Pi.
+Keep undelivered issues on Windows and check repeated delivery. Only
+recommendation metadata enters the dry run. Acquisition, Telegram and
+Plexamp depend on successful verification and remain disabled here.*
+
 Build a tool that automatically tags and reorganizes a large personal music library
 (~1000+ albums) against **MusicBrainz**, with **Discogs** as fallback, and brings every
 file into the folder layout, naming, and metadata format defined in `config.yaml` —
