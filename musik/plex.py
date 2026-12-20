@@ -617,6 +617,9 @@ def upload_playlist(m3u_path: str, title: str | None = None) -> tuple[bool, str]
         for attempt in range(max(1, cfg["playlist_attempts"])):
             if attempt:
                 time.sleep(cfg["playlist_wait"])
+                # Targets checked by playlists.upload may vanish during the wait.
+                if any(not os.path.isfile(path) for path in expected):
+                    return False, "Plex-Playlist: Ziel fehlt, Upload zurückgestellt"
             r = requests.post(
                 f"{cfg['url']}/playlists/upload",
                 headers=_headers(cfg),

@@ -220,12 +220,13 @@ def _ingest_run(root: str | None, tok_before: str | None) -> int:
     # never overwrite its saved order while the planner skips the build.
     wl_names: set[str] = set()
     watchlist_plans = _watchlist_playlist_plans(_mg_root(roots), ids_before, wl_names)
-    pl_states = _build_plans(
-        [p for p in plans if p["specs"][0]["name"] not in wl_names])
-    pl_states += _build_plans(watchlist_plans, drop_empty=True)
-
     from . import plex as plex_mod
     from . import playlists as playlists_mod
+
+    run = playlists_mod.MatchRun()
+    pl_states = _build_plans(
+        [p for p in plans if p["specs"][0]["name"] not in wl_names], run=run)
+    pl_states += _build_plans(watchlist_plans, drop_empty=True, run=run)
 
     # 13.7 + 5.6: ONE decision for the whole run — Plex is asked when the
     # DB changed (imports, removals) or a scan from an earlier run is
@@ -237,9 +238,10 @@ def _ingest_run(root: str | None, tok_before: str | None) -> int:
         print("ingest: nichts importiert — Plex-Scan übersprungen (13.7)")
     # Repath can supersede a build or a retry in this same run. Send only
     # the final version per M3U, after the scan decision (2.8/2.14).
-    uploads = {pl["m3u"]: pl for pl in pl_states + playlists_mod.repath()
-               if pl.get("m3u") and any(t.get("dest") for t in pl["tracks"])}
-    for line in playlists_mod.upload(list(uploads.values())):
+    final = {pl["m3u"]: pl for pl in pl_states + playlists_mod.repath(run=run)
+             if pl.get("m3u")}
+    uploads = [pl for pl in final.values() if any(t.get("dest") for t in pl["tracks"])]
+    for line in playlists_mod.upload(uploads):
         print("ingest:", line)
     _activity("idle")
     if failed:
@@ -269,7 +271,7 @@ def _mg_root(roots: list[str]) -> str:
     return default if os.path.isdir(default) else roots[0]
 
 
-def _build_plans(plans: list[dict], drop_empty: bool = False) -> list[dict]:
+def _build_plans(plans: list[dict], drop_empty: bool = False, *, run=None) -> list[dict]:
     """Story 2.2 + 2.7 + 2.9: map the planned entries to library paths,
     write state + m3u, print one summary per playlist. Returns the
     playlist states for the upload. drop_empty: a brand-new watchlist with
@@ -277,6 +279,7 @@ def _build_plans(plans: list[dict], drop_empty: bool = False) -> list[dict]:
     and heals as tracks arrive."""
     from . import playlists as playlists_mod
 
+    run = run or playlists_mod.MatchRun()
     states: list[dict] = []
     for plan in plans:
         if "retry" in plan:
@@ -289,7 +292,7 @@ def _build_plans(plans: list[dict], drop_empty: bool = False) -> list[dict]:
                 continue
             got = [pl]
         else:
-            got = playlists_mod.build(plan["job"], plan["specs"], plan["ids"])
+            got = playlists_mod.build(plan["job"], plan["specs"], plan["ids"], run=run)
         for s in got:
             print("ingest: " + playlists_mod.summarize(s))
         if drop_empty:

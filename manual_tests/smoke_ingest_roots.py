@@ -86,9 +86,9 @@ ingest_mod._ingest_one = fake_ingest_one
 # Plex, no MusicGrabber in this smoke)
 from musik import playlists as pl_mod   # noqa: E402
 
-ingest_mod._watchlist_playlist_plans = lambda root, ids=None: []
+ingest_mod._watchlist_playlist_plans = lambda root, ids=None, active_names=None: []
 pl_mod.snapshot_ids = lambda: set()
-pl_mod.repath = lambda: []
+pl_mod.repath = lambda **kw: []
 pl_mod.upload = lambda states: []
 from musik import musicgrabber as mg_mod   # noqa: E402
 

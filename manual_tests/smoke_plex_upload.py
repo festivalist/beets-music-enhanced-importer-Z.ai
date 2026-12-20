@@ -16,6 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 scratch = tempfile.TemporaryDirectory()
 tmp = scratch.name
 audio = os.path.join(tmp, "x.m4a")
+Path(audio).touch()
 m3u = os.path.join(tmp, "Best of 2026.m3u")
 with open(m3u, "w", encoding="utf-8") as f:
     f.write(f"#EXTM3U\n{audio}\n")
@@ -86,6 +87,15 @@ ok2, note2 = PX.upload_playlist(m3u, title="X")
 print("result2:", ok2, "|", note2)
 assert not ok2 and "HTTP 404" in note2
 
+# A track can disappear during the retry wait, even without a DB write.
+from unittest.mock import patch
+
+with patch.object(PX.time, "sleep", side_effect=lambda _: Path(audio).rename(audio + ".away")), \
+        patch.object(PX.requests, "post", return_value=FakeResp(503)) as post_attempt:
+    success, message = PX.upload_playlist(m3u)
+    assert not success and "Ziel fehlt" in message
+    post_attempt.assert_called_once()
+
 # disabled via config
 PX.plex_config = lambda: dict(CFG, playlists=False)
 ok3, note3 = PX.upload_playlist(m3u)
@@ -106,7 +116,7 @@ items = [dict(t, id=i+1, path=os.path.join(tmp, str(i)+".flac"), albumartist="Ar
          for i, t in enumerate(source)]
 for item in items:
     Path(item["path"]).touch()
-PL._items_since = lambda ids: items
+PL._library_items = lambda: items
 PX.plex_config = lambda: dict(CFG)
 posts = []
 accepted = [items[0]["path"]]
@@ -154,8 +164,8 @@ Path(posts[-1]).write_text("#EXTM3U\nwrong.flac\n", encoding="utf-8")
 # Same saved state, valid paths, no new library lookup. A stale PMS result
 # with the correct count is not confirmation either.
 current = source[:3]
-original_items = PL._items_since
-PL._items_since = lambda ids: sys.exit("retry unexpectedly loaded the library")
+original_items = PL._library_items
+PL._library_items = lambda: sys.exit("retry unexpectedly loaded the library")
 accepted = [i["path"] for i in items[2::-1]]
 assert "Reihenfolge" in str(PL.upload(IN._build_plans(retry)))
 accepted.reverse()
@@ -164,7 +174,7 @@ names = set()
 assert not IN._watchlist_playlist_plans(tmp, active_names=names)
 assert names == {"Mix"} and len(set(posts)) == 1
 confirmed = PL._load_state("mg-Mix")["plex"]
-PL._items_since = original_items
+PL._library_items = original_items
 
 # A failure after a previous confirmation must not lose the old receipt
 # or make the new source look delivered.

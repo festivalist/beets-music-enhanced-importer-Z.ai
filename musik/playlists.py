@@ -17,6 +17,7 @@ of parked review tracks can fill the missing entries and re-upload.
 """
 
 import difflib
+from functools import lru_cache
 import hashlib
 import json
 import os
@@ -462,7 +463,7 @@ class _ItemIndex:
 
 
 def _match_entries(entries: list[dict], items: list[dict],
-                   index: _ItemIndex | None = None) -> None:
+                   index: _ItemIndex | None = None, *, check_files=False) -> None:
     """Resolve each position independently. Only a unique best score wins."""
     if index is None:
         index = _ItemIndex(items)
@@ -473,6 +474,9 @@ def _match_entries(entries: list[dict], items: list[dict],
         best_idx, best_score = -1, 2
         for i in cands:
             s = _score(entry, items[i])
+            # Include ties: a dead row must neither win nor hide a live match.
+            if check_files and s >= max(3, best_score) and not os.path.isfile(items[i]["path"]):
+                continue
             if s > best_score:
                 best_idx, best_score = i, s
             elif s == best_score:
@@ -548,8 +552,7 @@ def _library_items() -> list[dict]:
     albumartist) — cached for the process until the DB file changes. The
     beets ORM load is the expensive part (42k Item objects = 12 s on the
     Pi), so it is shared by every caller in a run and only paid when
-    something is actually matched; the per-file existence check stays
-    with _items_since (a file can vanish at any time)."""
+    something is actually matched. MatchRun checks live candidate paths."""
     tok = library_token()
     if (tok is not None and _ITEMS["token"] == tok
             and _ITEMS["items"] is not None):
@@ -593,6 +596,23 @@ def _items_since(ids_before: set[int] | None) -> list[dict]:
             continue
         out.append(it)
     return out
+
+
+class MatchRun:
+    """One lazy candidate index per matching pass, never cache file status."""
+
+    def __init__(self):
+        self.rows = self.index = self.token = None
+
+    def match(self, entries):
+        # Use the token from before loading. A concurrent write must never
+        # mark old matches as up to date under a newer DB/WAL token.
+        self.token = library_token()
+        rows = _library_items()
+        if self.rows is not rows:
+            self.rows = rows
+            self.index = _ItemIndex(rows)
+        _match_entries(entries, rows, self.index, check_files=True)
 
 
 # --------------------------------------------------------------------------
@@ -641,6 +661,15 @@ def _load_state(job_id: str) -> dict | None:
     return None
 
 
+# A legacy state_file can be unrelated to its job ID. Remember only the
+# owner, never the tracks or a Plex receipt, and re-read on replacement.
+_STATE_JOBS: dict[str, tuple] = {}
+
+
+def _state_stamp(st):
+    return st.st_mtime_ns, st.st_size, st.st_ino if os.name != "nt" else st.st_ctime_ns
+
+
 def _save_state(pl: dict) -> None:
     pl["updated"] = time.time()
     p = _state_path(pl)
@@ -648,6 +677,11 @@ def _save_state(pl: dict) -> None:
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(pl, fh, indent=1, ensure_ascii=False)
     os.replace(tmp, p)
+    _job_files.cache_clear()
+    try:
+        _STATE_JOBS[p] = (_state_stamp(os.stat(p)), pl["job_id"])
+    except OSError:
+        _STATE_JOBS.pop(p, None)
 
 
 def source_key(entry: dict) -> tuple:
@@ -706,7 +740,8 @@ def write_m3u(pl: dict, path: str | None = None) -> str:
 # public API (used by fetch/bot/cli)
 # --------------------------------------------------------------------------
 
-def build(job, specs: list[dict] | None, ids_before: set[int] | None) -> list[dict]:
+def build(job, specs: list[dict] | None, ids_before: set[int] | None,
+          *, run: MatchRun | None = None) -> list[dict]:
     """After the import chain: map entries to final paths, write state+m3u.
     Returns the playlist states (also stored on job.playlists)."""
     if not specs:
@@ -715,8 +750,7 @@ def build(job, specs: list[dict] | None, ids_before: set[int] | None) -> list[di
     try:
         # The full snapshot includes new arrivals. Recency cannot establish
         # identity or resolve a tie. Reuse one index for all playlists.
-        lib_items = _items_since(None)
-        lib_index = _ItemIndex(lib_items)
+        run = run or MatchRun()
         for spec in specs:
             # one job usually yields one playlist; several sidecars get
             # one state file each (plain job_id would overwrite)
@@ -726,7 +760,7 @@ def build(job, specs: list[dict] | None, ids_before: set[int] | None) -> list[di
             old = _load_state(sf)
             prev_m3u = (old or {}).get("m3u")
             tracks = [dict(e) for e in spec["entries"]]
-            _match_entries(tracks, lib_items, lib_index)
+            run.match(tracks)
             pl = {
                 "job_id": job.job_id,
                 "job_dir": job.job_dir,
@@ -739,7 +773,7 @@ def build(job, specs: list[dict] | None, ids_before: set[int] | None) -> list[di
                 # watchlist planner skips the rebuild when the match count
                 # AND the library state this build saw are unchanged
                 "watchlist": spec.get("watchlist", False),
-                "lib_token": library_token(),
+                "lib_token": run.token,
             }
             if old and old.get("plex"):
                 pl["plex"] = old["plex"]  # last confirmation, possibly older
@@ -797,6 +831,11 @@ def upload(states: list[dict]) -> list[str]:
     for pl in states:
         if not pl.get("m3u"):
             continue
+        if any(t.get("dest") and not os.path.isfile(t["dest"]) for t in pl["tracks"]):
+            pl["plex_pending"] = True
+            _save_state(pl)
+            msgs.append(f"⚠️ {pl['name']}: Playlist-Ziel fehlt, Upload zurückgestellt")
+            continue
         title = pl.get("name")
         real = _resolve_upload_name(pl)
         if real:
@@ -816,17 +855,54 @@ def upload(states: list[dict]) -> list[str]:
     return msgs
 
 
+@lru_cache(maxsize=1)
+def _job_files(directory, generation):
+    """Map job IDs (including sidecar parents) to filenames, never payloads.
+
+    _save_state replaces files atomically. A changed directory generation
+    also catches a save by another process. Discover legacy aliases once.
+    """
+    index = {}
+    owners = {}
+    with os.scandir(directory) as entries:
+        for entry in entries:
+            if not entry.name.endswith(".json"):
+                continue
+            stamp = _state_stamp(entry.stat())
+            cached = _STATE_JOBS.get(entry.path)
+            name = entry.name[:-5]
+            if cached and cached[0] == stamp:
+                owner = cached[1]
+            else:
+                pl = _load_state(name)
+                if not pl:
+                    continue
+                owner = pl.get("job_id") or ""
+            owners[entry.path] = (stamp, owner)
+            index.setdefault(owner, []).append(name)
+            for separator in re.finditer(r"(?=--)", owner):
+                index.setdefault(owner[:separator.start()], []).append(name)
+    _STATE_JOBS.clear()
+    _STATE_JOBS.update(owners)
+    return index
+
+
 def state_for_job(job_id: str) -> list[dict]:
-    """Playlist states belonging to one fetch job id (exact match or the
-    multi-sidecar '<job_id>--<name>' variants). Used by the resume path
-    (Story 2.7) to re-upload a playlist whose staging folder is gone."""
+    """Reload only this job's states, preserving filename order and retries."""
     job_id = (job_id or "").strip()
     if not job_id:
         return []
+    try:
+        directory = _playlists_state_dir()
+        files = _job_files(directory, _state_stamp(os.stat(directory)))
+    except OSError:
+        return [pl for pl in all_states() if pl.get("job_id") == job_id
+                or (pl.get("job_id") or "").startswith(job_id + "--")]
     out = []
-    for pl in all_states():
-        if pl.get("job_id") == job_id or \
-                (pl.get("job_id") or "").startswith(f"{job_id}--"):
+    for name in sorted(files.get(job_id, ()), key=lambda ident: ident + ".json"):
+        pl = _load_state(name)
+        if pl and (pl.get("job_id") == job_id
+                   or (pl.get("job_id") or "").startswith(job_id + "--")):
             out.append(pl)
     return out
 
@@ -866,6 +942,7 @@ def rebuild(unit_paths: list[str]) -> list[dict]:
     """Re-resolve playlist entries whose tracks appeared later (typically a
     /asis import of parked review units). Returns the touched states; a
     state belongs to the job dir its unit paths live under."""
+    run = MatchRun()
     roots = [state_mod.norm_key(p) for p in unit_paths if p]
     out: list[dict] = []
     try:
@@ -885,10 +962,7 @@ def rebuild(unit_paths: list[str]) -> list[dict]:
                 continue
             if all(t.get("dest") for t in pl.get("tracks", [])):
                 continue  # nothing to fill
-            _match_entries(
-                [t for t in pl["tracks"] if not t.get("dest")],
-                _items_since(None),
-            )
+            run.match([t for t in pl["tracks"] if not t.get("dest")])
             write_m3u(pl)
             _save_state(pl)
             out.append(pl)
@@ -897,7 +971,7 @@ def rebuild(unit_paths: list[str]) -> list[dict]:
     return out
 
 
-def repath() -> list[dict]:
+def repath(*, run: MatchRun | None = None) -> list[dict]:
     """Re-resolve playlist entries whose dest FILE vanished (Story 2.8):
     quality upgrades replace library files (singleton dedup 2.3/2.8,
     dedupe --apply, manual trash) and the old m3u paths age — entries
@@ -907,6 +981,7 @@ def repath() -> list[dict]:
     uploads them after its Plex refresh. A track with no surviving
     library copy stays unmatched (m3u entry dropped until it returns)."""
     touched: list[dict] = []
+    run = run or MatchRun()
     try:
         for pl in all_states():
             dead = [t for t in pl.get("tracks", [])
@@ -916,7 +991,7 @@ def repath() -> list[dict]:
             for t in dead:
                 t.pop("item_id", None)
                 t["dest"] = None
-            _match_entries(dead, _items_since(None))
+            run.match(dead)
             write_m3u(pl)
             _save_state(pl)
             touched.append(pl)

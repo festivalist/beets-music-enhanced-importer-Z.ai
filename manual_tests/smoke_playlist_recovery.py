@@ -154,8 +154,7 @@ for it in lib_items:
         os.makedirs(os.path.dirname(it["path"]), exist_ok=True)
         with open(it["path"], "w") as fh:
             fh.write("x")
-P._items_since = lambda ids: [it for it in lib_items
-                              if os.path.isfile(it["path"])]
+P._library_items = lambda: lib_items
 stale = [it for it in P._items_since(None) if "fetch-x" in it["path"]]
 assert stale == [], stale
 print("3a) stale rows with dead paths filtered OK")
@@ -248,7 +247,7 @@ live_staging = os.path.join(incoming, "fetch-20261118-150000-spotify-live")
 os.makedirs(live_staging)
 gone_staging = os.path.join(incoming, "fetch-20261118-160000-spotify-gone")
 pending_pl = {"job_id": os.path.basename(gone_staging), "name": "Klare Kante",
-              "tracks": [{"file": "a", "title": "Eins", "dest": "x"}]}
+              "tracks": [{"file": "a", "title": "Eins", "dest": lib_items[0]["path"]}]}
 uploaded_pl = dict(pending_pl, job_id="uploaded-job")
 uploaded_pl["plex"] = {"uploaded": 123.0, "message": "ok"}
 pending_pl.update(m3u=m3u_v1, plex_pending=True, plex={"uploaded": 122.0})
@@ -423,7 +422,7 @@ rep_items = [
     {"id": 13, "path": still_there, "title": "Bleibt", "artist": "C",
      "albumartist": "C"},
 ]
-P._items_since = lambda ids: rep_items
+P._library_items = lambda: rep_items
 touched = P.repath()
 rp = [pl for pl in touched if pl.get("name") == "Upgrade Liste"]
 assert len(rp) == 1, touched

@@ -130,7 +130,15 @@ P.m3u_dir = lambda: m3u_dir
 # isolate build() from the REAL library (on the Pi it matches
 # 'Smells Like Teen Spirit' to the live Nirvana item, leaving
 # case 5's rebuild nothing to fill)
-P._items_since = lambda ids: items
+def local_file(item):
+    item["path"] = os.path.join(tmp, item["path"].replace("\\", "_").replace(":", ""))
+    with open(item["path"], "ab"):
+        pass
+
+
+for item in items:
+    local_file(item)
+P._library_items = lambda: items
 spec = {"name": "Best of 2026", "entries": [dict(e1), dict(e2), dict(e4)]}
 states = P.build(FakeJob(), [spec], ids_before=set())  # empty diff = all new
 assert len(states) == 1
@@ -149,7 +157,7 @@ print(P.summarize(pl))
 items.append({"id": 9, "path": "C:\\Music\\S\\1991 - Nevermind\\01 Smells Like Teen Spirit.m4a",
               "title": "Smells Like Teen Spirit", "artist": "Nirvana",
               "albumartist": "Nirvana"})
-P._items_since = lambda ids: items
+local_file(items[-1])
 touched = P.rebuild([job_dir])
 assert len(touched) == 1, touched
 assert all(t.get("dest") for t in touched[0]["tracks"]), touched[0]["tracks"]

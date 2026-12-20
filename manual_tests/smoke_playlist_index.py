@@ -80,10 +80,11 @@ spec = dict(name="Repeated", entries=[
 remaster = track(3, "Beta", "Quartz (2011 Remaster)")
 for library in ([alpha, remaster, beta], [beta, remaster, alpha]):
     for old in ({1}, {2}):
-        def snapshot(ids):
-            return [it for it in library if not ids or it["id"] not in ids]
+        for item in library:
+            with open(item["path"], "ab"):
+                pass
 
-        with patch.object(P, "_items_since", snapshot), patch.object(P, "_load_state", return_value=None), \
+        with patch.object(P, "_library_items", return_value=library), patch.object(P, "_load_state", return_value=None), \
                 patch.object(P, "_save_state"), patch.object(P, "library_token", return_value="test"), \
                 patch.object(P, "m3u_dir", return_value=tmp):
             pl, = P.build(job, [spec], ids_before=old)

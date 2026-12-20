@@ -731,6 +731,13 @@ Nach kurzer Zeit muss das Album in **Plexamp** auftauchen.
 
 ## Phase 7 — Betrieb & Wartung
 
+Die Playlist-Suche nutzt bei unveränderter beets-Datenbank einen gemeinsamen
+Index pro Ingest-Lauf. Vor dem Upload und bei Wiederholungen prüft musik
+die Dateipfade erneut. Fehlt ein Ziel, bleibt die Zustellung offen. Nach
+einem Neustart liest die erste Job-Abfrage einmal alle Playlist-States,
+um auch ältere Sidecars zu finden. Weitere Abfragen laden nur die passenden
+Dateien. Es ist keine zusätzliche Einrichtung erforderlich.
+
 Bei fehlender Plex-Bestätigung wiederholt Ingest die Watchlist-Zustellung am bisherigen M3U-Pfad. Entscheidend sind Anzahl und Reihenfolge der exportierten Dateipfade.
 
 | Aufgabe | Befehl |

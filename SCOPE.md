@@ -4,6 +4,10 @@
 
 ## 1. Purpose
 
+*Scope change 2026-12-20 (14.11). Reuse playlist candidate indexes within
+an ingest run and index state filenames by job. Check live paths for matching
+and delivery. Keep Plex confirmations and playlist contents in their JSON files.*
+
 *2026-12-17 (2.14). Track ordered watchlist sources separately from confirmed Plex delivery.*
 
 Build a tool that automatically tags and reorganizes a large personal music library

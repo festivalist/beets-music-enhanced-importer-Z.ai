@@ -692,6 +692,12 @@ contains a tuned starting point.
 
 Watchlists preserve source order and repeats. Failed or incomplete Plex uploads stay pending until Plex confirms the exported paths in order.
 
+Playlist matching shares a candidate index across an ingest run. It checks
+audio files when a row could win or tie and checks destinations again before
+upload. A missing target leaves delivery pending. Job lookups keep only a
+filename index in memory. The first lookup after restart reads existing
+states once to discover older sidecars with unrelated filenames.
+
 ## Troubleshooting
 
 - **"no config.yaml found"** → run `musik.bat setup`.

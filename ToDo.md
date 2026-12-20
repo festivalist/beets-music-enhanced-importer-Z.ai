@@ -2609,6 +2609,22 @@ eines Kerns. Bei echten Imports blieb der Walk (11:45–11:48: 5 Trigger
 → ~3 min Scan-Sturm, 60 MB Log) — mit 14.8 (12:33) entfällt er: der
 12:45-Lauf löste keinen Filme-Scan mehr aus.
 
+- [x] 14.11 **P2 Wiederholte Prüfungen für Playlists messen und bündeln** — erledigt 2026-12-20.
+      Zuordnung und Repath teilen einen Index je unverändertem Zeilenbestand.
+      Gewinner und Gleichstände gegen aktuelle Dateien prüfen, ebenso Ziele vor
+      Upload und Wiederholung. Der Job-Index hält Dateinamen und IDs, keine
+      Zustellbestätigungen. Ältere Sidecars werden nach Neustart neu erfasst.
+      `smoke_ingest_perf_gates.py`, Windows, Median aus drei Durchläufen,
+      Python-Spitze separat mit tracemalloc. Sechs Zuordnungen mit je drei
+      Positionen bei 2.000 warmen Zeilen und einer Datei (inkl. Indexaufbau)
+      12.000 → 18 Audio-Pfadprüfungen, 427,9 → 12,8 ms, 702 → 680 KiB.
+      Sechs Job-Abfragen bei 100 States à 100 Einträgen mit warmem Index
+      600 → 6 JSON-Ladevorgänge, 341,0 → 4,5 ms, 3.656 → 246 KiB.
+      Nach Neustart inkl. Erfassung 106 Ladevorgänge, 53,9 ms, 346 KiB.
+      Geprüft mit WAL-Wechsel, verschwundenen und wiederkehrenden Dateien,
+      Reihenfolge, Wiederholungen, extern ersetztem Sidecar und Plex-Retry.
+      Windows-Smokes lokal 67/67, Branch 44/44. Keine Pi-Prognose.
+
 ## Beim Nutzer anfragen (bei nächster Gelegenheit)
 
 - **CI-Status (Stand 16.12.):** der `smokes`-Job ist seit cf230c4
