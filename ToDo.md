@@ -993,6 +993,9 @@ drin sein.*
       `smoke_releases.py` prüft zwei Künstler in zwei Läufen, Album und EP,
       Transportfehler, Retry-After, Seitenwechsel, engeres Zeitfenster und
       konkurrierende Zustandsänderungen mit simulierten Quellen.
+      **Nachtest 2026-12-20** Das Zurücksetzen des Prüfzeitpunkts lädt
+      zuerst den aktuellen Stand von state.json. Der Test besteht auch
+      mit der Versionsprüfung aus 5.14.
 - [ ] SCOPE §8 unverändert: retag --apply, Deezer-Plugin, slskd/Soulseek,
       aktive Bestands-Upgrades
 

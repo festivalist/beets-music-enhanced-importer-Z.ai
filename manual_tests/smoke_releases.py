@@ -49,6 +49,12 @@ def run(*responses, since=None):
     return code, report, get.call_args_list, [c.args[0] for c in sleep.call_args_list]
 
 
+def reset_last_check():
+    snapshot = state.load()
+    snapshot["meta"][R.STATE_KEY] = LAST
+    state.save(snapshot)
+
+
 def last():
     return state.load()["meta"][R.STATE_KEY]
 
@@ -58,7 +64,7 @@ with tempfile.TemporaryDirectory() as tmp:
     paths.state_dir = R.reports_dir = lambda: tmp
     engine.setup_beets = lambda: None
     engine.open_library = lambda: SimpleNamespace(items=lambda: artists)
-    state.save({"meta": {R.STATE_KEY: LAST}, "units": {}})
+    reset_last_check()
     with patch.object(R.time, "time", return_value=NOW):
         # The second artist keeps failing after the retry budget is spent.
         busy = response(429, retry=12)
@@ -74,7 +80,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert "2026-01-01" in report and "Missed" in report and "First" in report
 
         artists.pop()
-        state.save({"meta": {R.STATE_KEY: LAST}, "units": {}})
+        reset_last_check()
         for error in (response(403), requests.Timeout(), response(200, {}),
                       response(200, {"release-groups": None}), page(total=2)):
             assert run(error)[0] != 0 and last() == LAST
@@ -96,7 +102,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert "First" in report and "Second" in report
         assert [c.kwargs["params"]["offset"] for c in calls] == [0, 1, 1]
 
-        state.save({"meta": {R.STATE_KEY: LAST}, "units": {}})
+        reset_last_check()
         code, report, calls, _ = run(response(400, "invalid type"),
                                      page(group("Album"), group("Excluded", "Single")),
                                      since="2026-01-02")
