@@ -728,6 +728,11 @@ Nach kurzer Zeit muss das Album in **Plexamp** auftauchen.
 
 ## Phase 7 — Betrieb & Wartung
 
+Beim Einzeltrack-Import hält musik Künstler, Titel und beets-IDs im
+Arbeitsspeicher. Nach eigenen oder externen DB-Änderungen baut die nächste
+Suche den Index neu auf. Dateien und Qualität prüft musik bei der Entscheidung
+erneut. Der Index benötigt keine Einrichtung und endet mit der Bibliothek.
+
 | Aufgabe | Befehl |
 |---|---|
 | Bot-Status | `systemctl status musik-bot` |

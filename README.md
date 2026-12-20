@@ -549,6 +549,11 @@ review/unmatched/network units whose source files have vanished entirely
 a `unit` identity column ("Artist - Album (N Tracks)") and the short
 `blocker` reason right behind it.
 
+Singleton lookups reuse an in-memory index of artist, title and beets IDs
+while the library is unchanged. After a database write, the next lookup
+rebuilds it. Matching rows and audio quality are checked again for each
+decision. No additional database or setup is required.
+
 **Duplicate boundaries.** beets' own duplicate detection compares album
 identity and misses same-song tracks held under different albums and
 singletons with differing album tags. For singletons, including asis

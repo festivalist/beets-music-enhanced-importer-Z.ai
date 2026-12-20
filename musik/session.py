@@ -909,6 +909,52 @@ def _singleton_name(value):
     return unicodedata.normalize("NFC", " ".join((value or "").split()).lower())
 
 
+def _singleton_candidates(lib, pair):
+    """Share only normalized names and IDs across import units on this library."""
+    from itertools import chain
+    from beets.dbcore.query import InQuery
+    from beets.library import Item, Library
+
+    # Computed fields may override the stored names. Keep the original
+    # comparison for these and for library adapters without SQLite access.
+    if not isinstance(lib, Library) or {"artist", "title"} & Item._getters().keys():
+        return lib.items()
+
+    with lib.transaction():
+        conn = lib._connection()
+        if conn.in_transaction:
+            # Uncommitted names may disappear on rollback without changing
+            # total_changes again. Never publish an index from that snapshot.
+            return lib.items()
+
+        def version():
+            return (conn, conn.total_changes,
+                    conn.execute("PRAGMA data_version").fetchone()[0])
+
+        stamp = version()
+        cached = getattr(lib, "_musik_singletons", None)
+        if cached is None or cached[0] != stamp:
+            index = {}
+            for ident, artist, title in conn.execute("SELECT id, artist, title FROM items"):
+                key = (_singleton_name(artist), _singleton_name(title))
+                index.setdefault(key, []).append(ident)
+            lib._musik_singletons = stamp, index
+        else:
+            index = cached[1]
+
+        # Load fresh models only for these names. An external commit during
+        # the lookup invalidates both the IDs and the loaded candidates.
+        # Batch below SQLite's traditional 999-variable limit. Results
+        # materialize models lazily, so ambiguity can stop at two matches.
+        ids = index.get(tuple(pair), ())
+        batches = [lib.items(InQuery("id", ids[i:i + 900]))
+                   for i in range(0, len(ids), 900)]
+        if version() != stamp:
+            lib._musik_singletons = None
+            return lib.items()
+        return chain.from_iterable(batches)
+
+
 class MusikSession(ImportSession):
     """Non-interactive ImportSession driven by a Decider."""
 
@@ -1077,7 +1123,7 @@ class MusikSession(ImportSession):
         if len(recordings) > 1 or not length > 0:
             return False
         held = None
-        for item in self.lib.items():
+        for item in _singleton_candidates(self.lib, pair):
             if (_singleton_name(item.artist) != pair[0]
                     or _singleton_name(item.title) != pair[1]):
                 continue

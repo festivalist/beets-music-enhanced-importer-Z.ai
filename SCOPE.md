@@ -4,6 +4,10 @@
 
 ## 1. Purpose
 
+*Scope change 2026-12-20 (14.10). Reuse singleton candidate IDs for one
+unchanged beets library snapshot. Keep the 6.10 identity rules and evaluate
+file quality on each decision.*
+
 *2026-12-18 (6.10). Preserve Unicode and version labels in singleton comparisons. Ambiguous matches and replacements require review.*
 
 Build a tool that automatically tags and reorganizes a large personal music library

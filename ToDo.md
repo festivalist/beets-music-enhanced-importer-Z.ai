@@ -2600,6 +2600,18 @@ eines Kerns. Bei echten Imports blieb der Walk (11:45–11:48: 5 Trigger
 → ~3 min Scan-Sturm, 60 MB Log) — mit 14.8 (12:33) entfällt er: der
 12:45-Lauf löste keinen Filme-Scan mehr aus.
 
+- [x] 14.10 **P2 Singleton-Vollscans reduzieren** — erledigt 2026-12-20.
+      `smoke_singleton_perf.py` vergleicht den Index mit dem Vollscan aus 6.10.
+      Gleiche IDs und Aktionen bei Unicode, Versionen, VA, fehlender Datei,
+      Mehrfachtreffern, Änderung, Rollback und externem WAL-Commit während
+      der Suche. Nur Namen und IDs bleiben im Speicher. Änderungen über
+      `total_changes` und `data_version` erkennen, Treffer frisch laden.
+      Windows, beets 2.14.1, 2.000 Zeilen (1 + 1.999 Kopien), Median aus
+      drei Läufen inklusive Indexaufbau, Python-Spitze separat mit tracemalloc.
+      Ein Fehlversuch 362,4 → 5,3 ms, 2.000 → 0 Modelle, 9.129 → 75 KiB.
+      Vier Fehlversuche 1.470,2 → 5,5 ms, 8.000 → 0 Modelle, 9.129 → 77 KiB.
+      Keine Pi-Prognose. Windows-Smokes lokal 67/67, Story-Branch 46/46.
+
 ## Beim Nutzer anfragen (bei nächster Gelegenheit)
 
 - **CI-Status (Stand 16.12.):** der `smokes`-Job ist seit cf230c4
