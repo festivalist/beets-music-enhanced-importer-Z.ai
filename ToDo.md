@@ -2479,6 +2479,21 @@ DB-Stichproben):**
       (Plex Web, s. PI-SETUP 5.7d Punkt 1) — kein Agenten-Eingriff in die
       Plex-Konfiguration; offen bleiben die 24-h-Nachmessung und die
       Leerlauf-Scan-Dauer nach `.plexignore` (5.4).
+- [x] 14.12 **P1 Wiederholte Plex-Refreshs bei leerem
+      Ingest klären.** 21.12. im Pi-Journal 22 von 23 Anstößen und
+      alle 30 HTTP 503 nach zweimal „nothing to import“. PMS meldet
+      bei 503 fehlende Anmeldung oder Internetverbindung, MyPlex meldet
+      wiederholte Verbindungswechsel. DB-Änderung, WAL-Dateiwechsel und
+      ausstehenden Scan auf Kopie getrennt prüfen. Abnahme ohne Änderung
+      oder offenen Scan kein Refresh, nach 503 genau ein erfolgreicher
+      Nachholscan je unverändertem Stand. Wiedergabe weiter schützen.
+      **Geprüft 2026-12-21** auf beets-Kopie mit simuliertem Plex
+      (`smoke_plex_wal.py`). Schon SELECT mit neuer WAL änderte den
+      Dateivergleich, TRUNCATE auch SQLite data_version. Der Inhaltsvergleich
+      überspringt beides und Rollbacks, erkennt Import, Tagwechsel und
+      Entfernung. Nach 503 bei Wiedergabe kein Warten, dann ein Erfolg.
+      Windows mit 42.000 synthetischen Titeln 0,76 s im Leerlauf
+      (`--bench`). Keine Live-Messung oder Zuordnung einzelner Pi-Requests.
 - [ ] 14.4 [needs-info] **Hardware-Scope-Change:** Pi 5 / Musik-Storage-
       Entkopplung — kostet Geld; zurückgestellt, bis die Software-Hebel
       (14.5–14.8) nachgemessen sind, dann Entscheidung des Nutzers

@@ -381,6 +381,12 @@ gleichzeitiger Ingest + Bibliotheks-Scan hat Streams ins Stocken gebracht
    bleibt der Vermerk stehen, damit der Timer-Lauf nicht bei laufender
    Wiedergabe auf dem Ingest-Lock sitzt; wird gewartet, sagt `musik` das
    vorher).
+   Seit 14.12 vergleicht der Plex-Haken die Inhalte der beets-Tabellen
+   für Titel, Alben und Zusatzfelder. Das Anlegen oder Leeren der WAL-Datei
+   allein löst keinen Scan aus. Nach HTTP 503 bleibt der Vermerk bis zum
+   ersten erfolgreichen Refresh (HTTP 200) stehen. Bei der Diagnose deshalb
+   vor dem Timerlauf auch den Vermerk prüfen. Die Ursache des HTTP 503
+   auf dem Server ist davon unabhängig.
 2. **Ingest entdüsen (13.1 + 13.6):** systemd-Drop-ins
    `/etc/systemd/system/musik-{ingest,bot}.service.d/10-resources.conf`
    (`Nice=10`, `IOSchedulingClass=idle`, `IOSchedulingPriority=7`) —

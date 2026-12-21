@@ -26,10 +26,16 @@ request failed, command died) is kept in
 `<state_dir>/plex-refresh-pending` until a later run gets it through.
 """
 
+import hashlib
+import marshal
 import os
+import sqlite3
 import sys
 import time
 import xml.etree.ElementTree as ET
+from contextlib import contextmanager
+from contextvars import ContextVar
+from pathlib import Path
 from urllib.parse import unquote
 
 import requests
@@ -336,7 +342,73 @@ def has_pending_refresh() -> bool:
     return os.path.isfile(_pending_file())
 
 
+_observer = ContextVar("plex_observer", default=None)
+
+
+class _LibraryObserver:
+    """Cache one Plex-visible snapshot per SQLite version within a command."""
+
+    def __init__(self, conn):
+        self.conn = conn
+        self.version = self.token = None
+
+    def read(self):
+        # TRUNCATE checkpoints also advance data_version. Use it only to
+        # invalidate the cache, never as evidence that music changed.
+        version = self.conn.execute("PRAGMA data_version").fetchone()[0]
+        if version != self.version:
+            digest = hashlib.blake2b(digest_size=16)
+            # Include same-path replacements, tag edits and flexible fields.
+            # One short snapshot for all tables, no ORM or retained rows.
+            self.conn.execute("BEGIN")
+            try:
+                for table in ("items", "albums", "item_attributes", "album_attributes"):
+                    digest.update(table.encode())
+                    for row in self.conn.execute(f"SELECT * FROM {table} ORDER BY rowid"):
+                        digest.update(marshal.dumps(row, 2))
+            finally:
+                self.conn.rollback()
+            self.token = digest.hexdigest()
+            self.version = version
+        return self.token
+
+
+@contextmanager
+def watch_library():
+    """Share one data_version counter across the command and nested ingest.
+
+    A WAL can appear on the first SELECT and disappear at last close.
+    No transaction stays open while the command or Plex runs.
+    """
+    if _observer.get() is not None or plex_config() is None:
+        yield
+        return
+    _LAST_ATTEMPT["token"] = _NEVER
+    try:
+        bootstrap()
+        from beets import config
+        path = Path(config["library"].as_filename())
+        conn = sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True,
+                               isolation_level=None, timeout=1)
+    except Exception:
+        # A first import may still have to create the DB. Use file tokens.
+        conn = None
+    handle = _observer.set(_LibraryObserver(conn))
+    try:
+        yield
+    finally:
+        _observer.reset(handle)
+        if conn is not None:
+            conn.close()
+
+
 def _db_token() -> str | None:
+    observer = _observer.get()
+    if observer is not None and observer.conn is not None:
+        try:
+            return observer.read()
+        except sqlite3.Error:
+            return None
     from .playlists import library_token
     return library_token()
 
@@ -398,7 +470,11 @@ def run_with_sync(fn, *args, skip_wait=None, **kwargs):
     not to wait for a playback gap; the CLI does after Ctrl+C."""
     if plex_config() is None:
         return fn(*args, **kwargs)
-    _LAST_ATTEMPT["token"] = _NEVER
+    with watch_library():
+        return _run_and_sync(fn, args, kwargs, skip_wait)
+
+
+def _run_and_sync(fn, args, kwargs, skip_wait):
     before = _db_token()
     try:
         result = fn(*args, **kwargs)

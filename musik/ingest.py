@@ -138,19 +138,19 @@ def cmd_ingest(root: str | None = None) -> int:
     the ingest.lock). Story 5.6: a run that dies after changing the DB
     leaves the pending scan, no matter who called it."""
     from . import plex as plex_mod
-    from .playlists import library_token
 
     # 5.6: the run's "did the DB change at all" fingerprint, taken before
     # anything in this run touches the DB (the spool drains first and may
     # import). Imports and pure removals (cleanup, upgrade leftovers) are
     # decided on it, and a scan still pending from an earlier run is
     # caught up.
-    tok_before = library_token()
-    try:
-        return _ingest_run(root, tok_before)
-    except BaseException:
-        plex_mod.defer_sync(tok_before)
-        raise
+    with plex_mod.watch_library():
+        tok_before = plex_mod._db_token()
+        try:
+            return _ingest_run(root, tok_before)
+        except BaseException:
+            plex_mod.defer_sync(tok_before)
+            raise
 
 
 def _ingest_run(root: str | None, tok_before: str | None) -> int:

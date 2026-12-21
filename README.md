@@ -447,7 +447,9 @@ Notes:
   library (imports as well as removals — the Import-Monitor's review
   apply included) asks Plex to rescan at its end, and a scan it could
   not request (playback active, server down) is retried by the next run
-  (Story 5.6); no manual "scan library" needed. `musik` also keeps a
+  (Story 5.6). An empty ingest ignores SQLite WAL creation and checkpoints.
+  After HTTP 503 the next idle run retries once. A successful request
+  clears the pending marker (Story 14.12). `musik` also keeps a
   `.plexignore` in the library root so Plex does not index the staging,
   quarantine and tool-backup folders that live there (Story 5.4) — the
   first `musik ingest` writes it, `musik doctor` reports missing

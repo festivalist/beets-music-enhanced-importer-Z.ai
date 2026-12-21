@@ -4,6 +4,11 @@
 
 ## 1. Purpose
 
+*Scope change 2026-12-21 (14.12). Base automatic Plex refreshes on
+committed beets content and pending requests. Use SQLite data_version
+to reuse the content digest within a command, including nested ingest.
+Keep playlist cache invalidation independent.*
+
 *Scope change 2026-12-20 (14.11). Reuse playlist candidate indexes within
 an ingest run and index state filenames by job. Check live paths for matching
 and delivery. Keep Plex confirmations and playlist contents in their JSON files.*

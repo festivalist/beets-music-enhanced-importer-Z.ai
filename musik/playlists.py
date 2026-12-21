@@ -510,8 +510,8 @@ def _file_token(path: str) -> str:
 
 def library_token() -> str | None:
     """State fingerprint of the beets DB FILE: "<mtime:size>|<wal>" — it
-    changes with every committed write (importing an item is a write) and
-    with nothing else, so callers can decide "library unchanged" WITHOUT
+    can also change on WAL creation or checkpoint. Use it for cache
+    invalidation only (Plex compares row contents), WITHOUT
     loading it (the ingest planner paid a 12 s item load per watchlist for
     that answer, EPIC 14). A STRING on purpose: the token travels through
     the playlist-state JSON, and a tuple would come back as a list that
