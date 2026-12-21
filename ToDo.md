@@ -2717,6 +2717,14 @@ eines Kerns. Bei echten Imports blieb der Walk (11:45–11:48: 5 Trigger
   parallele Aufträge und Antwortverlust abgedeckt. Playlist-Eingaben
   bleiben außerhalb der Wochenprüfung. Erster regulärer Termin 28.12.2026.
 
+- [x] **15.8 P2 — SQLite-Sperre beim Musiktipp-Abruf.**
+  21.12.2026, 10:30:31 MEZ: Commit in `tip_jobs.next_job` gesperrt.
+  Auf einer Testkopie mit parallelem Leser reproduziert. Der Bot wartet
+  außerhalb des Eventloops und wiederholt den Abruf nach SQLITE_BUSY.
+  `smoke_tip_jobs.py` prüft Timeout, laufenden Eventloop und nach Freigabe
+  genau einen Auftrag in Jobspeicher und Queue auch beim nächsten Abruf.
+  Alle vier Musiktipp-Smokes unter Windows grün.
+
 ## Beim Nutzer anfragen (bei nächster Gelegenheit)
 
 - **CI-Status (Stand 16.12.):** der `smokes`-Job ist seit cf230c4

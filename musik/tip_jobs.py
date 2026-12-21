@@ -42,11 +42,15 @@ def connect():
 def next_job(db, start):
     # A previous version could finish a day after a source timeout even
     # when an interrupted order still needed reconciliation.
-    with db:
-        db.execute("""INSERT OR IGNORE INTO tip_rechecks(day)
-                      SELECT day FROM tip_downloads JOIN tip_days USING(day)
-                      WHERE (status='queued' OR (status='unconfirmed'
-                             AND detail LIKE 'Audio quality too low%')) AND day>=?""", (start,))
+    missing = db.execute("""
+        SELECT DISTINCT day FROM tip_downloads JOIN tip_days USING(day)
+        WHERE (status='queued' OR (status='unconfirmed'
+               AND detail LIKE 'Audio quality too low%')) AND day>=?
+        AND NOT EXISTS (SELECT 1 FROM tip_rechecks r WHERE r.day=tip_days.day)
+    """, (start,)).fetchall()
+    if missing:
+        with db:
+            db.executemany("INSERT OR IGNORE INTO tip_rechecks(day) VALUES(?)", missing)
     busy = tip_weekly.busy_days()
     for day, in db.execute("""
         SELECT day FROM issues WHERE day>=?
@@ -60,13 +64,29 @@ def next_job(db, start):
             return jobs.add_job("Musiktipps " + day, 0, kind="tips", tip_day=day)
 
 
-async def notify(db, bot, chats):
-    if len(chats) != 1 or chats[0] <= 0:
-        return
-    row = db.execute("""SELECT day,summary,message_id FROM tip_days
+def _poll(start):
+    with closing(connect()) as db:
+        return next_job(db, start) or tip_weekly.schedule(db, start)
+
+
+def _pending():
+    with closing(connect()) as db:
+        return db.execute("""SELECT day,summary,message_id FROM tip_days
                         LEFT JOIN tip_rechecks USING(day)
                         WHERE coalesce(done,1)=1 AND (message_id IS NULL OR edit=1)
                         ORDER BY day LIMIT 1""").fetchone()
+
+
+def _ack(day, message_id):
+    with closing(connect()) as db, db:
+        db.execute("UPDATE tip_days SET message_id=? WHERE day=?", (message_id, day))
+        db.execute("UPDATE tip_rechecks SET edit=0 WHERE day=?", (day,))
+
+
+async def notify(bot, chats):
+    if len(chats) != 1 or chats[0] <= 0:
+        return
+    row = await asyncio.to_thread(_pending)
     if row:
         day, summary, message_id = row
         kwargs = dict(chat_id=chats[0], text=summary, disable_web_page_preview=True)
@@ -75,9 +95,7 @@ async def notify(db, bot, chats):
         else:
             message = await asyncio.wait_for(bot.send_message(**kwargs), 20)
             message_id = message.message_id
-        with db:
-            db.execute("UPDATE tip_days SET message_id=? WHERE day=?", (message_id, day))
-            db.execute("UPDATE tip_rechecks SET edit=0 WHERE day=?", (day,))
+        await asyncio.to_thread(_ack, day, message_id)
 
 
 async def watch(app, allowlist):
@@ -85,14 +103,20 @@ async def watch(app, allowlist):
         try:
             if ENABLED.is_file() and tips.REMOTE.is_file():
                 start = tips.issue_date(ENABLED.read_text().strip())
-                with closing(connect()) as db:
-                    job = next_job(db, start) or tip_weekly.schedule(db, start)
-                    if job:
-                        app.bot_data["queue"].put_nowait(job)
-                    try:
-                        await notify(db, app.bot, allowlist())
-                    except Exception as exc:
-                        print("tips: Telegram pending", type(exc).__name__)
+                try:
+                    job = await asyncio.to_thread(_poll, start)
+                except sqlite3.OperationalError as exc:
+                    if getattr(exc, "sqlite_errorcode", 0) & 255 != sqlite3.SQLITE_BUSY:
+                        raise
+                    print("tips: database busy, retrying in 5s")
+                    await asyncio.sleep(5)
+                    continue
+                if job:
+                    app.bot_data["queue"].put_nowait(job)
+                try:
+                    await notify(app.bot, allowlist())
+                except Exception as exc:
+                    print("tips: Telegram pending", type(exc).__name__)
         except Exception:
             traceback.print_exc()
         await asyncio.sleep(60)
