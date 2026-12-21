@@ -126,6 +126,17 @@ musik-dev-prinzipien):**
       Fallback für eindeutig widersprüchliche Review-Units im Ingest
       (SCOPE-§5.3-Schutzfälle weiter ausgenommen)
 
+- [x] 4.7 **P1 Importauswahl auch in Folgerunden einhalten**
+      **18.12.2026 unter Windows geprüft.** Fremde Retries und Umzug eines
+      älteren Albums reproduziert. Folgerunden verwenden die Erstauswahl.
+      As-is ergänzt das fehlende Originaljahr am beets-Task vor dem Anlegen
+      der IDs. Der globale Jahres- und Umzugsnachlauf entfällt.
+      `smoke_import_scope.py` prüft Auswahl, Limit, Ausschlüsse, explizites
+      Retry sowie echte WAV-Importe als Album und Single mit und ohne
+      Autotagging. Vorhandenes Originaljahr, fremde Rows und Pfade bleiben
+      unverändert. Alle 45 Smoke-Tests auf Basis von `38426d3` mit Story
+      4.7 unter Windows bestanden. Linux/Pi offen.
+
 ## EPIC 1 — MusicGrabber auf dem Pi (Beschaffungs-Engine Nr. 2)
 
 - [x] 1.1 Deployment Pi/Docker — **ausgeführt 2026-10-08 per SSH**:

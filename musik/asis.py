@@ -330,8 +330,7 @@ def cmd_asis(only: str | None = None, dry_run: bool = False,
              include_pending: bool = False) -> int:
     from . import state as state_mod
     from . import trash as trash_mod
-    from .engine import (fill_empty_original_years, open_library,
-                         restrict_sources, setup_beets)
+    from .engine import open_library, restrict_sources, setup_beets
     from .session import MusikSession, va_gate_unit
 
     # as-is imports perform no lookups — never load metadata source
@@ -346,7 +345,6 @@ def cmd_asis(only: str | None = None, dry_run: bool = False,
         statuses += ("pending",)
 
     from beets import config as beets_config
-    from beets.importer.session import ImportSession
 
     lib = open_library()
 
@@ -413,13 +411,6 @@ def cmd_asis(only: str | None = None, dry_run: bool = False,
     if not selected:
         return 0
 
-    # As-is items have no MB original_year; the album templates use it.
-    # Swap in $year for this session, restore afterwards.
-    paths_view = beets_config["paths"]
-    saved_paths = {k: paths_view[k].as_str() for k in ("default", "comp", "singleton")}
-    for k in saved_paths:
-        paths_view[k] = saved_paths[k].replace("$original_year", "$year")
-
     class AsisSession(MusikSession):
         """Non-autotag session: beets' import_asis stage files everything
         with its current tags; our duplicate handling still applies."""
@@ -428,6 +419,7 @@ def cmd_asis(only: str | None = None, dry_run: bool = False,
             super().set_config(config)
             self.config["autotag"] = False
 
+    saved_autotag = beets_config["import"]["autotag"].get(bool)
     done = 0
     try:
         for i, unit in enumerate(selected, 1):
@@ -451,10 +443,6 @@ def cmd_asis(only: str | None = None, dry_run: bool = False,
                 state_mod.save(st)
                 print(f"[{i}/{len(selected)}] ERROR   {label}: {exc}")
                 continue
-            finally:
-                # set_config flipped the shared import view; restore it so
-                # later regular imports keep autotagging.
-                beets_config["import"]["autotag"] = True
 
             if session.duplicate_losers:
                 trash_mod.trash_files(
@@ -478,11 +466,7 @@ def cmd_asis(only: str | None = None, dry_run: bool = False,
             done += 1
             print(f"[{i}/{len(selected)}] asis     {label}")
     finally:
-        for k, v in saved_paths.items():
-            paths_view[k] = v
+        beets_config["import"]["autotag"] = saved_autotag
 
-    fixed = fill_empty_original_years(lib)
-    if fixed:
-        print(f"filled empty original_year on {fixed} album(s)/item(s)")
     print(f"asis: {done} unit(s) imported with their own tags")
     return 0

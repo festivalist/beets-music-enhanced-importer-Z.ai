@@ -667,6 +667,12 @@ schnell) in die finale Struktur unter `/mnt/music`:
 .venv/bin/python musik.py asis --pending --unit /mnt/music/_incoming/win-lib
 ```
 
+Automatische Wiederholungen von `musik import` bleiben auf die Erstauswahl
+begrenzt. `musik retry` startet eine eigene Auswahl über alle zulässigen
+Netzwerkfehler. Bei As-is ergänzt musik ein fehlendes Originaljahr aus
+dem Jahr des eingehenden Tracks vor der Pfadberechnung. Ältere Alben
+werden dabei nicht nachträglich verschoben.
+
 **5. Aufräumen, Gesundcheck, verifizieren:**
 
 ```bash

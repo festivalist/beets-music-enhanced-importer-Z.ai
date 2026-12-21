@@ -209,6 +209,10 @@ of parking in review.*
 
 ### 4.6 Unmatched files
 
+- *Scope change 2026-12-18 (4.7).* Automatic retries only revisit network
+  failures from the initial selection. An explicit `retry` starts a fresh
+  selection. For as-is imports, derive a missing original year on the
+  incoming items before insertion. No library-wide year repair or move follows.
 - Audio files that cannot be confidently identified after all attempts **stay in place, untouched**, and are recorded in `unidentified.csv` with reasons — ready for a later `retry` pass (e.g. after metadata improves or files are renamed).
 
 ### 4.7 Duplicates & displaced files
