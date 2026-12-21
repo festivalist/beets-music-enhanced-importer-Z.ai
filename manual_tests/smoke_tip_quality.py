@@ -67,7 +67,8 @@ def smoke(root):
         assert 115000 < bps < 125000
         item = SimpleNamespace(format="Opus", bitrate=bps, id=1, artist="Artist", title="Song",
                                albumartist="", album="", track=1, path=target)
-        candidates, _ = upgrades.scan_candidates(SimpleNamespace(items=lambda: [item]), 200)
+        lib = SimpleNamespace(directory=root, items=lambda: [item])
+        candidates, _ = upgrades.scan_candidates(lib, 200)
         assert [c["id"] for c in candidates] == [1]
 
 
