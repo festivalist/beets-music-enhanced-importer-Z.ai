@@ -2674,6 +2674,10 @@ eines Kerns. Bei echten Imports blieb der Walk (11:45–11:48: 5 Trigger
   Teilalbum, falscher Mix, Dubletten, spätere Indizierung, Namenskonflikt,
   Dateiaustausch und Upload-Ausfall geprüft. Spotify- und YouTube-Import
   unverändert, bestehende Playlist-Smokes in der Gesamtsuite enthalten.
+  Regulärer Ingest um 20 Uhr erfolgreich. Danach dieselbe Plex-ID und
+  13/13 Pfade in unveränderter Reihenfolge. Die Qualitätsauswahl im
+  isolierten Test verwendet definierte Formatstufen für leere Testdateien.
+  Alle sieben gezielten Tests auch im parallelen Windows-Checkout grün.
 - [x] **15.4 P1 — Veröffentlichungen von Labelseiten zuordnen.**
   Am 21.12. hatten zwei Bandcamp-Veröffentlichungen mit vier bzw. elf
   Titeln im Überblick keinen Typ. Bei den anderen zwei EPs wich die

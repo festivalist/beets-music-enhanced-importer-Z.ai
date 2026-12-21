@@ -67,6 +67,10 @@ def run(root):
     conflict = False
     fail = False
 
+    def score(path):
+        # Empty fixture files have no playable audio or measured bitrate.
+        return pl.quality.FORMAT_TIER[Path(path).suffix], 0, 0, 0
+
     def get(url, **kw):
         xml = ET.Element("MediaContainer")
         if url.endswith("/playlists"):
@@ -100,6 +104,7 @@ def run(root):
             patch.object(pl.playlists, "library_token", return_value="v1") as token, \
             patch.object(pl.engine, "library_snapshot", side_effect=lambda **k: nullcontext(lib)) as snapshot, \
             patch.object(pl.scan, "readable_file", return_value=True), \
+            patch.object(pl.quality, "score", side_effect=score), \
             patch.object(plex, "plexignore_patterns", return_value=[]), \
             patch.object(plex, "plex_config", return_value=cfg), \
             patch.object(plex, "_resolve_section", return_value=("4", "Music")), \
