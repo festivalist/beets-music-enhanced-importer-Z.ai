@@ -2730,6 +2730,20 @@ eines Kerns. Bei echten Imports blieb der Walk (11:45–11:48: 5 Trigger
   Jahreswechsel, Neustart, Teilalbum, Singles, EP, Compilation-Treffer,
   parallele Aufträge und Antwortverlust abgedeckt. Playlist-Eingaben
   bleiben außerhalb der Wochenprüfung. Erster regulärer Termin 28.12.2026.
+- [ ] **15.9 [ready-for-agent] P1 — Zwei kuratierte Musiktipp-Playlists.**
+  Elektronik und Rock/Metal getrennt in Plexamp anbieten. Pro Album
+  oder EP höchstens einen belegten Hörtipp oder eine Single auswählen.
+  Keine willkürliche erste Spur, keine Dubletten oder Überschneidungen.
+  Vollständige Beschaffung und Wochenprüfung bleiben erhalten. Die
+  bestehende gemischte Playlist in die Aufteilung übernehmen. Wiederholung
+  und Nachlieferung mit beets- und Plex-Pfaden prüfen.
+  **Probe 21.12.2026** auf der Pi-Kopie mit acht Veröffentlichungen
+  und 32 Aufnahmen. Fünf Titel ausgewählt, davon zwei für Rock/Metal.
+  „Focus“ als ausdrücklich empfohlener Titeltrack nachgereicht, bei
+  der doppelten Übergabe null neue Tipps. 50/50 Smokes unter Windows,
+  6/6 gezielte Tests in der Pi-Kopie. Single, Album, EP, alternative
+  Mixe, Kurzintro, fehlender Titel, Genre-Konflikt und Wiederholung
+  abgedeckt. Externe Playlist-Importe sind von der Auswahl unabhängig.
 
 ## Beim Nutzer anfragen (bei nächster Gelegenheit)
 

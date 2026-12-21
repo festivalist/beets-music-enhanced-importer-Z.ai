@@ -411,7 +411,11 @@ source run, pass one UTF-8 JSON object to `musik/tips.py --scheduled collect -`
 on stdin or substitute its Base64 encoding for `-`. Use the source day as
 `date` (YYYY-MM-DD), its UUID as `run_id` and a nonempty `tips` list.
 Each tip has `artist`, `title`, `kind` (track, album, ep or unknown), `genre`
-and a direct HTTP(S) `source`. A conflicting replay fails without changing
+and a direct HTTP(S) `source`. Include the optional `pick` only for an
+explicit listening recommendation or single named in the issue. For a
+recommended title track, use the song title without the EP suffix.
+An identical replay can add a missing pick without reordering music.
+A conflicting replay fails without changing
 the first version. Use `--scheduled missing YYYY-MM-DD` for unavailable or
 incomplete issues and retry from the original output. Windows only forwards
 metadata. With the optional Pi worker enabled, a confirmed issue triggers
@@ -431,12 +435,14 @@ qualify, including gaps in partially acquired releases. Windows can be
 asleep. The Pi keeps the verified track lists and reuses the daily queue.
 No new delivery means no weekly Telegram notification.
 
-The regular Pi ingest maintains one Plexamp playlist, **Meine täglichen
-Musiktipps**. It keeps earlier issues, shows the newest recommendations
-first and preserves track order within albums. Only readable beets items
-with matching Plex paths qualify. A later import or Plex scan can fill a
-gap without another handoff from Windows. This uses the existing Pi
-`tips-enabled` marker and Plex playlist setting.
+The Pi ingest maintains **Musiktipps – Elektronik** and **Musiktipps –
+Rock & Metal**, newest issues first. Each recording belongs to at most
+one list. Albums and EPs still download in full. At most one track per
+release is selected from the issue's pick, a confirmed single or a
+featured Bandcamp track. Ambiguous genres and unsupported selections
+stay out. Only readable beets items with matching Plex paths qualify.
+Update the standalone Pi receiver with `musik-tips.ps1 -Setup` when
+upgrading from a version that predates the optional `pick` field.
 
 For Pi delivery see [PI-SETUP.md](PI-SETUP.md#musiktipps).
 From the project directory, set up PuTTY once in an interactive Windows shell.

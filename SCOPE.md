@@ -4,6 +4,12 @@
 
 ## 1. Purpose
 
+*Scope change 2026-12-21 (15.9). Replace the mixed tips playlist with
+separate electronic and rock/metal selections. Keep at most one supported
+listening pick per album or EP and avoid overlap. Continue acquiring full
+releases. The handoff can include an explicit song recommendation from
+the original issue without changing the order or identity of tips.*
+
 *Scope change 2026-12-21 (15.3). The Pi ingest maintains one cumulative
 Plexamp playlist for completed daily issues. Include confirmed recordings
 from the existing library and later imports, newest issue first. Verify

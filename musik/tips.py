@@ -42,9 +42,9 @@ def validate(issue):
         raise ValueError("empty or oversized issue")
     identities = set()
     for tip in tips:
-        if not isinstance(tip, dict) or set(tip) != set(FIELDS):
+        if not isinstance(tip, dict) or set(tip) - {"pick"} != set(FIELDS):
             raise ValueError("incomplete music tip")
-        for field in FIELDS:
+        for field in tip:
             value = tip[field]
             if (not isinstance(value, str) or not value.strip() or len(value) > 2048
                     or not value.isprintable()):
@@ -74,6 +74,10 @@ def open_db(path):
             kind TEXT, genre TEXT, source TEXT,
             PRIMARY KEY(day, artist_key, title_key)
         );
+        CREATE TABLE IF NOT EXISTS tip_picks (
+            day TEXT, artist_key TEXT, title_key TEXT, pick TEXT NOT NULL,
+            PRIMARY KEY(day, artist_key, title_key)
+        );
         CREATE TABLE IF NOT EXISTS checks (
             checked_at TEXT DEFAULT CURRENT_TIMESTAMP, day TEXT, origin TEXT,
             result TEXT, added INTEGER
@@ -86,7 +90,15 @@ def read_issue(db, day):
     run_id, = db.execute("SELECT run_id FROM issues WHERE day=?", (day,)).fetchone()
     rows = db.execute("SELECT artist,title,kind,genre,source FROM tips WHERE day=? ORDER BY rowid",
                       (day,))
-    return {"date": day, "run_id": run_id, "tips": [dict(zip(FIELDS, r)) for r in rows]}
+    entries = [dict(zip(FIELDS, r)) for r in rows]
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='tip_picks'").fetchone():
+        picks = {(a, t): p for a, t, p in db.execute(
+            "SELECT artist_key,title_key,pick FROM tip_picks WHERE day=?", (day,))}
+        for tip in entries:
+            pick = picks.get((key(tip["artist"]), key(tip["title"])))
+            if pick:
+                tip["pick"] = pick
+    return {"date": day, "run_id": run_id, "tips": entries}
 
 
 def record(db, issue, origin):
@@ -107,6 +119,21 @@ def record(db, issue, origin):
 
             if old["run_id"] != issue["run_id"] or contents(old["tips"]) != contents(issue["tips"]):
                 raise ValueError("conflicting issue, check original before retrying")
+        # A later replay may supply the overview's listening recommendation.
+        # Never change an existing pick or reopen the acquisition job.
+        for tip in issue["tips"]:
+            if "pick" not in tip:
+                continue
+            pk = day, key(tip["artist"]), key(tip["title"])
+            if db.execute("INSERT OR IGNORE INTO tip_picks VALUES(?,?,?,?)",
+                          (*pk, tip["pick"])).rowcount:
+                if origin != "pi":
+                    db.execute("UPDATE issues SET delivered_at=NULL WHERE day=?", (day,))
+            else:
+                old_pick, = db.execute("SELECT pick FROM tip_picks WHERE day=? "
+                                       "AND artist_key=? AND title_key=?", pk).fetchone()
+                if key(old_pick) != key(tip["pick"]):
+                    raise ValueError("conflicting listening pick")
         added = inserted * len(issue["tips"])
         db.execute("INSERT INTO checks(day,origin,result,added) VALUES(?,?,'ok',?)",
                    (day, origin, added))

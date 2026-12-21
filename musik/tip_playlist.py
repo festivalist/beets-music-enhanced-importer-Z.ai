@@ -1,4 +1,4 @@
-"""15.3: publish verified daily tips after ingest, independently of acquisition."""
+"""15.3 / 15.9: publish two listening selections independently of acquisition."""
 
 from collections import defaultdict
 from contextlib import closing
@@ -12,17 +12,34 @@ import sqlite3
 from . import engine, paths, playlists, plex, quality, scan, tips
 from .tip_tracks import Track, _edition_match, matches, norm, primary
 
-TITLE = "Meine täglichen Musiktipps"
+LEGACY = "Meine täglichen Musiktipps"
+ROCK = "Musiktipps – Rock & Metal"
+ELECTRONIC = "Musiktipps – Elektronik"
+
+_ROCK = re.compile(r"\b(?:\w*rock|(?:\w*metal)(?:core)?|punk\w*|hardcore|grunge|deathcore)\b")
+_ELECTRONIC = re.compile(
+    r"\b(?:\w*techno|\w*house|electro\w*|elektro\w*|edm|trance|dubstep|dnb|"
+    r"drum (?:and )?bass|breakbeat\w*|electronica|synthwave|ambient|idm|hardstyle|garage)\b")
+
+
+def _lane(genre):
+    value = norm(genre)
+    rock, electronic = _ROCK.search(value), _ELECTRONIC.search(value)
+    if bool(rock) == bool(electronic):
+        return None
+    return ROCK if rock else ELECTRONIC
 
 
 def _issues():
     with closing(sqlite3.connect(tips.REMOTE.as_uri() + "?mode=ro", uri=True)) as db:
-        return db.execute("""
+        rows = db.execute("""
             SELECT day,slot,tracks FROM tip_tracklists JOIN tip_days USING(day)
             WHERE EXISTS (SELECT 1 FROM checks WHERE checks.day=tip_days.day
                           AND origin='pi' AND result='ok' AND added=0)
             ORDER BY day DESC,slot
         """).fetchall()
+        issues = {day: tips.read_issue(db, day)["tips"] for day in {r[0] for r in rows}}
+        return [(issues[day][slot], raw) for day, slot, raw in rows]
 
 
 def _identity(artist, title):
@@ -48,9 +65,29 @@ def _stamp(path):
     return [stat.st_size, stat.st_mtime_ns]
 
 
+def _pick(tip, tracks, items):
+    """Choose from evidence, before checking availability. Never fill gaps by position."""
+    if len(tracks) == 1:
+        return tracks[0]
+    if tip.get("pick"):
+        wanted = norm(tip["pick"])
+        exact = [t for t in tracks if norm(t.title) == wanted]
+        candidates = exact or [t for t in tracks if
+            norm(re.sub(r"\s+\(Original Mix\)$", "", primary(t.title), flags=re.I)) == wanted]
+        return candidates[0] if len(candidates) == 1 else None
+    singles = [t for t in tracks if any(
+        (getattr(item, "albumtype", "") or "").casefold() == "single" and _confirmed(item, t)
+        for item in items)]
+    if len(singles) == 1:
+        return singles[0]
+    featured = [t for t in tracks if t.featured and t.seconds >= 60
+                and not re.search(r"\b(intro|outro|interlude|skit|teaser|preview)\b", norm(t.title))]
+    return featured[0] if len(featured) == 1 else None
+
+
 def _build(lib, rows, root, excluded):
-    tracks = [Track(**entry) for _, _, raw in rows for entry in json.loads(raw)]
-    artists = {norm(primary(t.artist)) for t in tracks}
+    releases = [(tip, [Track(**entry) for entry in json.loads(raw)]) for tip, raw in rows]
+    artists = {norm(primary(t.artist)) for _, tracks in releases for t in tracks}
     index = defaultdict(list)
     # One narrow pass over the snapshot. Only materialize items by relevant artists.
     for ident, artist in lib._connection().execute("SELECT id, artist FROM items"):
@@ -58,13 +95,22 @@ def _build(lib, rows, root, excluded):
         if key in artists:
             index[key].append(lib.get_item(ident))
 
-    entries, seen, files = [], set(), set()
-    for track in tracks:
+    entries, seen, files, albums = [], set(), set(), set()
+    for tip, tracks in releases:
+        lane = _lane(tip["genre"])
+        album = _identity(tip["artist"], tip["title"])
+        if not lane or album in albums or not tracks:
+            continue
+        items = index[norm(primary(tracks[0].artist))]
+        track = _pick(tip, tracks, items)
+        if not track:
+            continue
+        albums.add(album)
         key = _identity(track.artist, track.title)
         if key in seen:
             continue
         choices = []
-        for item in index[norm(primary(track.artist))]:
+        for item in items:
             if not item or not item.title or not _confirmed(item, track):
                 continue
             path = os.fsdecode(item.path)
@@ -78,13 +124,13 @@ def _build(lib, rows, root, excluded):
             continue
         seen.update((key, tag))
         files.add(dest)
-        entries.append(dict(item_id=best.id, dest=dest, stamp=_stamp(dest),
+        entries.append(dict(lane=lane, item_id=best.id, dest=dest, stamp=_stamp(dest),
                             artist=" ".join(best.artist.splitlines()),
                             title=" ".join(best.title.splitlines())))
     return entries
 
 
-def _entries(rows, m3u):
+def _entries(rows, targets):
     root = Path(paths.library_root()).resolve()
     excluded = [root / p[:-2] for p in plex.plexignore_patterns()]
     excluded.extend(root / d for d in ("_incoming", "_trash", "_imported-sources", "_playlists"))
@@ -95,25 +141,28 @@ def _entries(rows, m3u):
         old = json.loads(cache.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         old = {}
-    if m3u.is_symlink() or (m3u.exists() and old.get("m3u") != str(m3u)):
-        raise ValueError("unmanaged M3U")
+    managed = old.get("targets", {ROCK: old.get("m3u")})
+    for title, m3u in targets.items():
+        if m3u.is_symlink() or (m3u.exists() and managed.get(title) != str(m3u)):
+            raise ValueError("unmanaged M3U")
     token = playlists.library_token()
-    source = hashlib.sha256(json.dumps(rows).encode()).hexdigest()
+    source = hashlib.sha256(json.dumps(["curated-v1", rows]).encode()).hexdigest()
     if (token and old.get("library") == token and old.get("source") == source
             and all(_safe(t["dest"], root, excluded) and _stamp(t["dest"]) == t.get("stamp")
                     for t in old["tracks"])):
         return old["tracks"]
     with engine.library_snapshot(temp_dir="/dev/shm") as lib:
         tracks = _build(lib, rows, root, excluded)
-    data = dict(library=token, source=source, m3u=str(m3u), tracks=tracks)
+    data = dict(library=token, source=source,
+                targets={k: str(v) for k, v in targets.items()}, tracks=tracks)
     tmp = cache.with_suffix(".tmp")
     tmp.write_text(json.dumps(data), encoding="utf-8")
     os.replace(tmp, cache)
     return tracks
 
 
-def _remote(cfg, m3u):
-    pl = plex._find_uploaded_playlist(cfg, str(m3u), unique_title=TITLE)
+def _remote(cfg, m3u, title):
+    pl = plex._find_uploaded_playlist(cfg, str(m3u), unique_title=title)
     if not pl:
         return None, []
     if not pl["id"]:
@@ -121,8 +170,8 @@ def _remote(cfg, m3u):
     return pl, plex._playlist_parts(cfg, pl["id"])
 
 
-def _equal(pl, parts, expected):
-    return (pl and pl["title"] == TITLE and pl["leaf_count"] == len(parts) == len(expected)
+def _equal(pl, parts, expected, title):
+    return (pl and pl["title"] == title and pl["leaf_count"] == len(parts) == len(expected)
             and all(path in files for files, path in zip(parts, expected)))
 
 
@@ -136,11 +185,26 @@ def sync():
     rows = _issues()
     if not rows:
         return
-    m3u = Path(playlists.m3u_dir()) / (TITLE + ".m3u")
-    entries = _entries(rows, m3u)
-    if not entries:
-        return
-    pl, parts = _remote(cfg, m3u)
+    folder = Path(playlists.m3u_dir())
+    # PMS identifies uploaded lists by the source path, even after a rename.
+    targets = {ROCK: folder / (LEGACY + ".m3u"), ELECTRONIC: folder / (ELECTRONIC + ".m3u")}
+    entries = _entries(rows, targets)
+    remote = {title: _remote(cfg, path, title) for title, path in targets.items()}
+    notes = []
+    for title, m3u in targets.items():
+        other = ELECTRONIC if title == ROCK else ROCK
+        occupied = set().union(*remote[other][1])
+        selected = [t for t in entries if t["lane"] == title and t["dest"] not in occupied]
+        if not selected:
+            continue
+        note = _publish(cfg, m3u, title, selected, *remote[title])
+        if note:
+            notes.append(note)
+            remote[title] = _remote(cfg, m3u, title)
+    return " · ".join(notes) or None
+
+
+def _publish(cfg, m3u, title, entries, pl, parts):
     current = set().union(*parts)
     section = None
     if any(t["dest"] not in current for t in entries):
@@ -154,13 +218,13 @@ def sync():
     expected = [t["dest"] for t in ready]
     local = m3u.read_text(encoding="utf-8").splitlines() if m3u.is_file() else []
     if [line for line in local if line and not line.startswith("#")] != expected:
-        playlists.write_m3u(dict(name=TITLE, tracks=ready), str(m3u))
-    if _equal(pl, parts, expected):
+        playlists.write_m3u(dict(name=title, tracks=ready), str(m3u))
+    if _equal(pl, parts, expected, title):
         return
-    ok, _ = plex.upload_playlist(str(m3u), title=TITLE)
-    if not ok or not _equal(*_remote(cfg, m3u), expected):
+    ok, _ = plex.upload_playlist(str(m3u), title=title)
+    if not ok or not _equal(*_remote(cfg, m3u, title), expected, title):
         return "Musiktipps in Plex noch nicht bestätigt, nächster Versuch beim Ingest"
-    return f"Plexamp „{TITLE}“ mit {len(ready)} Titeln bestätigt"
+    return f"Plexamp „{title}“ mit {len(ready)} Titeln bestätigt"
 
 
 def sync_after_ingest():

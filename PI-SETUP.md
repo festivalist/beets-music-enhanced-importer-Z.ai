@@ -820,14 +820,26 @@ Zielpfad kommen erneut infrage. Nach einer Qualitätsablehnung prüft er
 eine andere Quelle. Eine neue Lieferung aktualisiert die bisherige
 Telegram-Tagesmeldung. Sonst bleibt der Wochenlauf stumm.
 
-### Plexamp-Playlist „Meine täglichen Musiktipps“ (15.3)
+### Kuratierte Musiktipp-Playlists in Plexamp (15.3 und 15.9)
 
 Der reguläre Ingest auf dem Pi prüft nach dem Bibliotheksabgleich die
 abgeschlossenen Tagesausgaben. Voraussetzungen sind `tips-enabled`, die
 Plex-Konfiguration mit aktivierten Playlists und der laufende Ingest-Timer.
-Die Liste enthält alle bisherigen Ausgaben, neueste zuerst, innerhalb
-einer Ausgabe in Tipp- und Albumreihenfolge. Jede Aufnahme erscheint
-einmal. Bereits vorhandene Musik zählt ebenso wie neue Importe.
+„Musiktipps – Elektronik“ und „Musiktipps – Rock & Metal“ führen die
+neuesten Ausgaben zuerst. Bei unklarer oder gemischter Genreangabe
+bleibt der Tipp draußen. Jede Aufnahme erscheint höchstens einmal.
+Die bisherige gemischte Playlist wird als Rock/Metal-Liste weitergeführt.
+
+Einzelstücke werden direkt berücksichtigt. Bei Album oder EP gilt
+höchstens ein Titel. Vorrang hat ein ausdrücklich empfohlener Song
+im Themenüberblick (`pick`). Sonst zählt eine eindeutige Single aus
+beets oder der von Bandcamp als `featured_track_id` ausgewiesene Titel.
+Bei letzterem entfallen Intro, Outro, Interlude, Skit, Vorschau und
+Stücke unter einer Minute. Fehlt der gewählte Titel, wartet die Liste
+auf ihn. Beschaffung und Wochenprüfung berücksichtigen das ganze Album.
+Beim Update auch den separaten Empfänger `~/musik-tips-dryrun.py` aus
+`musik/tips.py` aktualisieren. Die optionale Ergänzung `tip_picks`
+verändert keine bestehende Bestellung.
 
 Die Zuordnung nutzt eine beets-Kopie und die bestätigten Titellisten.
 Erst eine lesbare Bibliotheksdatei mit dem gleichen Dateipfad in Plex
@@ -836,11 +848,12 @@ Plex-Scan erneut. Ohne passende Titel bleibt die letzte Playlist erhalten.
 Der Abgleich startet keine Downloads und keine zusätzlichen Scans.
 
 Im konfigurierten Playlist-Ordner (Standard `/mnt/music/_playlists`)
-bleibt der Dateiname `Meine täglichen Musiktipps.m3u` gleich. Nach
+behält Rock/Metal den bisherigen Pfad `Meine täglichen Musiktipps.m3u`.
+Die zweite Liste nutzt `Musiktipps – Elektronik.m3u`. Nach
 einem Upload prüft der Pi die Reihenfolge und die einzelnen Plex-Pfade.
 Eine gleichnamige fremde Liste oder M3U wird nicht überschrieben.
 `~/.local/state/musik/tips-plex.json` speichert die Zuordnungen und
-den verwalteten M3U-Pfad. Meldungen stehen im Journal von `musik-ingest`.
+die verwalteten M3U-Pfade. Meldungen stehen im Journal von `musik-ingest`.
 
 ## Phase 7 — Betrieb & Wartung
 

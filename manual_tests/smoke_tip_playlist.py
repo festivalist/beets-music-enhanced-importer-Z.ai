@@ -1,6 +1,7 @@
 """15.3: isolated inbox, beets snapshot, M3U and Plex response paths."""
 from contextlib import closing, nullcontext
 from dataclasses import asdict
+from dataclasses import replace
 import json
 import os
 from pathlib import Path
@@ -17,8 +18,8 @@ from musik import paths, plex, tip_jobs, tips, tip_playlist as pl
 from musik.tip_tracks import Track
 
 
-def seed(db, day, tracks):
-    tip = dict(artist="Band", title="Record", kind="album", genre="Rock",
+def seed(db, day, tracks, title, genre="Rock", **extra):
+    tip = dict(artist="Band", title=title, kind="album", genre=genre, **extra,
                source="https://label.bandcamp.com/album/record")
     payload = dict(date=day, run_id=str(uuid4()), tips=[tip])
     for _ in range(2):
@@ -35,7 +36,7 @@ def run(root):
     (root / "tips-enabled").touch()
     playlist_dir = root / "_playlists"
     playlist_dir.mkdir()
-    m3u = playlist_dir / (pl.TITLE + ".m3u")
+    m3u = playlist_dir / (pl.LEGACY + ".m3u")
     cfg = dict(url="http://test", token="T", section="Music", playlists=True,
                playlist_attempts=1, playlist_wait=0)
     items = {}
@@ -75,10 +76,10 @@ def run(root):
         xml = ET.Element("MediaContainer")
         if url.endswith("/playlists"):
             if remote:
-                ET.SubElement(xml, "Playlist", ratingKey="17", title=pl.TITLE, leafCount=str(len(remote)),
+                ET.SubElement(xml, "Playlist", ratingKey="17", title=pl.ROCK, leafCount=str(len(remote)),
                               guid="file://" + quote(m3u.as_posix()))
             if conflict:
-                ET.SubElement(xml, "Playlist", ratingKey="18", title=pl.TITLE, guid="other")
+                ET.SubElement(xml, "Playlist", ratingKey="18", title=pl.ROCK, guid="other")
         elif url.endswith("/playlists/17/items"):
             for name in remote:
                 ET.SubElement(ET.SubElement(xml, "Track"), "Part", file=name)
@@ -112,8 +113,27 @@ def run(root):
             patch.object(plex.requests, "post", side_effect=post):
         one, two = [Track("Band", name, 100, "Record", n, 2)
                     for n, name in enumerate(("First", "Second"), 1)]
-        seed(db, "2025-01-01", [one, two])
-        seed(db, "2025-01-02", [Track("Band", "Third", 100), one, Track("Band", "Missing", 100)])
+        seed(db, "2025-01-01", [one, two], "Record", pick="Second")
+        seed(db, "2025-01-02", [one], "First")
+        seed(db, "2025-01-03", [Track("Band", "Third", 100)], "Third")
+        seed(db, "2025-01-04", [Track("Band", "Missing", 100)], "Missing")
+        seed(db, "2024-12-30", [one], "First", "Techno")
+        assert pl._pick({}, [one, two], []) is None
+        single = SimpleNamespace(artist="Band", title="Second", length=100, albumtype="single")
+        assert pl._pick({}, [one, two], [single]) == two
+        assert pl._pick({"pick":"First"}, [one, two], [single]) == one
+        assert pl._pick({"pick":"Other"}, [one, two], [single]) is None
+        featured = replace(two, featured=True)
+        assert pl._pick({}, [one, featured], []) == featured
+        assert pl._pick({}, [one, replace(featured, seconds=31)], []) is None
+        assert pl._pick({}, [one, replace(featured, title="Intro")], []) is None
+        original = replace(two, title="Song (Original Mix)")
+        assert pl._pick({"pick":"Song"}, [one, original], []) == original
+        assert pl._pick({"pick":"Song"}, [one, replace(two, title="Song (Club Mix)")], []) is None
+        assert pl._lane("Heavy Metal") == pl.ROCK
+        assert pl._lane("Rock / Techno") is None
+        assert pl._lane("Pop") is None
+        assert pl._lane("Deep House") == pl.ELECTRONIC
         assert pl.sync() and remote == [third, best]
         assert not pl.sync() and len(uploads) == snapshot.call_count == 1
         second = add(11, "Second", "second.mp3")
@@ -135,6 +155,36 @@ def run(root):
         conflict = True
         pl.sync_after_ingest()
         assert len(uploads) == changes
+
+        # Migrate the managed mixed M3U in place before publishing electronic tracks.
+        conflict = False
+        cfg["playlists"] = True
+        dance = add(12, "Dance", "dance.mp3")
+        indexed.add(dance)
+        seed(db, "2025-01-05", [Track("Band", "Dance", 100)], "Dance", "House")
+        mixed = {pl.ROCK: [dance, third, first, second], pl.ELECTRONIC: []}
+        names = {pl.ROCK: pl.LEGACY, pl.ELECTRONIC: pl.ELECTRONIC}
+        writes = []
+
+        def lists(cfg, path, title):
+            seq = mixed[title]
+            return (dict(title=names[title], leaf_count=len(seq)), [{p} for p in seq])
+
+        def upload(path, title):
+            if title == pl.ROCK:
+                assert path == str(m3u)
+            mixed[title] = [p for p in Path(path).read_text(encoding="utf-8").splitlines()
+                            if not p.startswith("#")]
+            names[title] = title
+            writes.append(title)
+            assert set(mixed[pl.ROCK]).isdisjoint(mixed[pl.ELECTRONIC])
+            return True, "ok"
+
+        with patch.object(pl, "_remote", side_effect=lists), patch.object(plex, "upload_playlist", side_effect=upload):
+            assert pl.sync()
+            assert not pl.sync()
+            assert writes == [pl.ROCK, pl.ELECTRONIC]
+            assert mixed == {pl.ROCK: [third, first, second], pl.ELECTRONIC: [dance]}
         cfg["playlists"] = False
         assert not pl.sync()
         assert len(uploads) == changes

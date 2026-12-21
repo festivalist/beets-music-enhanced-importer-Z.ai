@@ -7,7 +7,7 @@ import os
 import re
 import time
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from urllib.parse import urlsplit
 
 import requests
@@ -23,6 +23,7 @@ class Track:
     album: str = ""
     number: int = 1
     total: int = 1
+    featured: bool = False
 
 
 def norm(s):
@@ -134,7 +135,15 @@ def bandcamp(tip):
     if (tip["kind"] not in ("album", "ep", "unknown") or not url.path.startswith("/album/")
             or data["current"].get("type") != "album"):
         return []
-    return _album_tracks(tip, rows, _release_credits(tip, data))
+    tracks = _album_tracks(tip, rows, _release_credits(tip, data))
+    featured = data["current"].get("featured_track_id")
+    selected = [i for i, row in enumerate(rows)
+                if featured and row.get("track_id") == featured
+                and not any(row.get(k) for k in ("private", "is_draft", "unreleased_track"))]
+    if len(selected) == 1 and data.get("featured_track_id", featured) == featured:
+        i = selected[0]
+        tracks[i] = replace(tracks[i], featured=True)
+    return tracks
 
 
 def resolve(tip):

@@ -70,6 +70,19 @@ def smoke(root):
         assert tips.read_issue(pi, DAY) == ISSUE
         tips.sync(db, lost)
 
+        # A listening hint can arrive later without replacing any tip.
+        enriched = deepcopy(ISSUE)
+        enriched["tips"][0]["pick"] = "Radio Mix"
+        assert tips.record(db, enriched, "scheduled")["added"] == 0
+        tips.sync(db, lambda x: tips.record(pi, x, "pi"))
+        assert tips.read_issue(pi, DAY) == enriched
+        assert tips.record(db, enriched, "scheduled")["added"] == 0
+        assert not tips.status(db)["pending"]
+        enriched["tips"][0]["pick"] = "Other"
+        rejects(ValueError, tips.record, db, enriched, "manual")
+        enriched["tips"][0]["pick"] = ""
+        rejects(ValueError, tips.record, db, enriched, "manual")
+
     # Real CLI with a disposable sender, Pi home and separate Python processes.
     sender = root / "musik" / "tips.py"
     sender.parent.mkdir()

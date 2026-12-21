@@ -28,6 +28,10 @@ rows = [dict(title="Song " + str(i), duration=120+i, track_num=i) for i in range
 data = dict(artist="Artist", current=dict(title="Record", type="album"), trackinfo=rows)
 assert resolve(tip, data)[10] == tracks.Track("Artist", "Song 11", 131, "Record", 11, 11)
 assert len(resolve(tip, dict(data, trackinfo=rows[:4]))) == 4
+featured = dict(data, current=dict(data["current"], featured_track_id=123),
+                trackinfo=[rows[0], dict(rows[1], track_id=123)])
+assert [t.featured for t in resolve(tip, featured)] == [False, True]
+assert not any(t.featured for t in resolve(tip, dict(featured, featured_track_id=321)))
 held(dict(tip, kind="track"), data)
 held(dict(tip, source="https://label.bandcamp.com/track/record"), data)
 held(tip, dict(data, current=dict(title="Record", type="track")))
