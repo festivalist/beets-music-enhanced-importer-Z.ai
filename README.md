@@ -417,6 +417,10 @@ incomplete issues and retry from the original output. Windows only forwards
 metadata. With the optional Pi worker enabled, a confirmed issue triggers
 MusicGrabber and a private Telegram summary. Replaying a completed day
 does not submit its recordings again.
+Keep `kind=unknown` when the overview omits the format. The Pi checks the
+linked Bandcamp release and can resolve a numbered album or EP even when
+the label adds a catalogue number or remix credits. The original tip stays
+unchanged. Unverified recordings remain pending.
 
 For Pi delivery see [PI-SETUP.md](PI-SETUP.md#musiktipps).
 From the project directory, set up PuTTY once in an interactive Windows shell.

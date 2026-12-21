@@ -2671,6 +2671,14 @@ eines Kerns. Bei echten Imports blieb der Walk (11:45–11:48: 5 Trigger
   Erkennung über bestätigte Tracklisten und eindeutige Künstler-/Titel-
   Zuordnung erweitern. Gegen die vier Fälle vom 21.12. prüfen, alternative
   Mixe und fremde Künstler ausschließen, offene Tipps gezielt nachprüfen.
+  **Trockenlauf 21.12.2026** auf dem Pi mit beets-Kopie und echten
+  Bandcamp-Daten. Zwei Veröffentlichungen ohne Typ mit 4 und 11 Titeln,
+  Label-EP mit 3 und Remix-EP mit 4 Titeln aufgelöst. Alle 22 fehlen.
+  Die drei Singles und das Album vom Vortag sind mit 10/10 Aufnahmen
+  im Bestand erkannt, einschließlich Katalogzusatz im importierten Titel.
+  Tests für falsche Credits, unvollständige Listen, VA, abweichende
+  Spielzeit und andere Mixe. Spotify und YouTube als Playlist-Eingaben
+  bleiben außerhalb der geänderten Bandcamp-Auflösung.
 - [ ] **15.5 [ready-for-agent] P1 — Gelieferte Opus-Bitrate prüfen.**
   Am 20.12. meldete MG bei einem Track nur OPUS, MediaFile maß 118 kbit/s
   trotz 192 kbit/s Mindestwert. Ergänzend zu 10.3 die tatsächliche Zieldatei

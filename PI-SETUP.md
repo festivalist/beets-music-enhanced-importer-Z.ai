@@ -769,6 +769,13 @@ auf `/music`. Der Bestandscheck nutzt eine beets-Kopie in `/dev/shm`.
 Der normale Ingest-Timer übernimmt die bereitgestellten Dateien.
 
 Für Bandcamp dienen Veröffentlichungsdaten und Laufzeiten zur Zuordnung.
+Seit 15.4 darf auch ein Tipp ohne Typ über eine bestätigte Albumseite mit
+fortlaufender Trackliste aufgelöst werden. Bei Labelseiten müssen Interpret
+und Veröffentlichung nach Abzug der Katalognummer übereinstimmen.
+Eine Remix-EP mit abgekürzten Titeln braucht genau ein passendes Original
+und durchgehend bestätigte Remix-Credits. Jeder Mix wird einzeln mit
+seinem Namen und maximal drei Sekunden Laufzeitabweichung gesucht.
+Die Übergabe aus Windows und die Schlüssel der Tagesausgabe bleiben gleich.
 Bei anderen Alben und EPs ist eine eindeutige offizielle MusicBrainz-Ausgabe
 erforderlich. Unsichere Treffer bleiben vorgemerkt. Die Tabellen
 `tip_downloads` und `tip_days` der separaten Datenbank halten Aufträge,

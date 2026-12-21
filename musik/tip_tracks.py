@@ -2,6 +2,7 @@
 
 import html
 import json
+import math
 import os
 import re
 import time
@@ -33,6 +34,81 @@ def primary(s):
     return re.split(r"\s+\(?feat(?:uring)?\.?\s+", s, maxsplit=1, flags=re.I)[0]
 
 
+_CATALOGUE = re.compile(r"^[A-Z]{1,10}[- ]?\d+[A-Z]?\s+[-/]\s+(?=.+ - )", re.I)
+
+
+def _credits(value):
+    return tuple(norm(name) for name in re.split(r",\s*|\s+(?:&|and)\s+",
+                 value.strip().rstrip(","), flags=re.I))
+
+
+def _release_credits(tip, data):
+    """Return declared remixers, or no extras for a single-artist release."""
+    artist, title = norm(tip["artist"]), norm(tip["title"])
+    current = data["current"]
+    if not artist or not title or artist in ("various artists", "various", "va"):
+        raise ValueError("ambiguous release")
+    if current.get("artist") and norm(current["artist"]) != norm(data["artist"]):
+        raise ValueError("conflicting credits")
+    name = current["title"]
+    if norm(data["artist"]) == artist and norm(name) == title:
+        return ()
+    # A catalogue number never substitutes for the lead credit.
+    name = _CATALOGUE.sub("", name)
+    lead, _, release = name.partition(" - ")
+    if norm(lead) != artist:
+        raise ValueError("label artist mismatch")
+    if norm(data["artist"]) == artist and norm(release) == title:
+        return ()
+    remix = re.fullmatch(r"(.+?)\s+EP\s+incl\.?\s*/\s*(.+)\s+remixes", release, re.I)
+    if not remix or norm(remix[1]) != title:
+        raise ValueError("label title mismatch")
+    extras = _credits(remix[2])
+    if not all(extras) or _credits(data["artist"]) != (artist, *extras):
+        raise ValueError("undeclared remixers")
+    return extras
+
+
+def _album_tracks(tip, rows, extras):
+    artist, album = tip["artist"], tip["title"]
+    tracks = []
+    originals = 0
+    remixers = []
+    for i, row in enumerate(rows, 1):
+        seconds = float(row["duration"])
+        if row.get("track_num") != i or not math.isfinite(seconds) or seconds <= 0:
+            raise ValueError("incomplete track list")
+        credit, sep, title = (row["title"] or "").partition(" - ")
+        if not sep:
+            title = credit
+            credit = row.get("artist") or artist
+        elif row.get("artist") and norm(row["artist"]) != norm(credit):
+            raise ValueError("conflicting track credits")
+        if not norm(title):
+            raise ValueError("empty title")
+        if extras:
+            # Only a one-song remix EP can supply a missing song name.
+            mix = re.fullmatch(r"(.+?)\s+\((.+?) Remix(?: Remix)?\)", title, re.I)
+            if mix and norm(mix[1]) in (norm(album), norm(artist)):
+                names = _credits(mix[2])
+                if _credits(credit) not in (names, (norm(artist), *names)):
+                    raise ValueError("remix credit mismatch")
+                remixers.extend(names)
+                title = f"{album} ({mix[2]} Remix)"
+            elif norm(credit) == norm(artist) and norm(title) == norm(album + " (Original Mix)"):
+                originals += 1
+            else:
+                raise ValueError("ambiguous remix EP")
+        elif norm(credit) != norm(artist):
+            raise ValueError("foreign track artist")
+        tracks.append(Track(artist, title, seconds, album, i, len(rows)))
+    if extras and (originals != 1 or sorted(remixers) != sorted(extras)):
+        raise ValueError("incomplete remix EP")
+    if len({norm(t.title) for t in tracks}) != len(rows):
+        raise ValueError("ambiguous track titles")
+    return tracks
+
+
 def bandcamp(tip):
     url = urlsplit(tip["source"])
     if (url.scheme != "https" or not re.fullmatch(r"[a-z0-9-]+\.bandcamp\.com", url.netloc)
@@ -46,19 +122,19 @@ def bandcamp(tip):
         raise ValueError("unavailable Bandcamp metadata")
     data = json.loads(html.unescape(match[1]))
     artist, title = tip["artist"], tip["title"]
-    if norm(data["artist"]) != norm(artist) or norm(data["current"]["title"]) != norm(title):
-        raise ValueError("source mismatch")
     rows = data["trackinfo"]
     if not 1 <= len(rows) <= 100:
         raise ValueError("invalid track count")
     if len(rows) == 1:
-        if norm(rows[0]["title"]) not in (norm(title), norm(artist + " " + title)):
+        if (norm(data["artist"]) != norm(artist) or norm(data["current"]["title"]) != norm(title)
+                or norm(rows[0].get("artist") or artist) != norm(artist)
+                or norm(rows[0]["title"]) not in (norm(title), norm(artist + " " + title))):
             raise ValueError("single title mismatch")
         return [Track(artist, title, float(rows[0]["duration"]))]
-    if tip["kind"] not in ("album", "ep") or not url.path.startswith("/album/"):
+    if (tip["kind"] not in ("album", "ep", "unknown") or not url.path.startswith("/album/")
+            or data["current"].get("type") != "album"):
         return []
-    return [Track(artist, row["title"], float(row["duration"]), title, i, len(rows))
-            for i, row in enumerate(rows, 1)]
+    return _album_tracks(tip, rows, _release_credits(tip, data))
 
 
 def resolve(tip):
@@ -106,10 +182,12 @@ def matches(track, result):
     if not norm(track.artist) or not norm(track.title):
         return False
     if track.seconds:
-        if not result.get("duration_secs") or abs(result["duration_secs"] - track.seconds) > 3:
+        if not result.get("duration_secs") or not math.isclose(
+                result["duration_secs"], track.seconds, abs_tol=3, rel_tol=0):
             return False
         # Labels sometimes publish "Artist - Title [catalogue number]".
         title = re.sub(r"\s+\[[A-Z]{1,10}[- ]?\d+[A-Z]?\]$", "", title)
+        title = _CATALOGUE.sub("", title)
         if " - " in title:
             credit, song = title.split(" - ", 1)
             if norm(credit) == norm(track.artist) and norm(song) == norm(track.title):
@@ -142,9 +220,12 @@ def owned(lib, track):
     from beets.dbcore.query import SubstringQuery
     word = max(re.findall(r"\w+", primary(track.title)), key=len)
     for it in lib.items(SubstringQuery("title", word)):
-        if norm(primary(it.artist or "")) != norm(primary(track.artist)):
-            continue
-        if norm(primary(it.title or "")) != norm(primary(track.title)):
+        same_tags = (norm(primary(it.artist or "")) == norm(primary(track.artist))
+                     and norm(primary(it.title or "")) == norm(primary(track.title)))
+        # A label's catalogue number may survive MG tagging and import.
+        if not same_tags and not (track.seconds and matches(track, {
+                "artist": it.artist or "", "title": it.title or "",
+                "duration_secs": it.length})):
             continue
         if track.album and norm(it.album or "") != norm(track.album):
             continue

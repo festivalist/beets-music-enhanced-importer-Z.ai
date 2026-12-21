@@ -4,6 +4,11 @@
 
 ## 1. Purpose
 
+*Scope change 2026-12-21 (15.4). Resolve unknown-format recommendations
+from confirmed Bandcamp album pages. Verify label credits, numbered tracks
+and individual mixes before dispatch through the existing Pi worker.
+Keep the submitted issue immutable and leave ambiguous releases pending.*
+
 *Scope change 2026-12-20 (15.2). An opt-in Pi bot worker consumes confirmed
 daily music tips through the existing queue, checks a beets snapshot,
 requests verified missing recordings from MusicGrabber in staging and
