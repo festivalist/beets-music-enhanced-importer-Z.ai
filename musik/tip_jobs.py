@@ -10,8 +10,9 @@ import time
 import traceback
 
 import requests
+from mediafile import MediaFile, UnreadableFileError
 
-from . import engine, jobs, musicgrabber as mg, paths, scan, tips, tip_weekly
+from . import engine, jobs, musicgrabber as mg, paths, scan, tips, tip_weekly, upgrades
 from .tip_tracks import candidate, matches, owned, resolve
 
 ENABLED = tips.REMOTE.with_name("tips-enabled")
@@ -27,6 +28,10 @@ def connect():
             day TEXT, slot INTEGER, number INTEGER, title TEXT NOT NULL,
             status TEXT NOT NULL, mg_id TEXT, detail TEXT,
             PRIMARY KEY(day,slot,number)
+        );
+        CREATE TABLE IF NOT EXISTS tip_upgrades(
+            mg_id TEXT PRIMARY KEY, codec TEXT NOT NULL, bps INTEGER NOT NULL,
+            minimum INTEGER NOT NULL, claimed INTEGER NOT NULL
         );
         CREATE TABLE IF NOT EXISTS tip_interruptions(
             day TEXT, slot INTEGER, number INTEGER, failed_id TEXT NOT NULL,
@@ -183,12 +188,27 @@ def dispatch(db, lib, day, slot, track, genre="", *, week=None):
                        "VALUES(?,?,?,?,'uncertain')", (*key, track.title))
     mg_id = mg.download(pick, token, tip_track=track)
     with db:
-        db.execute("UPDATE tip_downloads SET status='queued',mg_id=? "
-                   "WHERE day=? AND slot=? AND number=?", (mg_id, *key))
+        db.execute("UPDATE tip_downloads SET status='queued',mg_id=?,detail=? "
+                   "WHERE day=? AND slot=? AND number=?", (mg_id, pick.get("quality"), *key))
     return "queued", mg_id
 
 
-def settle(db, mg_id):
+def _upgrade(path, minimum, claimed):
+    """MediaFile can estimate Opus bitrate from size and duration."""
+    try:
+        audio = MediaFile(scan.openable(str(path)))
+        if audio.format not in upgrades.LOSSY_FORMATS:
+            return None
+        bps = int(audio.bitrate or 0)
+        if 0 < bps < max(minimum * 1000, claimed * 800):
+            return audio.format, bps, minimum, claimed
+    except (UnreadableFileError, OSError, ValueError, TypeError) as exc:
+        print("tips: bitrate unavailable", type(exc).__name__)
+    return None
+
+
+def settle(db, mg_id, minimum=192):
+    upgrade = None
     try:
         job = mg.wait_for_job(mg_id)
         detail = job.get("final_path") or ""
@@ -196,9 +216,16 @@ def settle(db, mg_id):
         base = (Path(paths.incoming_path()) / "musicgrabber").resolve(strict=True)
         path = (base / relative).resolve(strict=True)
         state = "loaded" if path.is_relative_to(base) and scan.readable_file(str(path)) else "unconfirmed"
+        if state == "loaded":
+            row = db.execute("SELECT detail FROM tip_downloads WHERE mg_id=? AND status='queued'",
+                             (mg_id,)).fetchone()
+            claimed = mg.claimed_kbps(row[0] if row else None) or mg.claimed_kbps(job.get("quality"))
+            upgrade = _upgrade(path, minimum, claimed)
     except (mg.MGJobFailed, mg.MGUnavailable, OSError, ValueError) as exc:
         state, detail = "unconfirmed", str(exc)[:200]
     with db:
+        if upgrade:
+            db.execute("INSERT OR IGNORE INTO tip_upgrades VALUES(?,?,?,?,?)", (mg_id, *upgrade))
         db.execute("UPDATE tip_downloads SET status=?,detail=? WHERE mg_id=?",
                    (state, detail, mg_id))
     return state
@@ -208,7 +235,24 @@ LABELS = {"loaded": "geladen", "owned": "im Bestand", "held": "vorgemerkt",
           "uncertain": "Übergabe unklar", "unconfirmed": "nicht bestätigt"}
 
 
-def acquire(db, day, lib, *, week=None):
+def _upgrade_note(db, day):
+    rows = db.execute("""
+        SELECT title,codec,bps,minimum,claimed FROM tip_downloads JOIN tip_upgrades USING(mg_id)
+        WHERE day=? AND status='loaded' ORDER BY slot,number
+    """, (day,)).fetchall()
+    if not rows:
+        return ""
+    notes = [f"⚠️ Für Upgrade vorgemerkt ({len(rows)})"]
+    for title, codec, bps, minimum, claimed in rows[:8]:
+        target = f"Minimum {minimum}" if bps < minimum * 1000 else f"angekündigt {claimed}"
+        rate = f"{bps / 1000:g}".replace(".", ",")
+        notes.append(f"• {title[:75]} · {codec} {rate} kbit/s ({target} kbit/s)")
+    if len(rows) > 8:
+        notes.append(f"… und {len(rows) - 8} weitere")
+    return "\n".join(notes)
+
+
+def acquire(db, day, lib, *, week=None, minimum=192):
     issue = tips.read_issue(db, day)
     tips.validate(issue)
     results = []
@@ -237,9 +281,11 @@ def acquire(db, day, lib, *, week=None):
             # Do not let downloads compete with subsequent searches for
             # the same provider slot on the Pi.
             if status == "queued":
-                status = settle(db, mg_id)
+                status = settle(db, mg_id, minimum=minimum)
             counts[status] += 1
     lines = ["🎵 Musiktipps vom " + day + "\nMusicGrabber · vor dem beets-Import"]
+    if note := _upgrade_note(db, day):
+        lines.append(note)
     for tip, counts in results:
         note = ", ".join(f"{n} {LABELS[state]}" for state, n in counts.items() if n)
         lines.append(f"{tip['genre'][:40]} · {tip['artist'][:90]} – {tip['title'][:110]}\n{note}")
@@ -285,8 +331,9 @@ def execute(job):
                     if not locked:
                         raise TimeoutError("ingest busy")
                     check_staging()
+                    minimum = mg.minimum_kbps()
                     with engine.library_snapshot(temp_dir="/dev/shm") as lib:
-                        summary = acquire(db, day, lib, week=week)
+                        summary = acquire(db, day, lib, week=week, minimum=minimum)
                 with db:
                     if week:
                         tip_weekly.finish(db, day, week, summary)

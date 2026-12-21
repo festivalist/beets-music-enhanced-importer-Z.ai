@@ -67,7 +67,7 @@ def partial(db, first):
         assert verb == "GET" and url.startswith("/api/jobs?")
         return dict(jobs=[other], pages=1) if "q=Busy" in url else empty
 
-    def settle(conn, mg_id):
+    def settle(conn, mg_id, minimum):
         with conn:
             conn.execute("UPDATE tip_downloads SET status='loaded' WHERE mg_id=?", (mg_id,))
         return "loaded"
@@ -188,6 +188,7 @@ with tempfile.TemporaryDirectory() as folder:
                 patch.object(worker.jobs, "state_dir", return_value=str(root / check.__name__)), \
                 patch.object(worker.paths, "ingest_lock", side_effect=lambda **k: nullcontext(True)), \
                 patch.object(worker, "check_staging"), \
+                patch.object(worker.mg, "minimum_kbps", return_value=192), \
                 patch.object(worker.engine, "library_snapshot", side_effect=lambda **k: nullcontext(Mock())), \
                 closing(worker.connect()) as db:
             if check is partial:

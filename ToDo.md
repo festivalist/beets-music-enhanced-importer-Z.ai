@@ -2701,11 +2701,17 @@ eines Kerns. Bei echten Imports blieb der Walk (11:45–11:48: 5 Trigger
   und Laufzeit. 19 Titel offen, darunter Suchen mit Quellenausfall.
   Zweifache Übergabe auf Kopie ohne neuen Auftrag. 48/48 Smokes.
   Bibliotheksprüfung auf Kopie mit 46.663 Dateien und null fehlenden Pfaden.
-- [ ] **15.5 [ready-for-agent] P1 — Gelieferte Opus-Bitrate prüfen.**
+- [x] **15.5 P1 — Gelieferte Opus-Bitrate prüfen.**
   Am 20.12. meldete MG bei einem Track nur OPUS, MediaFile maß 118 kbit/s
   trotz 192 kbit/s Mindestwert. Ergänzend zu 10.3 die tatsächliche Zieldatei
   auch ohne Qualitätsangabe prüfen, Abweichungen im Tagesbericht zeigen und
   für ein Upgrade vormerken. Keine automatische Löschung.
+  **22.12.2026** MediaFile misst die konkrete MG-Zieldatei. Tagesbericht
+  und SQLite-Vormerkung pro Auftrag bleiben bei Nachprüfungen erhalten.
+  Test mit zwei echten Opus-Dateien (118 und 256 kbit/s), Grenzwerten,
+  MP3, AAC, verlustfreien Formaten und wiederholter Übergabe. Die Prüfung
+  erfolgt pro Aufnahme nach der Beschaffung. Playlist- und Importpfade
+  bleiben unverändert.
 - [x] **15.6 P2 — Telegram beim Kaltstart entkoppeln.**
   Ein Sendeausfall blockiert laufende Aufträge nicht. Nach dem Pi-Neustart
   verhinderte jedoch ein Telegram-Timeout bis zum nächsten systemd-Start

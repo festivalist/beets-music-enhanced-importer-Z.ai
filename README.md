@@ -424,6 +424,10 @@ does not submit its recordings again.
 If Telegram is unreachable at startup, the bot processes queued jobs and
 confirmed issues while it retries the connection. Pending daily summaries
 remain in SQLite until Telegram acknowledges them.
+For each completed tip, MediaFile checks the exact MusicGrabber output
+even when the offer only says OPUS. The daily summary flags lossy files
+below the configured minimum or below 80% of the advertised bitrate.
+The bot records these upgrade suggestions without replacing or deleting audio.
 Keep `kind=unknown` when the overview omits the format. The Pi checks the
 linked Bandcamp release and can resolve a numbered album or EP even when
 the label adds a catalogue number or remix credits. The original tip stays

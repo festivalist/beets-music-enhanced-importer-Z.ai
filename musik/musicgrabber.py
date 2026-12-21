@@ -290,6 +290,23 @@ def wait_for_import(import_id, timeout: float | None = None,
         time.sleep(10)
 
 
+def minimum_kbps() -> int:
+    try:
+        data = _api("GET", "/api/settings", timeout=(3, 5))
+        value = int(data.get("settings", data)["min_audio_bitrate"])
+        if value >= 0:
+            return value
+    except (MGUnavailable, KeyError, TypeError, ValueError, AttributeError):
+        pass
+    print("tips: MG minimum unavailable, checking against 192 kbit/s")
+    return 192
+
+
+def claimed_kbps(quality) -> int:
+    match = re.search(r"(\d{2,4})\s*kbps", str(quality or ""), re.I)
+    return int(match.group(1)) if match else 0
+
+
 def verify_delivered_quality(pick: dict, since_ts: float) -> str | None:
     """Story 10.3: MG sources carry a quality badge ('320 kbps'), but the
     delivered file is sometimes far worse (live: a '320 kbps AAC' claim
@@ -297,10 +314,9 @@ def verify_delivered_quality(pick: dict, since_ts: float) -> str | None:
     newest staging file written since `since_ts` against the claim.
     Returns a warning line, or None when fine / unverifiable (no badge,
     no new file, unreadable) — advisory only, the import proceeds."""
-    m = re.search(r"(\d{2,4})\s*kbps", (pick.get("quality") or ""), re.I)
-    if not m:
+    claimed = claimed_kbps(pick.get("quality"))
+    if not claimed:
         return None
-    claimed = int(m.group(1))
     from .paths import incoming_dir
     from .scan import is_audio
 

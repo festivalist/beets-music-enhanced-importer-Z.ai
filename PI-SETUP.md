@@ -797,6 +797,19 @@ Tagesmeldung geht nur bei genau einem privaten Eintrag in `bot_allowlist`
 an diesen Chat. Ausstehende Meldungen werden unabhängig vom Download
 erneut versucht. „Geladen“ bestätigt eine lesbare Datei im Staging.
 
+Für Musiktipps liest der Bot pro Lauf `min_audio_bitrate` aus den
+MusicGrabber-Einstellungen (bei Ausfall 192 kbit/s). MediaFile prüft
+die konkrete Zieldatei aus `final_path` und schätzt bei Opus die Bitrate
+bei Bedarf aus Dateigröße und Spielzeit. Liegt eine messbare verlustbehaftete
+Datei unter dem Minimum oder unter 80 % der beworbenen Bitrate, erscheint
+sie im Tagesbericht mit Titel, Format und Vergleichswert. Bis zu acht
+Details stehen direkt in der Meldung. Alle Vormerkungen bleiben unter
+`tip_upgrades` in der Musiktipp-Datenbank über die MG-Auftrags-ID abrufbar.
+Die Datei bleibt erhalten und zählt als geladen. Nach dem Import prüft
+der reguläre Upgrade-Scan die beets-Einträge mit seiner eigenen Schwelle
+(`musik.upgrades.threshold_kbps`, Standard 200). Es gibt keinen automatischen
+Ersatzdownload.
+
 Bei einem Telegram-Timeout nach dem Boot starten Warteschlange, HTTP-Monitor
 und Musiktipps trotzdem. Der Bot versucht die Verbindung weiter, ohne dass
 systemd ihn neu starten muss. Sobald Telegram erreichbar ist, versendet er

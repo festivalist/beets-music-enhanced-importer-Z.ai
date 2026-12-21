@@ -138,6 +138,7 @@ def retry_timeout(root):
             patch.object(worker.jobs, "update_job") as update, \
             patch.object(worker.jobs, "add_job", return_value=job), \
             patch.object(worker, "check_staging"), \
+            patch.object(worker.mg, "minimum_kbps", return_value=192), \
             patch.object(worker.paths, "ingest_lock", side_effect=lambda **k: nullcontext(True)), \
             patch.object(worker.engine, "library_snapshot", side_effect=lambda **k: nullcontext(lib)), \
             patch.object(worker, "resolve", side_effect=[worker.requests.Timeout(),
