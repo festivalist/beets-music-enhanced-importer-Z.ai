@@ -11,7 +11,7 @@ import traceback
 
 import requests
 
-from . import engine, jobs, musicgrabber as mg, paths, scan, tips
+from . import engine, jobs, musicgrabber as mg, paths, scan, tips, tip_weekly
 from .tip_tracks import candidate, matches, owned, resolve
 
 ENABLED = tips.REMOTE.with_name("tips-enabled")
@@ -35,7 +35,7 @@ def connect():
         CREATE TABLE IF NOT EXISTS tip_rechecks(
             day TEXT PRIMARY KEY, done INTEGER DEFAULT 0, edit INTEGER DEFAULT 0
         );
-    """)
+    """ + tip_weekly.SCHEMA)
     return db
 
 
@@ -47,9 +47,7 @@ def next_job(db, start):
                       SELECT day FROM tip_downloads JOIN tip_days USING(day)
                       WHERE (status='queued' OR (status='unconfirmed'
                              AND detail LIKE 'Audio quality too low%')) AND day>=?""", (start,))
-    busy = {j["tip_day"] for j in jobs.load_jobs()
-            if j.get("kind") == "tips" and (j["status"] in ("queued", "running")
-                or (j["status"] == "error" and time.time() - (j.get("finished") or 0) < 300))}
+    busy = tip_weekly.busy_days()
     for day, in db.execute("""
         SELECT day FROM issues WHERE day>=?
         AND (day NOT IN (SELECT day FROM tip_days)
@@ -88,7 +86,7 @@ async def watch(app, allowlist):
             if ENABLED.is_file() and tips.REMOTE.is_file():
                 start = tips.issue_date(ENABLED.read_text().strip())
                 with closing(connect()) as db:
-                    job = next_job(db, start)
+                    job = next_job(db, start) or tip_weekly.schedule(db, start)
                     if job:
                         app.bot_data["queue"].put_nowait(job)
                     try:
@@ -100,11 +98,13 @@ async def watch(app, allowlist):
         await asyncio.sleep(60)
 
 
-def dispatch(db, lib, day, slot, track, genre=""):
+def dispatch(db, lib, day, slot, track, genre="", *, week=None):
     key = day, slot, track.number
     exclude_source = None
     previous = db.execute("SELECT status,mg_id,title FROM tip_downloads "
                           "WHERE day=? AND slot=? AND number=?", key).fetchone()
+    if week and (not previous or previous[0] != "loaded") and owned(lib, track, any_album=True):
+        return "owned", None
     if previous:
         state, old_id, title = previous
         if title != track.title:
@@ -122,24 +122,35 @@ def dispatch(db, lib, day, slot, track, genre=""):
         reason = old.get("error") or ""
         if reason.startswith("Audio quality too low") and old.get("source"):
             exclude_source = old["source"]
-        elif reason != "Interrupted by a restart":
+        elif not week and reason != "Interrupted by a restart":
             return state, old_id
-    if owned(lib, track):
+    if not week and owned(lib, track):
         return "owned", None
+    if week:
+        other = tip_weekly.other_order(db, key, track)
+        if other:
+            return other, None
+        if tip_weekly.mg_busy(track):
+            return "uncertain", None
+        if not tip_weekly.claim(db, week, track, previous[1] if previous else None):
+            return "held", None
     try:
         token, pick = candidate(track, exclude_source=exclude_source, genre=genre)
     except mg.MGUnavailable:
         pick = None
     if not pick:
         # A partial response from search_all can omit a busy provider.
-        with db:
-            db.execute("INSERT OR IGNORE INTO tip_rechecks(day) VALUES(?)", (day,))
+        if not week:
+            with db:
+                db.execute("INSERT OR IGNORE INTO tip_rechecks(day) VALUES(?)", (day,))
         return "held", None
+    if week and tip_weekly.mg_busy(track, pick):
+        return "uncertain", None
     # Reserve BEFORE the POST. A lost reply must never cause a second download.
     with db:
         if previous:
-            if not db.execute("INSERT OR IGNORE INTO tip_interruptions VALUES(?,?,?,?)",
-                              (*key, old_id)).rowcount:
+            if not week and not db.execute("INSERT OR IGNORE INTO tip_interruptions VALUES(?,?,?,?)",
+                                           (*key, old_id)).rowcount:
                 return "unconfirmed", old_id
             db.execute("UPDATE tip_downloads SET status='uncertain',mg_id=NULL,detail=NULL "
                        "WHERE day=? AND slot=? AND number=?", key)
@@ -173,7 +184,7 @@ LABELS = {"loaded": "geladen", "owned": "im Bestand", "held": "vorgemerkt",
           "uncertain": "Übergabe unklar", "unconfirmed": "nicht bestätigt"}
 
 
-def acquire(db, day, lib):
+def acquire(db, day, lib, *, week=None):
     issue = tips.read_issue(db, day)
     tips.validate(issue)
     results = []
@@ -181,10 +192,10 @@ def acquire(db, day, lib):
         counts = Counter()
         results.append((tip, counts))
         try:
-            tracks = resolve(tip)
+            tracks = tip_weekly.tracklist(db, day, slot, tip, resolve)
         except (requests.RequestException, ValueError, TypeError, KeyError, IndexError) as exc:
             print("tips: source unavailable", slot, type(exc).__name__)
-            if isinstance(exc, requests.RequestException):
+            if not week and isinstance(exc, requests.RequestException):
                 with db:
                     db.execute("INSERT OR IGNORE INTO tip_rechecks(day) VALUES(?)", (day,))
             tracks = []
@@ -195,7 +206,7 @@ def acquire(db, day, lib):
             counts["held"] += 1
         for track in tracks:
             try:
-                status, mg_id = dispatch(db, lib, day, slot, track, tip["genre"])
+                status, mg_id = dispatch(db, lib, day, slot, track, tip["genre"], week=week)
             except (mg.MGUnavailable, mg.MGJobFailed) as exc:
                 print("tips: MG unavailable", slot, track.number, type(exc).__name__)
                 status, mg_id = "uncertain", None
@@ -233,6 +244,7 @@ def check_staging():
 
 def execute(job):
     day = job["tip_day"]
+    week = job.get("tip_week")
     jobs.update_job(job["id"], status="running", started=time.time())
     try:
         if not ENABLED.is_file() or day < tips.issue_date(ENABLED.read_text().strip()):
@@ -240,7 +252,9 @@ def execute(job):
         with closing(connect()) as db:
             done = db.execute("SELECT summary FROM tip_days WHERE day=?", (day,)).fetchone()
             pending = db.execute("SELECT 1 FROM tip_rechecks WHERE day=? AND done=0", (day,)).fetchone()
-            if done and not pending:
+            if week and not tip_weekly.begin(db, day, week):
+                summary = "Wochenprüfung bereits erledigt oder Tageslauf ausstehend"
+            elif not week and done and not pending:
                 summary = done[0]
             else:
                 with paths.ingest_lock(wait=120) as locked:
@@ -248,9 +262,11 @@ def execute(job):
                         raise TimeoutError("ingest busy")
                     check_staging()
                     with engine.library_snapshot(temp_dir="/dev/shm") as lib:
-                        summary = acquire(db, day, lib)
+                        summary = acquire(db, day, lib, week=week)
                 with db:
-                    if done:
+                    if week:
+                        tip_weekly.finish(db, day, week, summary)
+                    elif done:
                         db.execute("UPDATE tip_days SET summary=? WHERE day=?", (summary, day))
                         db.execute("UPDATE tip_rechecks SET done=1,edit=? WHERE day=?",
                                    (summary != done[0], day))

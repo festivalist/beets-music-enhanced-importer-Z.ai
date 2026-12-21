@@ -227,7 +227,7 @@ def _edition_match(it, track, title):
             and math.isclose(it.length, track.seconds, abs_tol=1, rel_tol=0))
 
 
-def owned(lib, track):
+def owned(lib, track, *, any_album=False):
     from beets.dbcore.query import SubstringQuery
     title = re.sub(r"\s+\(Original Mix\)$", "", track.title, flags=re.I)
     words = re.findall(r"\w+", primary(title))
@@ -237,12 +237,14 @@ def owned(lib, track):
     for it in lib.items(SubstringQuery("title", word)):
         same_tags = (norm(primary(it.artist or "")) == norm(primary(track.artist))
                      and norm(primary(it.title or "")) == norm(primary(track.title)))
-        # A label's catalogue number may survive MG tagging and import.
-        same_recording = same_tags or (track.seconds and matches(track, {
-                "artist": it.artist or "", "title": it.title or "",
-                "duration_secs": it.length}))
         same_album = not track.album or norm(it.album or "") == norm(track.album)
-        if not (same_recording and same_album) and not _edition_match(it, track, title):
+        # A catalogue suffix or another release (e.g. a compilation)
+        # requires the same mix and an independently matching duration.
+        tagged = same_tags and same_album
+        verified = (not tagged and (same_album or any_album) and track.seconds > 0
+                    and matches(track, {"artist": it.artist or "", "title": it.title or "",
+                                        "duration_secs": it.length}))
+        if not tagged and not verified and not _edition_match(it, track, title):
             continue
         if not os.path.isfile(it.path):
             raise OSError("missing beets path")

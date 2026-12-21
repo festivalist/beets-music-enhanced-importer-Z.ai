@@ -425,6 +425,12 @@ For existing library tracks, short store tags without “EP” or “(Original
 Mix)” also qualify if artist, release, track position, track count and
 duration agree. Download candidates still need the specified mix.
 
+With the Pi worker enabled, Monday at 01:00 Berlin time starts one extra
+pass over the previous Monday through Sunday. Only missing recordings
+qualify, including gaps in partially acquired releases. Windows can be
+asleep. The Pi keeps the verified track lists and reuses the daily queue.
+No new delivery means no weekly Telegram notification.
+
 For Pi delivery see [PI-SETUP.md](PI-SETUP.md#musiktipps).
 From the project directory, set up PuTTY once in an interactive Windows shell.
 

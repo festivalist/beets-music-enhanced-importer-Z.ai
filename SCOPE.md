@@ -4,6 +4,12 @@
 
 ## 1. Purpose
 
+*Scope change 2026-12-21 (15.7). At 01:00 Monday in Europe/Berlin,
+recheck only missing recordings from the previous calendar week through
+the existing Pi worker. Keep one persistent attempt per recording per
+week and protect confirmed, running and ambiguous orders. Update the
+daily Telegram message only when a new delivery is confirmed.*
+
 *Scope change 2026-12-21 (15.4). Resolve unknown-format recommendations
 from confirmed Bandcamp album pages. Verify label credits, numbered tracks
 and individual mixes before dispatch through the existing Pi worker.

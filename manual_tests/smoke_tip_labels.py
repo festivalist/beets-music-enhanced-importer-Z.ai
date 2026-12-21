@@ -71,6 +71,11 @@ for field, value in [("length", 125), ("track", 2), ("tracktotal", 5),
     assert not tracks.owned(lib, track)
     setattr(item, field, old)
 assert not tracks.owned(lib, tracks.Track("Umah", "Focus (X Remix)", 123, "Focus EP", 3, 3))
+item.album, item.title = "Various Hits", track.title
+assert not tracks.owned(lib, track)
+assert tracks.owned(lib, track, any_album=True)
+item.length = 99
+assert not tracks.owned(lib, track, any_album=True)
 
 remix = dict(artist="Artist, X, Y, Z",
              current=dict(title="ABC01 / Artist - Record EP Incl / X & Y and Z Remixes", type="album"),

@@ -797,6 +797,29 @@ Tagesmeldung geht nur bei genau einem privaten Eintrag in `bot_allowlist`
 an diesen Chat. Ausstehende Meldungen werden unabhängig vom Download
 erneut versucht. „Geladen“ bestätigt eine lesbare Datei im Staging.
 
+### Wochenprüfung offener Musiktipps (15.7)
+
+Mit aktivem `tips-enabled` startet der Bot montags um 01:00 Uhr
+(`Europe/Berlin`, erster Minutenabruf ab 01:00) die Prüfung der gerade
+abgelaufenen Kalenderwoche. Dafür genügt der laufende Pi-Bot mit den
+System-Zeitzonendaten. Bei einem Neustart im Zeitfenster bis 01:59 Uhr
+holt er den Start nach. Ein begonnener Lauf kann im weiteren Verlauf
+der Woche fortgesetzt werden. Ohne Start in dieser Stunde entfällt
+die Prüfung. Die tägliche Übergabe läuft unabhängig davon weiter.
+
+Der Bot merkt sich die bestätigten Titellisten in `tip_tracklists`.
+`tip_weeks` und `tip_week_days` halten Stichtag und die dazugehörigen
+Tage in der Musiktipp-Datenbank fest. Das Startdatum in `tips-enabled`
+gilt auch für die Wochenprüfung. Pro Tag läuft ein Auftrag in der
+bestehenden Warteschlange mit Import-Sperre und eigener beets-Kopie.
+Der Bot überspringt vorhandene Titel, bestätigte Lieferungen und offene
+oder unklare Bestellungen. Vor der Suche reserviert er die Aufnahme in
+`tip_week_attempts`. Nach einem Abbruch bleibt die Reservierung für
+diese Woche bestehen. Nur eindeutig fehlgeschlagene Bestellungen ohne
+Zielpfad kommen erneut infrage. Nach einer Qualitätsablehnung prüft er
+eine andere Quelle. Eine neue Lieferung aktualisiert die bisherige
+Telegram-Tagesmeldung. Sonst bleibt der Wochenlauf stumm.
+
 ## Phase 7 — Betrieb & Wartung
 
 | Aufgabe | Befehl |

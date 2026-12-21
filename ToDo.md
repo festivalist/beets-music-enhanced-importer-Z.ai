@@ -2697,7 +2697,7 @@ eines Kerns. Bei echten Imports blieb der Walk (11:45–11:48: 5 Trigger
   verhinderte jedoch ein Telegram-Timeout bis zum nächsten systemd-Start
   die Initialisierung des Bots. Auch bei längerem Ausfall muss die
   Beschaffung starten und die Meldung später zugestellt werden.
-- [ ] **15.7 [ready-for-agent] P2 — Offene Musiktipps der Vorwoche nachprüfen.**
+- [x] **15.7 P2 — Offene Musiktipps der Vorwoche nachprüfen.**
   Am Montag um 01:00 Uhr (Europe/Berlin, Nacht von Sonntag auf Montag)
   einmal die Ausgaben der gerade beendeten Kalenderwoche von Montag bis
   Sonntag prüfen. Nur noch nicht beschaffte Empfehlungen berücksichtigen,
@@ -2707,6 +2707,15 @@ eines Kerns. Bei echten Imports blieb der Walk (11:45–11:48: 5 Trigger
   bestellt. Keine ungeklärten Aufträge doppelt auslösen. Neustart oder
   erneuter Aufruf erzeugt keinen zweiten Wochenlauf. Eine Woche ohne
   offene Tipps löst keine Suche und keine Nachricht aus.
+  **Abnahme 21.12.2026** mit Berliner Uhrzeit auf dem Pi simuliert.
+  Eingang und beets auf Kopien, MusicGrabber-Auftragsliste nur gelesen,
+  Suche und Bestellung abgefangen. Für den 21.12. null Suchen bei zehn
+  Lieferungen, für den 28.12. genau 19 offene Aufnahmen aus dem bisherigen
+  Wochenbestand. Die drei Umah-Titel blieben im Bestand. Wiederholung ohne
+  neue Suche. 49/49 Smokes unter Windows, 4/4 Musiktipp-Smokes auf dem Pi.
+  Jahreswechsel, Neustart, Teilalbum, Singles, EP, Compilation-Treffer,
+  parallele Aufträge und Antwortverlust abgedeckt. Playlist-Eingaben
+  bleiben außerhalb der Wochenprüfung. Erster regulärer Termin 28.12.2026.
 
 ## Beim Nutzer anfragen (bei nächster Gelegenheit)
 
