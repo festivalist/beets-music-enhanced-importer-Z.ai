@@ -2660,10 +2660,20 @@ eines Kerns. Bei echten Imports blieb der Walk (11:45–11:48: 5 Trigger
   von `item.move` im Bestand. Die Begrenzung aus 4.7 fehlt im Pi-Stand.
   **21.12., 08:26 MEZ** vier weitere Tipps automatisch übernommen, null
   Dubletten. Telegram bestätigt, vier Vormerkungen, kein Download (15.4).
-- [ ] **15.3 [needs-triage] P3 — Plexamp-Playlist nach 15.1 und 15.2.**
+- [x] **15.3 P3 — Plexamp-Playlist nach 15.1 und 15.2.**
   „Meine täglichen Musiktipps“ aus bestätigten Bibliothekstreffern aufbauen.
   Akzeptanz: Ein erneuter Lauf erzeugt weder eine zweite Playlist noch
   doppelte Titel. Offene Tipps bleiben für spätere Läufe vorgemerkt.
+  **Abnahme 21.12.2026** auf dem Pi mit den echten Ausgaben vom
+  20. und 21.12. Eine fortlaufende Playlist, neueste Ausgabe zuerst.
+  13 unterschiedliche Plex-Titel mit bestätigten beets-Pfaden und
+  identischer Reihenfolge im zweiten Lauf. Drei vorhandene EP-Titel,
+  drei Singles und sieben Albumtitel. Kein zweiter Upload und keine
+  zusätzlichen Bestellungen. 19 Aufnahmen bleiben offen. 50/50 Smokes
+  unter Windows, 7/7 gezielte Smokes in isolierter Kopie auf dem Pi.
+  Teilalbum, falscher Mix, Dubletten, spätere Indizierung, Namenskonflikt,
+  Dateiaustausch und Upload-Ausfall geprüft. Spotify- und YouTube-Import
+  unverändert, bestehende Playlist-Smokes in der Gesamtsuite enthalten.
 - [x] **15.4 P1 — Veröffentlichungen von Labelseiten zuordnen.**
   Am 21.12. hatten zwei Bandcamp-Veröffentlichungen mit vier bzw. elf
   Titeln im Überblick keinen Typ. Bei den anderen zwei EPs wich die

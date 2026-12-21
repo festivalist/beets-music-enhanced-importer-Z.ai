@@ -431,6 +431,13 @@ qualify, including gaps in partially acquired releases. Windows can be
 asleep. The Pi keeps the verified track lists and reuses the daily queue.
 No new delivery means no weekly Telegram notification.
 
+The regular Pi ingest maintains one Plexamp playlist, **Meine täglichen
+Musiktipps**. It keeps earlier issues, shows the newest recommendations
+first and preserves track order within albums. Only readable beets items
+with matching Plex paths qualify. A later import or Plex scan can fill a
+gap without another handoff from Windows. This uses the existing Pi
+`tips-enabled` marker and Plex playlist setting.
+
 For Pi delivery see [PI-SETUP.md](PI-SETUP.md#musiktipps).
 From the project directory, set up PuTTY once in an interactive Windows shell.
 

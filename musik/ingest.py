@@ -242,6 +242,9 @@ def _ingest_run(root: str | None, tok_before: str | None) -> int:
     # file path, so this is idempotent.
     for line in playlists_mod.upload(playlists_mod.repath()):
         print("ingest:", line)
+    if not root and not failed:
+        from . import tip_playlist
+        tip_playlist.sync_after_ingest()
     _activity("idle")
     if failed:
         raise failed[0][1]

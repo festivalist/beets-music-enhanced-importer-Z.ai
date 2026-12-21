@@ -820,6 +820,28 @@ Zielpfad kommen erneut infrage. Nach einer Qualitätsablehnung prüft er
 eine andere Quelle. Eine neue Lieferung aktualisiert die bisherige
 Telegram-Tagesmeldung. Sonst bleibt der Wochenlauf stumm.
 
+### Plexamp-Playlist „Meine täglichen Musiktipps“ (15.3)
+
+Der reguläre Ingest auf dem Pi prüft nach dem Bibliotheksabgleich die
+abgeschlossenen Tagesausgaben. Voraussetzungen sind `tips-enabled`, die
+Plex-Konfiguration mit aktivierten Playlists und der laufende Ingest-Timer.
+Die Liste enthält alle bisherigen Ausgaben, neueste zuerst, innerhalb
+einer Ausgabe in Tipp- und Albumreihenfolge. Jede Aufnahme erscheint
+einmal. Bereits vorhandene Musik zählt ebenso wie neue Importe.
+
+Die Zuordnung nutzt eine beets-Kopie und die bestätigten Titellisten.
+Erst eine lesbare Bibliotheksdatei mit dem gleichen Dateipfad in Plex
+kommt in die M3U. Der nächste Ingest prüft ausstehende Pfade nach dem
+Plex-Scan erneut. Ohne passende Titel bleibt die letzte Playlist erhalten.
+Der Abgleich startet keine Downloads und keine zusätzlichen Scans.
+
+Im konfigurierten Playlist-Ordner (Standard `/mnt/music/_playlists`)
+bleibt der Dateiname `Meine täglichen Musiktipps.m3u` gleich. Nach
+einem Upload prüft der Pi die Reihenfolge und die einzelnen Plex-Pfade.
+Eine gleichnamige fremde Liste oder M3U wird nicht überschrieben.
+`~/.local/state/musik/tips-plex.json` speichert die Zuordnungen und
+den verwalteten M3U-Pfad. Meldungen stehen im Journal von `musik-ingest`.
+
 ## Phase 7 — Betrieb & Wartung
 
 | Aufgabe | Befehl |

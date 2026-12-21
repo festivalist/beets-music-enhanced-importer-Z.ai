@@ -30,6 +30,7 @@ import os
 import sys
 import time
 import xml.etree.ElementTree as ET
+from urllib.parse import unquote
 
 import requests
 
@@ -535,7 +536,7 @@ def ensure_plexignore() -> list[str]:
 # playlist upload (m3u -> server-side playlist, shows up in Plexamp)
 # --------------------------------------------------------------------------
 
-def _find_uploaded_playlist(cfg: dict, m3u_path: str) -> dict | None:
+def _find_uploaded_playlist(cfg: dict, m3u_path: str, *, unique_title=None) -> dict | None:
     """The playlist PMS created from our m3u. Imported playlists carry the
     source file path in their guid (same trick python-plexapi uses); slash
     style may differ between PMS platforms, so both sides are normalized."""
@@ -546,16 +547,39 @@ def _find_uploaded_playlist(cfg: dict, m3u_path: str) -> dict | None:
         timeout=TIMEOUT,
     )
     r.raise_for_status()
-    suffix = os.path.abspath(m3u_path).replace("\\", "/").lower()
+    suffix = os.path.normcase(os.path.abspath(m3u_path)).replace("\\", "/")
+    found = None
     for pl in ET.fromstring(r.text).iter("Playlist"):
-        guid = (pl.get("guid") or "").replace("\\", "/").lower()
-        if guid.endswith(suffix):
-            return {
+        guid = os.path.normcase(pl.get("guid") or "").replace("\\", "/")
+        if guid.endswith(suffix) or unquote(guid).endswith(suffix):
+            if found and unique_title:
+                raise ValueError("multiple playlists for one M3U")
+            found = {
                 "id": pl.get("ratingKey", ""),
                 "title": pl.get("title", ""),
                 "leaf_count": int(pl.get("leafCount", "0") or 0),
             }
-    return None
+            if not unique_title:
+                return found
+        elif unique_title and (pl.get("title") or "").casefold() == unique_title.casefold():
+            raise ValueError("playlist title belongs to a different source")
+    return found
+
+
+def _playlist_parts(cfg: dict, playlist_id: str) -> list[set[str]]:
+    """Keep track boundaries and order, including tracks with multiple parts."""
+    r = requests.get(f"{cfg['url']}/playlists/{playlist_id}/items",
+                     headers=_headers(cfg), timeout=TIMEOUT)
+    r.raise_for_status()
+    return [{p.get("file") for p in t.iter("Part") if p.get("file")}
+            for t in ET.fromstring(r.text).iter("Track")]
+
+
+def _indexed_path(cfg: dict, section: str, path: str) -> bool:
+    r = requests.get(f"{cfg['url']}/library/sections/{section}/all",
+                     params={"type": 10, "file=": path}, headers=_headers(cfg), timeout=TIMEOUT)
+    r.raise_for_status()
+    return any(part.get("file") == path for part in ET.fromstring(r.text).iter("Part"))
 
 
 def _rename_playlist(cfg: dict, playlist_id: str, title: str) -> bool:

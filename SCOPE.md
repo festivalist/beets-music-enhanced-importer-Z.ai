@@ -4,6 +4,12 @@
 
 ## 1. Purpose
 
+*Scope change 2026-12-21 (15.3). The Pi ingest maintains one cumulative
+Plexamp playlist for completed daily issues. Include confirmed recordings
+from the existing library and later imports, newest issue first. Verify
+Plex file paths and order, retry missing matches on later ingests and keep
+the acquisition queue independent of playlist delivery.*
+
 *Scope change 2026-12-21 (15.7). At 01:00 Monday in Europe/Berlin,
 recheck only missing recordings from the previous calendar week through
 the existing Pi worker. Keep one persistent attempt per recording per
