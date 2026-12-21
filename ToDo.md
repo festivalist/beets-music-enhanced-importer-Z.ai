@@ -2664,7 +2664,7 @@ eines Kerns. Bei echten Imports blieb der Walk (11:45–11:48: 5 Trigger
   „Meine täglichen Musiktipps“ aus bestätigten Bibliothekstreffern aufbauen.
   Akzeptanz: Ein erneuter Lauf erzeugt weder eine zweite Playlist noch
   doppelte Titel. Offene Tipps bleiben für spätere Läufe vorgemerkt.
-- [ ] **15.4 [ready-for-agent] P1 — Veröffentlichungen von Labelseiten zuordnen.**
+- [x] **15.4 P1 — Veröffentlichungen von Labelseiten zuordnen.**
   Am 21.12. hatten zwei Bandcamp-Veröffentlichungen mit vier bzw. elf
   Titeln im Überblick keinen Typ. Bei den anderen zwei EPs wich die
   Schreibweise durch Katalognummer, Interpret und Remix-Credits ab.
@@ -2673,12 +2673,20 @@ eines Kerns. Bei echten Imports blieb der Walk (11:45–11:48: 5 Trigger
   Mixe und fremde Künstler ausschließen, offene Tipps gezielt nachprüfen.
   **Trockenlauf 21.12.2026** auf dem Pi mit beets-Kopie und echten
   Bandcamp-Daten. Zwei Veröffentlichungen ohne Typ mit 4 und 11 Titeln,
-  Label-EP mit 3 und Remix-EP mit 4 Titeln aufgelöst. Alle 22 fehlen.
+  Label-EP mit 3 und Remix-EP mit 4 Titeln aufgelöst.
   Die drei Singles und das Album vom Vortag sind mit 10/10 Aufnahmen
   im Bestand erkannt, einschließlich Katalogzusatz im importierten Titel.
   Tests für falsche Credits, unvollständige Listen, VA, abweichende
   Spielzeit und andere Mixe. Spotify und YouTube als Playlist-Eingaben
   bleiben außerhalb der geänderten Bandcamp-Auflösung.
+  **Live-Test 21.12.2026** mit Snapshot vor dem Lauf. Zunächst drei
+  SoundCloud-Angebote mit 160 statt mindestens 192 kbit/s abgelehnt.
+  Keine neue Datei übernommen. Umah ist mit 3/3 lesbaren MP3s bei
+  320 kbit/s bereits vorhanden. Der korrigierte Abgleich erkennt die
+  kürzeren Tags ohne „EP“ und „(Original Mix)“ über Position, Titelzahl
+  und Laufzeit. 19 Titel offen, darunter Suchen mit Quellenausfall.
+  Zweifache Übergabe auf Kopie ohne neuen Auftrag. 48/48 Smokes.
+  Bibliotheksprüfung auf Kopie mit 46.663 Dateien und null fehlenden Pfaden.
 - [ ] **15.5 [ready-for-agent] P1 — Gelieferte Opus-Bitrate prüfen.**
   Am 20.12. meldete MG bei einem Track nur OPUS, MediaFile maß 118 kbit/s
   trotz 192 kbit/s Mindestwert. Ergänzend zu 10.3 die tatsächliche Zieldatei

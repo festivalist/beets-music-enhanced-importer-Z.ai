@@ -61,6 +61,16 @@ item.length = 153
 assert not tracks.owned(lib, track)
 item.length, item.title = 123, "Focus (Club Mix) [DZ1124]"
 assert not tracks.owned(lib, track)
+item.title, item.album, item.track, item.tracktotal = "Focus", "Focus", 3, 3
+assert tracks.owned(lib, track)
+assert not tracks.matches(track, dict(pick, artist="Umah", title="Focus"))
+for field, value in [("length", 125), ("track", 2), ("tracktotal", 5),
+                     ("album", "Other"), ("artist", "Other"), ("title", "Focus Remix")]:
+    old = getattr(item, field)
+    setattr(item, field, value)
+    assert not tracks.owned(lib, track)
+    setattr(item, field, old)
+assert not tracks.owned(lib, tracks.Track("Umah", "Focus (X Remix)", 123, "Focus EP", 3, 3))
 
 remix = dict(artist="Artist, X, Y, Z",
              current=dict(title="ABC01 / Artist - Record EP Incl / X & Y and Z Remixes", type="album"),

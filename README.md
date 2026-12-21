@@ -421,6 +421,9 @@ Keep `kind=unknown` when the overview omits the format. The Pi checks the
 linked Bandcamp release and can resolve a numbered album or EP even when
 the label adds a catalogue number or remix credits. The original tip stays
 unchanged. Unverified recordings remain pending.
+For existing library tracks, short store tags without “EP” or “(Original
+Mix)” also qualify if artist, release, track position, track count and
+duration agree. Download candidates still need the specified mix.
 
 For Pi delivery see [PI-SETUP.md](PI-SETUP.md#musiktipps).
 From the project directory, set up PuTTY once in an interactive Windows shell.

@@ -216,18 +216,33 @@ def candidate(track, *, exclude_source=None, genre=""):
     return "", None
 
 
+def _edition_match(it, track, title):
+    """Some stores omit 'EP' and '(Original Mix)' in library tags only."""
+    return (track.total > 1 and track.seconds > 0
+            and norm(it.artist or "") == norm(track.artist)
+            and norm(it.title or "") in (norm(title), norm(track.title))
+            and norm(re.sub(r"\s+EP$", "", it.album or "", flags=re.I))
+            == norm(re.sub(r"\s+EP$", "", track.album, flags=re.I))
+            and (it.track, it.tracktotal) == (track.number, track.total)
+            and math.isclose(it.length, track.seconds, abs_tol=1, rel_tol=0))
+
+
 def owned(lib, track):
     from beets.dbcore.query import SubstringQuery
-    word = max(re.findall(r"\w+", primary(track.title)), key=len)
+    title = re.sub(r"\s+\(Original Mix\)$", "", track.title, flags=re.I)
+    words = re.findall(r"\w+", primary(title))
+    if not words:
+        return False
+    word = max(words, key=len)
     for it in lib.items(SubstringQuery("title", word)):
         same_tags = (norm(primary(it.artist or "")) == norm(primary(track.artist))
                      and norm(primary(it.title or "")) == norm(primary(track.title)))
         # A label's catalogue number may survive MG tagging and import.
-        if not same_tags and not (track.seconds and matches(track, {
+        same_recording = same_tags or (track.seconds and matches(track, {
                 "artist": it.artist or "", "title": it.title or "",
-                "duration_secs": it.length})):
-            continue
-        if track.album and norm(it.album or "") != norm(track.album):
+                "duration_secs": it.length}))
+        same_album = not track.album or norm(it.album or "") == norm(track.album)
+        if not (same_recording and same_album) and not _edition_match(it, track, title):
             continue
         if not os.path.isfile(it.path):
             raise OSError("missing beets path")

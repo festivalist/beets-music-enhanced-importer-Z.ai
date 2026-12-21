@@ -776,6 +776,9 @@ Eine Remix-EP mit abgekürzten Titeln braucht genau ein passendes Original
 und durchgehend bestätigte Remix-Credits. Jeder Mix wird einzeln mit
 seinem Namen und maximal drei Sekunden Laufzeitabweichung gesucht.
 Die Übergabe aus Windows und die Schlüssel der Tagesausgabe bleiben gleich.
+Nur beim Bestandscheck dürfen „EP“ beim Album und „(Original Mix)“ beim
+Titel fehlen. Interpret, Titel, Album, Position und Titelzahl müssen
+übereinstimmen, die Laufzeit darf höchstens eine Sekunde abweichen.
 Bei anderen Alben und EPs ist eine eindeutige offizielle MusicBrainz-Ausgabe
 erforderlich. Unsichere Treffer bleiben vorgemerkt. Die Tabellen
 `tip_downloads` und `tip_days` der separaten Datenbank halten Aufträge,
