@@ -2616,7 +2616,7 @@ eines Kerns. Bei echten Imports blieb der Walk (11:45–11:48: 5 Trigger
   neue Tipps an. SQLite-Abgleich vor und nach der dritten Übertragung
   bestätigt vier unveränderte Datensätze, jeden genau einmal. Die lokale
   Warteschlange ist leer.
-- [ ] **15.2 [ready-for-agent] P2 — Beschaffung und Telegram nach 15.1.**
+- [x] **15.2 P2 — Beschaffung und Telegram nach 15.1.**
   Eindeutige, fehlende Tracks und Releases über die bestehende Bot-Queue
   an MusicGrabber geben. Nur unter `_incoming/` bereitstellen. Unklare
   Tipps nur vormerken. Akzeptanz: Telegram-Ausfall blockiert keinen Auftrag,
@@ -2635,10 +2635,41 @@ eines Kerns. Bei echten Imports blieb der Walk (11:45–11:48: 5 Trigger
   einmal eine andere geprüfte Quelle versuchen. Mindestqualität beibehalten.
   Von MG ergänzte Katalognummern auch bei der Nachprüfung nur mit passender
   Aufnahme und Laufzeit akzeptieren.
+  **Abnahme 21.12.2026** auf dem Pi mit Branch `codex/15-2-musiktipps`.
+  Snapshot vor dem Test, ungeplanter Neustart um 20 Uhr am 20.12.,
+  drei bestätigte Abbrüche nachgeholt. Nach Korrektur des Titelabgleichs
+  die Tagesprüfung für die Qualitätsablehnung einmal erneut freigegeben.
+  Ergebnis für 20.12. vier Tipps, zehn unterschiedliche MG-Lieferungen
+  (drei Einzelstücke und ein Album mit sieben Titeln), zehn lesbare
+  beets-Treffer nach dem Timer-Import mit eigenen Tags. Erneute Übergabe
+  ohne Nachbestellung. Telegram bestätigte die aktualisierte Tagesmeldung.
+  46/46 Smokes unter Windows, einschließlich Antwortverlust und Telegram-
+  Timeout. `report --verify` auf DB-Kopie am 21.12. mit 46.663 Einträgen
+  und null fehlenden Pfaden. Der alte Importpfad meldete 3.910 Aufrufe
+  von `item.move` im Bestand. Die Begrenzung aus 4.7 fehlt im Pi-Stand.
+  **21.12., 08:26 MEZ** vier weitere Tipps automatisch übernommen, null
+  Dubletten. Telegram bestätigt, vier Vormerkungen, kein Download (15.4).
 - [ ] **15.3 [needs-triage] P3 — Plexamp-Playlist nach 15.1 und 15.2.**
   „Meine täglichen Musiktipps“ aus bestätigten Bibliothekstreffern aufbauen.
   Akzeptanz: Ein erneuter Lauf erzeugt weder eine zweite Playlist noch
   doppelte Titel. Offene Tipps bleiben für spätere Läufe vorgemerkt.
+- [ ] **15.4 [ready-for-agent] P1 — Veröffentlichungen von Labelseiten zuordnen.**
+  Am 21.12. hatten zwei Bandcamp-Veröffentlichungen mit vier bzw. elf
+  Titeln im Überblick keinen Typ. Bei den anderen zwei EPs wich die
+  Schreibweise durch Katalognummer, Interpret und Remix-Credits ab.
+  Erkennung über bestätigte Tracklisten und eindeutige Künstler-/Titel-
+  Zuordnung erweitern. Gegen die vier Fälle vom 21.12. prüfen, alternative
+  Mixe und fremde Künstler ausschließen, offene Tipps gezielt nachprüfen.
+- [ ] **15.5 [ready-for-agent] P1 — Gelieferte Opus-Bitrate prüfen.**
+  Am 20.12. meldete MG bei einem Track nur OPUS, MediaFile maß 118 kbit/s
+  trotz 192 kbit/s Mindestwert. Ergänzend zu 10.3 die tatsächliche Zieldatei
+  auch ohne Qualitätsangabe prüfen, Abweichungen im Tagesbericht zeigen und
+  für ein Upgrade vormerken. Keine automatische Löschung.
+- [ ] **15.6 [needs-triage] P2 — Telegram beim Kaltstart entkoppeln.**
+  Ein Sendeausfall blockiert laufende Aufträge nicht. Nach dem Pi-Neustart
+  verhinderte jedoch ein Telegram-Timeout bis zum nächsten systemd-Start
+  die Initialisierung des Bots. Auch bei längerem Ausfall muss die
+  Beschaffung starten und die Meldung später zugestellt werden.
 
 ## Beim Nutzer anfragen (bei nächster Gelegenheit)
 
