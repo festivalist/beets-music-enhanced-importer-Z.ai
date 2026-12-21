@@ -2670,6 +2670,16 @@ eines Kerns. Bei echten Imports blieb der Walk (11:45–11:48: 5 Trigger
   verhinderte jedoch ein Telegram-Timeout bis zum nächsten systemd-Start
   die Initialisierung des Bots. Auch bei längerem Ausfall muss die
   Beschaffung starten und die Meldung später zugestellt werden.
+- [ ] **15.7 [ready-for-agent] P2 — Offene Musiktipps der Vorwoche nachprüfen.**
+  Am Montag um 01:00 Uhr (Europe/Berlin, Nacht von Sonntag auf Montag)
+  einmal die Ausgaben der gerade beendeten Kalenderwoche von Montag bis
+  Sonntag prüfen. Nur noch nicht beschaffte Empfehlungen berücksichtigen,
+  bei teilweise vorhandenen Releases nur fehlende Aufnahmen. Vor jeder
+  Bestellung beets, bestätigte Lieferungen und laufende Aufträge abgleichen.
+  Akzeptanz: Bereits beschaffte Musik wird weder gesucht noch erneut
+  bestellt. Keine ungeklärten Aufträge doppelt auslösen. Neustart oder
+  erneuter Aufruf erzeugt keinen zweiten Wochenlauf. Eine Woche ohne
+  offene Tipps löst keine Suche und keine Nachricht aus.
 
 ## Beim Nutzer anfragen (bei nächster Gelegenheit)
 
