@@ -104,20 +104,20 @@ def smoke(root):
         assert worker.next_job(db, day) is None
         bot = SimpleNamespace(send_message=AsyncMock(side_effect=TimeoutError))
         try:
-            asyncio.run(worker.notify(db, bot, [1]))
+            asyncio.run(worker.notify(bot, [1]))
         except TimeoutError:
             pass
         assert worker.next_job(db, day) is None
         bot.send_message = AsyncMock(return_value=SimpleNamespace(message_id=7))
         for recipients in ([], [-1], [1, 2], [1], [1]):
-            asyncio.run(worker.notify(db, bot, recipients))
+            asyncio.run(worker.notify(bot, recipients))
         assert bot.send_message.await_count == 1
         assert db.execute("SELECT message_id FROM tip_days").fetchone() == (7,)
         with db:
             db.execute("UPDATE tip_rechecks SET edit=1 WHERE day=?", (day,))
         bot.edit_message_text = AsyncMock()
         for _ in range(2):
-            asyncio.run(worker.notify(db, bot, [1]))
+            asyncio.run(worker.notify(bot, [1]))
         assert bot.send_message.await_count == bot.edit_message_text.await_count == 1
         assert bot.edit_message_text.call_args.kwargs["message_id"] == 7
 
@@ -149,14 +149,77 @@ def retry_timeout(root):
             assert worker.next_job(db, day) == job
             worker.execute(job)
             assert update.call_args.kwargs["status"] == "done"
-            asyncio.run(worker.notify(db, bot, [1]))
+            asyncio.run(worker.notify(bot, [1]))
             assert bot.send_message.await_count == attempt
         assert worker.next_job(db, day) is None
         worker.execute(job)
         assert download.call_count == 1
 
 
+async def locked_commit(root):
+    path = root / "copy.db"
+    enabled = root / "enabled"
+    enabled.write_text(day)
+    queue = asyncio.Queue()
+    app = SimpleNamespace(bot_data={"queue": queue}, bot=None)
+    with closing(tips.open_db(root / "source.db")) as source, closing(tips.open_db(path)) as copy:
+        for _ in range(2):
+            tips.record(source, issue, "pi")
+        source.backup(copy)
+
+    loop = asyncio.get_running_loop()
+    committing = asyncio.Event()
+    connect = worker.connect
+    waits = []
+
+    def trace(sql):
+        if sql == "COMMIT":
+            loop.call_soon_threadsafe(committing.set)
+
+    def observed():
+        conn = connect()
+        if not waits:
+            conn.execute("PRAGMA busy_timeout=100")
+        else:
+            conn.set_trace_callback(trace)
+        return conn
+
+    async def delay(seconds):
+        waits.append(seconds)
+        if len(waits) == 1:
+            assert queue.empty() and not worker.jobs.load_jobs()
+        if len(waits) >= 3:
+            raise asyncio.CancelledError
+
+    with patch.object(tips, "REMOTE", path), patch.object(worker, "ENABLED", enabled), \
+            patch.object(worker.jobs, "state_dir", return_value=str(root)), \
+            closing(connect()) as reader, patch.object(worker, "connect", observed), \
+            patch.object(worker, "asyncio", SimpleNamespace(to_thread=asyncio.to_thread, sleep=delay)):
+        with reader:
+            reader.execute("INSERT INTO tip_days(day,summary) VALUES(?, 'old')", (day,))
+            reader.execute("INSERT INTO tip_downloads VALUES(?,0,1,'Song','queued','mg',NULL)", (day,))
+        reader.execute("BEGIN")
+        reader.execute("SELECT * FROM tip_days").fetchall()
+        task = asyncio.create_task(worker.watch(app, lambda: []))
+        try:
+            await asyncio.wait_for(committing.wait(), 3)
+            # The event loop handles another callback while the retry waits at COMMIT.
+            await asyncio.sleep(0)
+            assert waits == [5] and queue.empty() and not task.done()
+            reader.rollback()
+            await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), 3)
+            assert waits == [5, 60, 60]
+            assert queue.qsize() == 1
+            job = queue.get_nowait()
+            assert job["tip_day"] == day and worker.jobs.load_jobs() == [job]
+        finally:
+            reader.rollback()
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+
 with tempfile.TemporaryDirectory() as folder:
+    asyncio.run(locked_commit(Path(folder)))
     smoke(Path(folder))
     retry_timeout(Path(folder))
 print("tip jobs ok")

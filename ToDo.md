@@ -2706,11 +2706,17 @@ eines Kerns. Bei echten Imports blieb der Walk (11:45–11:48: 5 Trigger
   trotz 192 kbit/s Mindestwert. Ergänzend zu 10.3 die tatsächliche Zieldatei
   auch ohne Qualitätsangabe prüfen, Abweichungen im Tagesbericht zeigen und
   für ein Upgrade vormerken. Keine automatische Löschung.
-- [ ] **15.6 [needs-triage] P2 — Telegram beim Kaltstart entkoppeln.**
+- [x] **15.6 P2 — Telegram beim Kaltstart entkoppeln.**
   Ein Sendeausfall blockiert laufende Aufträge nicht. Nach dem Pi-Neustart
   verhinderte jedoch ein Telegram-Timeout bis zum nächsten systemd-Start
   die Initialisierung des Bots. Auch bei längerem Ausfall muss die
   Beschaffung starten und die Meldung später zugestellt werden.
+  **21.12.2026** Lokale Dienste starten vor der ersten Telegram-Anfrage.
+  Im isolierten Kaltstarttest mit zwei simulierten Timeouts liefen ein
+  wiederhergestellter Auftrag und ein neuer Musiktipp vor der Verbindung.
+  Danach wurde der gespeicherte Bericht einmal versandt und quittiert.
+  Bot-, Musiktipp- und Cookie-Smokes grün. Die Änderung betrifft den
+  Dienststart, die Verarbeitung der Musikformate bleibt unverändert.
 - [x] **15.7 P2 — Offene Musiktipps der Vorwoche nachprüfen.**
   Am Montag um 01:00 Uhr (Europe/Berlin, Nacht von Sonntag auf Montag)
   einmal die Ausgaben der gerade beendeten Kalenderwoche von Montag bis
@@ -2749,6 +2755,14 @@ eines Kerns. Bei echten Imports blieb der Walk (11:45–11:48: 5 Trigger
   Zwei bzw. drei bestätigte Titel. Keine Überschneidung, keine gemischte
   Restliste, beim zweiten Lauf keine Änderung oder neue Bestellung.
   Empfänger und Windows-Übergabe übernehmen optionale Hörtipps.
+
+- [x] **15.8 P2 — SQLite-Sperre beim Musiktipp-Abruf.**
+  21.12.2026, 10:30:31 MEZ: Commit in `tip_jobs.next_job` gesperrt.
+  Auf einer Testkopie mit parallelem Leser reproduziert. Der Bot wartet
+  außerhalb des Eventloops und wiederholt den Abruf nach SQLITE_BUSY.
+  `smoke_tip_jobs.py` prüft Timeout, laufenden Eventloop und nach Freigabe
+  genau einen Auftrag in Jobspeicher und Queue auch beim nächsten Abruf.
+  Alle vier Musiktipp-Smokes unter Windows grün.
 
 ## Beim Nutzer anfragen (bei nächster Gelegenheit)
 

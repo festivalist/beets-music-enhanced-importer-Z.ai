@@ -95,7 +95,7 @@ def partial(db, first):
             assert fresh.execute("SELECT sum(done) FROM tip_week_days").fetchone() == (2,)
             assert worker.next_job(fresh, START) is None
             for _ in range(2):
-                asyncio.run(worker.notify(fresh, bot, [1]))
+                asyncio.run(worker.notify(bot, [1]))
         assert [c.args[0].title for c in search.call_args_list] == ["Missing", "Absent"]
         assert download.call_count == 1
         assert bot.send_message.await_count == 0 and bot.edit_message_text.await_count == 1
@@ -117,7 +117,7 @@ def silent(db):
         worker.execute(job)
         assert worker.jobs.get_job(job["id"])["status"] == "done"
         assert not weekly.schedule(db, START, DUE)
-        asyncio.run(worker.notify(db, bot, [1]))
+        asyncio.run(worker.notify(bot, [1]))
         assert not bot.send_message.called and not bot.edit_message_text.called
 
 

@@ -1046,7 +1046,8 @@ async def _cookie_watch(app) -> None:
         await asyncio.sleep(cookies_mod.CHECK_INTERVAL)
 
 
-async def _post_init(app) -> None:
+async def _start_local(app) -> list[asyncio.Task]:
+    """Start once, before Telegram's first getMe and any bootstrap retries."""
     queue: asyncio.Queue = asyncio.Queue()
     app.bot_data["queue"] = queue
     # Story 11.6: the queue is memory-only — repair the store BEFORE the
@@ -1064,9 +1065,7 @@ async def _post_init(app) -> None:
     if healed:
         print(f"bot: reconciled zombie batch(es) running -> ingest-pending: "
               f"{', '.join(healed)}")
-    app.create_task(_worker(app))
-    from . import tip_jobs
-    app.create_task(tip_jobs.watch(app, _allowlist))
+    app.bot_data["interrupted"] = killed
     http_cfg = musik_config().get("bot_http") or {}
     if http_cfg.get("enabled", True):
         from . import bot_http
@@ -1076,13 +1075,25 @@ async def _post_init(app) -> None:
                        host=http_cfg.get("host", ""),
                        port=int(http_cfg.get("port",
                                              bot_http.DEFAULT_PORT)))
-    me = await app.bot.get_me()
-    print(f"bot: listening as @{me.username} (long polling, Ctrl+C to stop)")
-    app.create_task(_cookie_watch(app))
+    from . import tip_jobs
+
+    def recipients():
+        return _allowlist() if app.bot_data.get("telegram_ready") else []
+
+    print("bot: lokale Warteschlange bereit, verbinde mit Telegram …", flush=True)
+    return [asyncio.create_task(_worker(app)),
+            asyncio.create_task(tip_jobs.watch(app, recipients)),
+            asyncio.create_task(_cookie_watch(app))]
+
+
+async def _post_init(app) -> None:
+    # initialize() already fetched the bot identity. A second getMe here
+    # would sit outside the transport's bootstrap retry loop.
+    app.bot_data["telegram_ready"] = True
+    print(f"bot: listening as @{app.bot.username} (long polling, Ctrl+C to stop)")
+    killed = app.bot_data.pop("interrupted")
     if killed:
-        texts = [j.get("text", "") for j in killed if j.get("chat_id")]
-        print(f"bot: restart killed {len(killed)} job(s) "
-              f"(re-enqueued {len(requeued)} queued)")
+        print(f"bot: restart killed {len(killed)} job(s)")
         by_chat: dict[int, list[str]] = {}
         for job in killed:
             chat = job.get("chat_id")
@@ -1416,6 +1427,25 @@ async def _on_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 # entry point
 # --------------------------------------------------------------------------
 
+def _serve(app) -> None:
+    # PTB drives this same loop during initialize and webhook removal.
+    # Keep local tasks independent of Application.start()/stop().
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    try:
+        tasks = loop.run_until_complete(_start_local(app))
+        try:
+            app.run_polling(allowed_updates=Update.ALL_TYPES,
+                            bootstrap_retries=-1, close_loop=False)
+        finally:
+            for task in tasks:
+                task.cancel()
+            loop.run_until_complete(asyncio.gather(*tasks, return_exceptions=True))
+    finally:
+        asyncio.set_event_loop(None)
+        loop.close()
+
+
 def cmd_bot() -> int:
     bootstrap()
     # Story 5.9: capture BEFORE the polling loop starts — a pull during
@@ -1451,6 +1481,5 @@ def cmd_bot() -> int:
     app.add_handler(CallbackQueryHandler(_on_album_callback, pattern=r"^album:"))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, _on_message))
 
-    print("bot: starte long polling …")
-    app.run_polling(allowed_updates=Update.ALL_TYPES)
+    _serve(app)
     return 0

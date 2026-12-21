@@ -797,6 +797,18 @@ Tagesmeldung geht nur bei genau einem privaten Eintrag in `bot_allowlist`
 an diesen Chat. Ausstehende Meldungen werden unabhängig vom Download
 erneut versucht. „Geladen“ bestätigt eine lesbare Datei im Staging.
 
+Bei einem Telegram-Timeout nach dem Boot starten Warteschlange, HTTP-Monitor
+und Musiktipps trotzdem. Der Bot versucht die Verbindung weiter, ohne dass
+systemd ihn neu starten muss. Sobald Telegram erreichbar ist, versendet er
+offene Tagesmeldungen aus der SQLite-Datenbank beim nächsten Prüflauf.
+Ein gültiger Bot-Token ist weiterhin erforderlich.
+
+Der Bot prüft die Musiktipps einmal pro Minute. Fehlen keine Einträge
+für die Nachprüfung, entfällt der Schreibzugriff dafür. Bei einer
+SQLite-Sperre wartet der Abruf bis zu zehn Sekunden im Hintergrund.
+Bleibt die Sperre bestehen (`SQLITE_BUSY`), versucht der Bot den Abruf
+nach fünf Sekunden erneut. Andere Bot-Anfragen laufen währenddessen weiter.
+
 ### Wochenprüfung offener Musiktipps (15.7)
 
 Mit aktivem `tips-enabled` startet der Bot montags um 01:00 Uhr
