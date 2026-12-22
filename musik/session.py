@@ -1007,6 +1007,11 @@ class MusikSession(ImportSession):
         return Action.SKIP
 
     def choose_item(self, task):
+        from . import yt_playlist as yt
+
+        source = yt.staged(task.item.path)
+        if source:
+            return self._choose_youtube(task, source)
         action, record = self.decider.decide_item(task)
         record["paths"] = [os.fsdecode(p) for p in task.paths]
         self.results.append(record)
@@ -1052,6 +1057,37 @@ class MusikSession(ImportSession):
             }]
             return match
         return Action.SKIP
+
+    def _choose_youtube(self, task, source):
+        """Do not let a catalogue result silently change the recording."""
+        from beets.dbcore.query import MatchQuery
+        from . import yt_playlist as yt
+
+        path = os.fsdecode(task.item.path)
+        if yt.evidence(source, path) != 2 or not yt.credits(
+                source, task.item.artist, task.item.title, task.item.album):
+            raise ValueError("YouTube-Aufnahme stimmt nicht mit der Quelle überein")
+        # A different version is never a loser, regardless of bitrate.
+        for it in self.lib.items(MatchQuery("title", source["title"])):
+            held = os.fsdecode(it.path)
+            if (yt.credits(source, it.artist, it.title, it.album)
+                    and yt.evidence(source, held) == 2
+                    and not quality.better([path], [held])):
+                self.duplicate_losers.append(path)
+                self.results.append({"status": "duplicate", "paths": [path],
+                                     "reason": "YouTube-Aufnahme schon vorhanden"})
+                return Action.SKIP
+        action, record = self.decider.decide_item(task)
+        if action == "apply":
+            match = self._match_for(task, record)
+            info = getattr(match, "info", None)
+            if (info and yt.credits(source, info.artist, info.title, getattr(info, "album", ""))
+                    and yt.close_length(source, getattr(info, "length", None))):
+                self.results.append(dict(record, paths=[path]))
+                return match
+        self.results.append({"status": "asis", "paths": [path],
+                             "reason": "Geprüfte YouTube-Quellaufnahme"})
+        return Action.ASIS
 
     def _singleton_dupe(self, task, match) -> bool:
         """True when the track about to import duplicates a held item:
@@ -1119,6 +1155,18 @@ class MusikSession(ImportSession):
         ]
         old_files: list[str] = []
         old_models = []
+        from . import yt_playlist as yt
+
+        source = yt.staged(new_files[0]) if len(new_files) == 1 else None
+        if source:
+            # Only the verified same recording may be replaced. Album
+            # tracks and other versions remain in their original context.
+            found_duplicates = [
+                it for it in found_duplicates if not getattr(it, "album_id", None)
+                and yt.credits(source, it.artist, it.title, it.album)
+                and yt.evidence(source, os.fsdecode(it.path)) == 2]
+            if not found_duplicates:
+                return DuplicateAction.KEEP
         # found_duplicates are Albums for album imports but plain Items for
         # singletons — an Item also has a Model.items() (dict view, yields
         # tuples), so decide on the type, not on the attribute.

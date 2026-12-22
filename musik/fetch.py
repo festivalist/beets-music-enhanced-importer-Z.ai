@@ -1,8 +1,7 @@
 """Remote-download toolchain (`musik fetch`).
 
-Bridges Spotify links to spotDL and YouTube/YT-Music links (or free-text
-searches) to SomeDL, both driven as pinned CLI subprocesses (see
-requirements.txt — spotDL's Python API is unstable, SomeDL documents none).
+Bridges Spotify links to spotDL, YouTube playlists to the ID-based
+yt-dlp worker and other YouTube requests or text searches to SomeDL.
 Downloads land in a staging folder under the library root and are then run
 through the normal scan/import pipeline.
 
@@ -199,7 +198,7 @@ def _kind_of(url: str) -> str | None:
 class FetchJob:
     job_id: str
     kind: str        # spotify | youtube | search
-    tool: str        # spotdl | somedl
+    tool: str        # spotdl | somedl | yt_playlist
     query: str       # original link / text
     job_dir: str
     log_path: str
@@ -324,6 +323,9 @@ def _tool_argv(job: FetchJob, errors_file: str, threads: int | None = None,
         if cookies:
             argv += ["--cookie-file", cookies]
         return argv
+    if job.tool == "yt_playlist":
+        return [sys.executable, "-u", "-m", "musik.yt_playlist",
+                os.path.abspath(job.job_dir), cookies or "", str(sleep or 0)]
     # youtube link or free-text search -> SomeDL (flat default template)
     argv = [
         *somedl_cmd(), job.query,
@@ -430,7 +432,8 @@ def _run_logged(argv: list[str], log_path: str, job: FetchJob,
         proc = subprocess.Popen(
             argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             text=True, encoding="utf-8", errors="replace", env=env,
-            cwd=os.path.dirname(log_path),
+            cwd=(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+                 if job.tool == "yt_playlist" else os.path.dirname(log_path)),
             start_new_session=(os.name != "nt"),  # own group -> killpg-able
         )
         reader = threading.Thread(
@@ -475,7 +478,7 @@ def _collect(job: FetchJob, errors_file: str) -> None:
             ))
     # SomeDL has no error file; its end-of-run summary carries the count
     # (last occurrence = most recent retry round).
-    if job.tool == "somedl" and os.path.isfile(job.log_path):
+    if job.tool in ("somedl", "yt_playlist") and os.path.isfile(job.log_path):
         with open(job.log_path, encoding="utf-8", errors="replace") as fh:
             text = fh.read()
         job.errors = [e for e in job.errors if "download(s) failed (details:" not in e]
@@ -537,12 +540,19 @@ def run_fetch(inputs: list[str], timeout_s: float | None = DOWNLOAD_TIMEOUT,
     os.makedirs(log_dir, exist_ok=True)
 
     jobs: list[FetchJob] = []
+    from .playlists import is_playlist_query
+    from .yt_playlist import MANIFEST
+
     for kind, query in pairs:
         tool = "spotdl" if kind == "spotify" else "somedl"
         if resume_dir is not None:
             job_dir = os.path.normpath(resume_dir)
         else:
             job_dir = _new_job_dir(kind, query)
+        if kind == "youtube" and is_playlist_query(query):
+            # Keep interrupted legacy jobs on their original file layout.
+            if not resume_dir or os.path.isfile(os.path.join(job_dir, MANIFEST)):
+                tool = "yt_playlist"
         write_context(job_dir, kind, query)
         job = FetchJob(
             job_id=os.path.basename(job_dir),
@@ -915,7 +925,8 @@ def _import_job(job: FetchJob) -> list[tuple[str, str]]:
         if not state_mod.path_under(k, root_key):
             continue
         outcomes.append((u.get("status", "?"), _imported_label(u)))
-        if u.get("status") in ("auto", "asis") and not u.get("singleton"):
+        if (u.get("status") in ("auto", "asis") and not u.get("singleton")
+                and not u.get("split_into_singletons")):
             # as-is units carry identity in `guessed`/`candidates` (chosen
             # is null); auto album units in file_results->chosen.
             c = (u.get("chosen")

@@ -415,12 +415,14 @@ musik-dev-prinzipien):**
       Windows mit Git Bash 54/54. Live-Abnahme nach Wiederholung und
       Versionskorrektur am 22.12.2026 auf dem Pi: Plex bestätigt 28/28
       und 50/50 Pfade in Reihenfolge, doctor ohne tote DB-Zeilen.
-- [ ] 2.19 [ready-for-agent] **P1 Aufnahme bei YouTube-Playlists erhalten**
-      SomeDL kann für ein Video eine andere Version finden und sogar einen
-      anderen Titel als bereits geladen auslassen. Auch beets kann die
-      Extended-Version als Duplikat verwerfen und ein Konzert zuordnen.
-      Quell-ID, Versionszusatz und Dauer vor Veröffentlichung prüfen.
-      Fehlzuordnungen automatisch mit der Originalquelle nachholen.
+- [x] 2.19 **P1 Aufnahme bei YouTube-Playlists erhalten**
+      22.12.2026. Neue Aufträge speichern die Video-IDs, laden direkt
+      über yt-dlp und prüfen Version und Dauer vor Import und Plex-Upload.
+      Pi-Test in separater Bibliothek mit drei Aufnahmen aus zwei Listen.
+      Eine absichtlich vertauschte Mau-P-Datei wurde neu geladen,
+      die Extended-Version blieb erhalten. Wiederholungsimport mit drei
+      Bestandstreffern, report --verify ohne fehlende Pfade. Kein
+      produktiver Playlist-Upload im Test. Regression in smoke_yt_recording.
 - [ ] 2.20 [ready-for-agent] **P2 Playlist nach Plex-Scan vervollständigen**
       Bei der Live-Abnahme endeten die Upload-Versuche mit 31/50 Pfaden.
       Nach dem Scan bestätigte ein weiterer Upload 50/50. Nur bei noch

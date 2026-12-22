@@ -18,4 +18,5 @@ somedl~=1.7.1    # YouTube/YT-Music links + free-text searches
 # "n challenge solving failed" -> "Requested format is not available".
 yt-dlp[default]>=2026.12.12
 yt-dlp-ejs>=0.9.0
+ytmusicapi>=1.12.1
 python-telegram-bot~=22.0  # own bot, long polling (no port forwarding)

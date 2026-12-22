@@ -12,7 +12,7 @@ Die Kette, die hier aufgebaut wird:
 
 ```
 Handy (unterwegs) ──Link──> Telegram-Bot (auf dem Pi)
-   ├─ spotDL (Spotify-Links) / SomeDL (YouTube-Links, Suchtext)
+   ├─ spotDL (Spotify) / yt-dlp (YouTube-Playlists) / SomeDL (übrige YouTube-Links, Suchtext)
    │    └─ Download als .m4a (mit Premium-Cookies: 256 kbps) → _incoming/
    └─ MusicGrabber (Phase 9 — zweite Beschaffungs-Engine: Suche, Watched
         Playlists/Artists, auch lossless) → _incoming/musicgrabber/
@@ -343,13 +343,17 @@ noch im Review parken, fehlen in der Playlist zunächst — ein späterer
 `/asis`-Import ergänzt sie und lädt die Playlist neu hoch. Manueller
 Retry: `.venv/bin/python musik.py plex --playlist "Name"` (oder `all`).
 
-**YouTube-Playlists:** SomeDL schreibt keine m3u — Name und Reihenfolge
-kommen aus YouTube Music, ersatzweise per yt-dlp (Cookies aus
-Phase 3 werden mitgenutzt, falls vorhanden). Gemischte
-`watch?v=…&list=…`-Links laden jetzt die komplette Playlist
-(`--get-playlist`). Scheitern beide Abfragen, gelten die Datei-Zeitstempel.
-Fehlende Downloads kann der Bot bei exakt gleichem Künstler und Titel
-aus beets ergänzen, auch wenn keine Datei geladen wurde. Downloadfehler
+**YouTube-Playlists** einschließlich `watch?v=…&list=…` speichern bei
+neuen Aufträgen Reihenfolge und Video-IDs in `_youtube.json`. Die Daten
+kommen aus YouTube Music, ersatzweise von yt-dlp. yt-dlp lädt die
+Aufnahmen direkt anhand der ID und nutzt die konfigurierten Cookies.
+Bei Wiederaufnahme werden falsche Dateien neu geladen. Vor Import und
+Plex-Upload prüft musik Quelle, Künstler, Titel mit Versionszusatz und
+Dauer (maximal drei Sekunden Abweichung). Nur bei fehlendem Download
+darf auch ein passender Bestandstitel ohne Quell-ID einspringen.
+Alte Aufträge ohne Manifest behalten beim Fortsetzen die SomeDL-Logik.
+Nach dem Update `.venv/bin/python -m pip install -r requirements.txt`
+ausführen und den Bot im Leerlauf neu starten. Downloadfehler
 bleiben in der Queue als Fehler sichtbar. Bei Signaturfehlern trotz Deno
 mit `.venv/bin/python -m pip install -U "yt-dlp[default]" yt-dlp-ejs`
 beide Pakete aktualisieren, mit `.venv/bin/python -m pip check` prüfen
@@ -1283,7 +1287,7 @@ mehrere Quellen inkl. Lossless, Qualitäts-Tiers, MusicBrainz-Dauerprüfung.
 Die Auswahl-Regel im Bot bevorzugt Ergebnisse, deren Artist/Channel die
 Artist-Tokens der Anfrage tragen (Rang 1 ist nicht immer das echte Lied —
 beobachtet: ein „Party Mix" über dem offiziellen Video). **Links**
-(Spotify/YouTube) bleiben bewusst auf der spotDL/SomeDL-Kette mit
+(Spotify/YouTube) verwenden die oben beschriebenen Downloadwege mit
 Plex-Playlists. Liefert MG nichts (keine Ergebnisse, Dauer-Mismatch,
 Container down), fällt der Bot automatisch auf die YouTube-Kette zurück
 und meldet den Grund. Nach MG-Erfolg importiert der Bot sofort selbst

@@ -338,6 +338,7 @@ def _finish_fetch(job, fetch_jobs, send):
         not fj.ok or fj.errors or not fj.files
         or (playlists_mod.is_playlist_query(fj.query) and not fj.playlists)
         or any(pl.get("upload_failed") or not pl.get("matched")
+               or any("video_id" in t and not t.get("dest") for t in pl.get("tracks", []))
                for pl in fj.playlists)
         for fj in fetch_jobs)
     status = "error" if failed else "done"

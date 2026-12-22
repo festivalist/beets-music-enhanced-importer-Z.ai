@@ -9,8 +9,8 @@ plain .m3u with absolute library paths. `musik/plex.py` uploads that file
 to the Plex server, which turns it into a normal playlist (visible in
 Plexamp like any other).
 
-SomeDL has no m3u support. Use source metadata and download positions,
-then file timestamps when metadata is unavailable.
+New YouTube jobs use a recording manifest. Legacy SomeDL jobs use
+source metadata and download positions, then file timestamps.
 
 State: one JSON per job under <state_dir>/playlists/, so a later `/asis`
 of parked review tracks can fill the missing entries and re-upload.
@@ -259,6 +259,8 @@ def _music_info(playlist_id: str) -> dict | None:
 
         data = YTMusic().get_playlist(playlist_id, limit=None)
         entries = [{"id": t.get("videoId"), "title": t.get("title"),
+                    "duration": t.get("duration_seconds"),
+                    "album": (t.get("album") or {}).get("name"),
                     "channel": (t.get("artists") or [{}])[0].get("name")}
                    for t in data.get("tracks") or [] if t]
         if entries and data.get("title"):
@@ -360,6 +362,17 @@ def prepare(job) -> list[dict] | None:
     able to fail an import.
     """
     try:
+        if job.kind == "youtube":
+            from . import yt_playlist
+
+            data = yt_playlist.read(job.job_dir)
+            if data:
+                available = {os.path.basename(f) for f in job.files}
+                for entry in data["entries"]:
+                    entry["library_only"] = entry["file"] not in available
+                return [data]
+            if getattr(job, "tool", "") == "yt_playlist":
+                return None
         if not job.files and not (job.kind == "youtube" and is_playlist_query(job.query)):
             return None
         specs: list[dict] = []
@@ -429,6 +442,14 @@ def _score(entry: dict, item: dict) -> int:
     """Similarity of a playlist entry to a library item (artist/title only —
     beets may have retagged, so 'Remastered 2011' suffixes must not kill a
     match)."""
+    if "video_id" in entry:
+        from . import yt_playlist as yt
+
+        if not (yt.VIDEO.fullmatch(entry["video_id"])
+                and yt.credits(entry, item.get("artist"), item.get("title"), item.get("album"))
+                and yt.close_length(entry, item.get("length"))):
+            return 0
+        return 3 * yt.evidence(entry, item["path"])
     if entry.get("library_only"):
         return 5 if _same_credit(entry, item) else 0
     e_art = _norm(entry.get("artist"))
@@ -528,13 +549,13 @@ def _match_entries(entries: list[dict], items: list[dict],
         index = _ItemIndex(items)
     for entry in entries:
         cands = index.candidates(entry)
-        if entry.get("library_only") and not _norm(entry.get("title")):
+        if (entry.get("library_only") or "video_id" in entry) and not _norm(entry.get("title")):
             cands = None  # non-Latin titles are absent from the ASCII index
         if cands is None:
             cands = range(len(items))
         best_idx, best_score = -1, 0
         for i in cands:
-            if i in used:
+            if i in used and "video_id" not in entry:
                 continue
             s = _score(entry, items[i])
             if s > best_score:
@@ -619,6 +640,7 @@ def _library_items() -> list[dict]:
         return _ITEMS["items"]
     items = [{"id": it.id, "path": os.fsdecode(it.path),
               "title": it.title or "", "artist": it.artist or "",
+              "length": getattr(it, "length", 0), "album": getattr(it, "album", ""),
               "albumartist": it.albumartist or ""} for it in _lib().items()]
     _ITEMS["items"], _ITEMS["token"] = items, tok
     return items
@@ -774,7 +796,7 @@ def build(job, specs: list[dict] | None, ids_before: set[int] | None) -> list[di
             tracks = []
             for e in spec["entries"]:
                 t = dict(e)
-                if prev and prev.get(e["file"], {}).get("dest"):
+                if "video_id" not in e and prev and prev.get(e["file"], {}).get("dest"):
                     t["dest"] = prev[e["file"]]["dest"]
                     t["item_id"] = prev[e["file"]].get("item_id")
                 tracks.append(t)
@@ -796,7 +818,7 @@ def build(job, specs: list[dict] | None, ids_before: set[int] | None) -> list[di
                 "matched": sum(1 for t in tracks if t.get("dest")),
                 "lib_token": library_token(),
             }
-            if not pl["matched"] and any(t.get("library_only") for t in tracks):
+            if not pl["matched"] and any(t.get("library_only") or "video_id" in t for t in tracks):
                 continue  # never replace an existing m3u with an empty file
             write_m3u(pl, prev_m3u)
             _save_state(pl)
@@ -851,6 +873,14 @@ def upload(states: list[dict]) -> list[str]:
     for pl in states:
         if not pl.get("m3u"):
             continue
+        verified = [t for t in pl.get("tracks", []) if "video_id" in t and t.get("dest")]
+        if verified:
+            from . import yt_playlist as yt
+            if any(not yt.valid_file(t, t["dest"]) for t in verified):
+                pl["upload_failed"] = True
+                msgs.append("⚠️ Playlist zurückgestellt: Aufnahme stimmt nicht mit YouTube überein.")
+                continue
+            write_m3u(pl)
         title = pl.get("name")
         real = _resolve_upload_name(pl)
         if real:

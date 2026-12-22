@@ -89,8 +89,8 @@ musik.bat fetch --import "Rick Astley - Never Gonna Give You Up"    :: free-text
 musik.bat fetch --self-test                                        :: tool check
 ```
 
-Routing: **Spotify** links go through *spotDL*, **YouTube/YT-Music** links
-and free-text searches through *SomeDL* (both pinned in
+**Spotify** links use *spotDL*. YouTube playlists use *yt-dlp* directly.
+Other YouTube links and free-text searches use *SomeDL* (versions in
 `requirements.txt`). Downloads land as `.m4a` in `<library>\_incoming\`,
 one folder per link; albums import as MusicBrainz-matched albums,
 playlists split into `Singles\`, one-track links become singletons.
@@ -112,10 +112,8 @@ when the beets DB changed or a scan is still pending, Story 5.6) →
 playlist upload. The Telegram bot routes **free-text searches** through
 MusicGrabber first (config `musik: musicgrabber:`; multi-source quality
 pick with an artist-token guard against cover/namesake rank-1 results) and
-falls back to the spotDL/SomeDL chain when MG cannot deliver; Spotify/
-YouTube links keep the old chain including Plex playlists. The
-spotDL/SomeDL chain remains the default for links until routing is
-switched (ToDo EPIC 5).
+falls back to the download tools above when MG cannot deliver. Spotify
+and YouTube links continue to support Plex playlists.
 
 **Albums via free text (Story 2.5, 2026-10-09):** after a free-text track
 import the bot offers the containing albums/EPs as buttons — MusicBrainz
@@ -219,12 +217,14 @@ the bot chat. Tracks still parked in review are left out; a later `/asis`
 import fills them in and re-uploads automatically. Manual retry:
 `musik plex --playlist "Name"` (or `--playlist all`).
 
-YouTube playlists use YouTube Music metadata first, then yt-dlp
-(bundled with spotDL; cookies from `musik: fetch: cookies_file` are used
-when present) — `watch?v=…&list=…` links download the whole playlist
-(`--get-playlist`). If both lookups fail, file timestamps determine order.
-The bot can fill missing downloads from beets when artist and title match
-exactly, even if the whole download fails. A failed download still shows
+YouTube playlists, including `watch?v=…&list=…` links, use YouTube Music
+metadata with a yt-dlp fallback. Each new job stores the order and video
+IDs in `_youtube.json`. The worker fetches each ID directly, checks the
+duration within three seconds and keeps version labels such as “Extended”.
+On retry it reuses verified files and fetches mismatches again. The bot
+checks the tags and source before Plex upload. For missing downloads only,
+an unlabelled library copy can qualify if artist, title, version and duration
+agree. A failed download still shows
 as an error in the queue. For signature errors with Deno installed, update
 both packages with `.venv\Scripts\python.exe -m pip install -U "yt-dlp[default]" yt-dlp-ejs`.
 Spotify
@@ -295,7 +295,7 @@ instead of spawning a second one.
   Automated downloading is against YouTube's ToS — at personal volumes
   the realistic worst case is session invalidation, but the residual
   risk stays yours to accept.
-- **Big playlists**: SomeDL sleeps between requests; expect a playlist of
+- **Big playlists**: authenticated downloads are paced. Expect a playlist of
   hundreds of tracks to take a while. Every job is capped at 60 minutes.
 - **Logs**: `reports\fetch\<job>.log` (full downloader output),
   `.errors` (failed tracks), state of the queue in `state\bot-jobs.json`.

@@ -397,3 +397,12 @@ schreibt weiterhin nie in die Plex-Konfiguration (14.7).*
 Der Bot darf fehlende Downloads über exakte Künstler- und Titeltreffer
 in beets ergänzen. Auch bei null Downloads kann so eine Playlist entstehen.
 Der Downloadstatus bleibt vom Erfolg der Playlist getrennt.
+
+## 2026-12-22 – Quellaufnahme bei YouTube-Playlists (2.19)
+
+Neue YouTube-Playlist-Aufträge laden die verlinkte Aufnahme direkt über
+yt-dlp in den Eingang. Die Quell-ID bleibt in der M4A-Datei erhalten.
+Katalogtreffer dürfen die Version nicht ändern. Bei fehlendem Download
+bleibt die Bestandsergänzung möglich, wenn Künstler und Titel einschließlich
+Versionszusatz stimmen, die Dauer höchstens drei Sekunden abweicht und
+keine widersprechende Quell-ID vorliegt. beets verwaltet die Bibliothek.

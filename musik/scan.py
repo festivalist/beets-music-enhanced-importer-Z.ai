@@ -502,7 +502,10 @@ def make_unit(path: str, import_path: str, files: list[str], kind: str,
         or (durs and total / max(n, 1) >= 480)
     ):
         hints.append("vinyl")
-    split_hint = should_split(files, kind)
+    from .yt_playlist import MANIFEST
+
+    split_hint = (os.path.basename(path).startswith("fetch-")
+                  and os.path.isfile(os.path.join(path, MANIFEST))) or should_split(files, kind)
     if split_hint:
         hints.append("multi-artist-dir")
     if files and max(len(f) for f in files) > 240:
