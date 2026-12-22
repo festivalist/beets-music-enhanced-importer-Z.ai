@@ -185,7 +185,10 @@ def _run(argv: list[str] | None = None) -> int:
 
     p_plex = sub.add_parser(
         "plex", help="trigger a Plex library scan (needs musik: plex: config)")
-    p_plex.add_argument(
+    playlist_mode = p_plex.add_mutually_exclusive_group()
+    playlist_mode.add_argument("--check-playlist", metavar="M3U",
+                               help="verify Plex track paths and order without writing")
+    playlist_mode.add_argument(
         "--playlist", metavar="NAME|all", default=None,
         help="re-upload playlist m3u(s) to Plex instead of scanning "
              "(e.g. after tracks left review)")
@@ -375,6 +378,10 @@ def _run(argv: list[str] | None = None) -> int:
     if args.cmd == "plex":
         from . import plex as plex_mod
 
+        if args.check_playlist is not None:
+            ok, note = plex_mod.check_playlist(args.check_playlist)
+            print(note)
+            return 0 if ok else 1
         if args.playlist:
             from . import playlists as playlists_mod
 

@@ -382,6 +382,32 @@ musik-dev-prinzipien):**
       smoke_playlists 3b (beide Matcher-Regeln + Negativfall); Suite
       28/28 auf Win und Pi. PI-SETUP 9.4-Watchlist-Absatz ergänzt.
 
+- [x] 2.16 [ready-for-agent] **P2 Leere Plex-Playlist trotz gemeldeter Titel erkennen**
+      E2E am 22.12.2026 auf dem Pi. Bei „The Fratellis – In Your Own Sweet
+      Time (track by track)“ meldet Plex für Playlist 70991 elf Titel.
+      Zwei GETs auf `/playlists/70991/items` lieferten HTTP 200 und null
+      Tracks. Alle elf M3U-Pfade stimmen mit den beets-IDs überein, existieren
+      und sind einzeln in Plex indiziert. Die beiden Musiktipp-Listen stimmen.
+      **Abnahme** Eine leere Antwort trotz positiver Titelzahl als ungeklärte
+      Zustellung erkennen. Nach Wiederherstellung alle Part-Pfade in Reihenfolge
+      bestätigen. Eine Wiederholung lässt Playlist-ID und Titelzahl unverändert.
+      **Erledigt 22.12.2026** `plex --check-playlist M3U` prüft per GET
+      dieselben geordneten Part-Pfade wie die Upload-Bestätigung. Ein erneuter
+      Upload am bisherigen Pfad hat die Fratellis-Liste unter ID 70991
+      wiederhergestellt. Zwei Nachprüfungen bestätigten jeweils 11/11.
+      Auch Indie Rock Hits unter 200711 wieder 105/105 statt 103/105.
+      Auf dem Pi und Windows jeweils 54/54 Smokes.
+
+- [ ] 2.17 [ready-for-agent] **P2 Wiederholte Playlist-Pfade nach Upgrades prüfen**
+      22.12.2026. Housewerk liefert 114/115, Techno Beats Mix 354/368
+      Positionen. Jede fehlende Position wiederholt einen M3U-Pfad. Alle
+      Pfade und IDs stimmen mit beets überein. Ein Pfad war per Plex-Dateisuche
+      nicht auffindbar. Die Ursache der Wiederholungen ist noch offen.
+      **Abnahme** Quellreihenfolge und Track-IDs mit Zuordnung und Repath
+      vergleichen. Beabsichtigte Wiederholungen von versehentlichen
+      Mehrfachzuordnungen unterscheiden. Eine unbestätigte Reihenfolge
+      darf keine endlose Folge von Uploads auslösen.
+
 ## EPIC 3 — Beschaffung ohne Nutzerinteraktion
 
 - **3.3-Report-Fall 1 (16.11., Klare Kante):** Playlist vom Nutzer abgenommen

@@ -186,6 +186,11 @@ as its own service with its own token.
 
 ### Plex / Plexamp refresh + playlists (optional)
 
+Run `musik plex --check-playlist "D:\Music\_playlists\Mix.m3u"` to compare
+the current export with Plex without scanning or uploading. Exit 0 confirms
+the paths and order. Exit 1 means delivery could not be verified. For the
+end-to-end test plan see [PI-SETUP.md](PI-SETUP.md#funktionstests-und-monitoring).
+
 Add to `config.yaml` (under `musik:`):
 
 ```yaml

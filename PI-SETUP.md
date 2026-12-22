@@ -1484,6 +1484,72 @@ Randempfehlung: Die vorgefundene Filme-Section zeigte auf den GANZEN
 HDD-Root statt auf `Filme/` — jedes Musik-Write triggerte Film-Scans;
 Location in der UI auf den Filme-Ordner einengen.
 
+## Funktionstests und Monitoring
+
+**Ziel** Eine Anforderung vom Eingang bis zur spielbaren Aufnahme verfolgen.
+Vor dem Test Uhrzeit, Quelle, erwartete Titel und Versionen sowie den aktuellen
+Bestand festhalten. Pro Durchlauf Job-ID, Status, gegebenenfalls MG-Auftrag,
+beets-ID, Dateipfad, gemessene Qualität und Plex-ID zusammenführen. Ein
+erfolgreicher Download allein belegt weder Import noch Wiedergabe.
+
+### Alltagstest über sieben Tage
+
+| Wann und Eingabe | Erwartetes Ergebnis | Was ich prüfen kann |
+|---|---|---|
+| Tag 1 · Je ein Spotify- und YouTube-Link an den musik-Bot, danach denselben Titel erneut | Passende Aufnahme, kein zweiter Bestand, keine falsche Live- oder Remix-Version | Bot-Job, MG-Status, Datei in `_incoming`, beets-ID und Audioformat, Plex-Part |
+| Tag 2 · Vollständiges Album, EP, Single und Chart-Compilation über den üblichen Drop oder MG | Richtiger Künstler, Album, Tracknummern, Jahr, Cover, keine Vermischung bei VA | Ingest-Protokoll, Datei-Tags und Zielpfade gegen beets-Kopie, fehlende Pfade nach dem Batch |
+| Tag 2 · 0-day ohne sicheren Katalogtreffer, darunter Opus mit kompaktem Datum | As-is bei sicheren eigenen Tags, sonst nachvollziehbare Rückfrage. Gültiges Datum als Jahr, Monat, Tag. Unverändertes Originaljahr bei abweichender Erstveröffentlichung | Entscheidung, Tags, DB und Pfad nach Import und Wiederholung. Eine Kopie mit ungültigem Datum und eine mit vierstelligem Jahr gegenprüfen |
+| Tag 3 · Im Monitor einen Kandidaten übernehmen, eine andere Einheit als As-is behandeln und eine zurückstellen | Nur ausgewählte Einheiten ändern sich. Zurückgestelltes bleibt sichtbar, keine zweite Aktion nach Neuladen | `review[].last_action`, `spool.open`, Job-Ergebnis und Vorher-nachher-Vergleich der IDs |
+| Tag 4 · Laufenden Upgrade-Batch beobachten, Pause und Fortsetzen im Testbestand prüfen | Nur dieselbe Aufnahme wird besser. Bei schwächerer Lieferung, falschem Mix oder Ausfall bleibt das Original spielbar | `upgrades.batches`, gemessene Bitrate und Format, Zuordnung zur Quelle, alter und neuer Pfad, Playlist nach Repath |
+| Tag 5 · Spotify- und YouTube-Playlist sowie eine MG-Watchlist mit vertauschten Titeln und einer Lücke | Reihenfolge der verfügbaren Titel stimmt. Quelllücken separat zählen. Erneuter Lauf ohne zweite Liste | Quelle → gespeicherte Zuordnung → M3U → Plex-Part je Position, gleiche Plex-ID. Wiederholte Pfade gesondert untersuchen |
+| Täglich nach dem Themenüberblick · Ausgabe zweimal im Testempfänger einlesen | Zweiter Empfang legt nichts an. Eine Tagesmeldung, keine Doppelbestellung. Höchstens ein belegter Hörtipp je Release, keine Überschneidung zwischen den zwei Listen | Lokale Übergabe, Empfangsbelege, `tip_days`, `tip_downloads`, `tip_upgrades`, beide M3Us und Plex. Bei fehlender Ausgabe den nächsten Abruf prüfen |
+| Montag ab 01 Uhr Berliner Zeit · Vorwoche mit Teilalbum und vorhandenem Titel | Nur fehlende Aufnahmen suchen. Keine erneute Suche nach Neustart, keine Meldung bei leerem Ergebnis | Wochenmarkierung, offene Aufnahmen und MG-Aufträge vergleichen. Bei Bedarf Montag auf Kopien simulieren |
+| Tag 6 · Ausfall von Telegram, Quelle oder Plex und Neustart im isolierten Test | Kein doppelter Download, offener Auftrag bleibt erkennbar, erneute Prüfung nach Rückkehr | Job- und Spool-Status, letzte Bestätigung, ausstehender Scan, HTTP-Fehler und neue Bestätigung |
+| Tag 7 · Plexamp auf dem üblichen Gerät, je eine Single, ein Album und beide Tipp-Listen | Start, Sprung in die Mitte, nächster Titel und Cover stimmen. Ein Upgrade bleibt über die Playlist erreichbar | Serverabruf und Part-Pfad kann ich prüfen. Ton, Bedienung und Offline-Cache erfordern einen echten Client-Test |
+
+Für die täglichen Tests möglichst reguläre Aufträge verwenden. Fehlerszenarien,
+Wiederholungen mit Schreibzugriff und künstliche Datumswerte auf Kopien prüfen.
+Vor Massenänderungen am Bestand gilt die Snapshot-Regel. Bei der ersten
+fehlenden beets-Datei weitere Batches stoppen. Keine Löschungen aus einem Alarm ableiten.
+
+### Wie ich einen Lauf überwache
+
+1. **Vorher und währenddessen** `GET http://<pi>:8283/api/status` im LAN
+   vor dem Auftrag, bei laufender Arbeit alle 60 Sekunden und zum Abschluss lesen.
+   Nur die betroffenen IDs verfolgen. `jobs.running`, `jobs.queued`,
+   `ingest.current`, `ingest.busy`, `backlog.by_root`, `spool.open`
+   und `cookie.logged_in` vergleichen. Der Job-Speicher hält nur die letzten
+   100 Aufträge. Ein offener Review-Fall ist kein Systemfehler.
+2. **Nach dem Import** Auf einer konsistenten SQLite-Kopie Pfade und Tags
+   prüfen. Bei Upgrades und Qualitätswarnungen die konkrete Audiodatei messen.
+   Tagesminimum aus MG und Upgrade-Schwelle getrennt bewerten. Nach einem
+   verschobenen Scan erst die nächste abgeschlossene Plex-Aktualisierung abwarten.
+3. **Nach dem Scan und einmal täglich** Im Projektordner auf dem Pi alle
+   exportierten Listen prüfen. Der folgende Aufruf liest nur. Exit 1 bedeutet
+   eine fehlende oder unbestätigte Liste. Er löst keinen Upload aus.
+
+   ```bash
+   cd ~/musik || exit 1
+   rc=0
+   for m3u in /mnt/music/_playlists/*.m3u; do
+       printf '%s\n' "$m3u"
+       .venv/bin/python musik.py plex --check-playlist "$m3u" || rc=1
+   done
+   exit "$rc"
+   ```
+
+4. **Bei Abweichungen** Sofort melden bei fehlender Datei, falscher Aufnahme
+   oder doppelter Bestellung. Wenn ein laufender Job 15 Minuten ohne erkennbaren
+   Fortschritt bleibt, zuerst Dienst, Quelle, Sperre und Wiedergabe prüfen.
+   Das ist eine Prüfschwelle, kein automatischer Abbruch. Bei einer Playlist
+   mit positiver Titelzahl und leerer Antwort erneut lesen. Vor einem gezielten
+   Upload M3U, beets-Pfade, Plex-Index und bisherige ID abgleichen. Nachher
+   zweimal Anzahl, Reihenfolge und ID prüfen.
+5. **Tagesabschluss** Erfolgreiche, offene und fehlgeschlagene Anforderungen
+   getrennt zählen. Je Abweichung die betroffene ID, die letzte erfolgreiche
+   Stufe und den nächsten Prüfschritt nennen. Die hier beschriebenen Intervalle
+   sind ein Testvorschlag. Sie richten keinen zusätzlichen Dienst ein.
+
 ## Anmerkungen & Grenzen
 
 - **Performance (Pi 5):** Fingerabdruck + Tagging ~25 s/Album zzgl. Download —
