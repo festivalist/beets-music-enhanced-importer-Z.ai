@@ -478,6 +478,7 @@ def _collect(job: FetchJob, errors_file: str) -> None:
     if job.tool == "somedl" and os.path.isfile(job.log_path):
         with open(job.log_path, encoding="utf-8", errors="replace") as fh:
             text = fh.read()
+        job.errors = [e for e in job.errors if "download(s) failed (details:" not in e]
         failed = re.findall(r"Failed downloads:\s+(\d+)", text)
         if failed and int(failed[-1]) > 0:
             job.errors.append(
@@ -997,7 +998,9 @@ def summarize_job(job: "FetchJob") -> str:
             "duplicate": "Duplikat — bessere Kopie existierte schon",
         }.get(status, f"Status {status} — liegt weiter in _incoming")
         lines.append(f"• {label}: {note}")
-    if not job.outcomes and not job.prep_notes:
+    if job.playlists and not job.files:
+        lines.append("Playlist aus dem vorhandenen Bestand erstellt.")
+    elif not job.outcomes and not job.prep_notes:
         lines.append("kein Import (nichts Klassifizierbares heruntergeladen)")
     for pl in job.playlists:
         lines.append(f"🎵 {playlists_mod.summarize(pl)}")

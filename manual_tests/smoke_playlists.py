@@ -210,6 +210,31 @@ class FakeYTJob:
 
 
 os.makedirs(FakeYTJob.job_dir, exist_ok=True)  # no sidecar inside
+from unittest.mock import patch
+
+empty = FakeYTJob()
+empty.files = []
+source = {"title": "Library", "entries": [
+    {"title": "One", "channel": "Band", "id": "a"},
+    {"title": "Two", "channel": "Band", "id": "b"}]}
+with patch.object(P, "_music_info", return_value=source):
+    entries = P.prepare(empty)[0]["entries"]
+assert [e["title"] for e in entries] == ["One", "Two"]
+P._match_entries(entries, [
+    {"artist": "Other", "title": "One", "id": 1, "path": "wrong"},
+    {"artist": "Band", "title": "Two", "id": 2, "path": "right"}])
+assert [e.get("dest") for e in entries] == [None, "right"]
+mixed = P._order_from_info(source, ["Two.m4a"], {})[1]
+assert [e["file"] for e in mixed] == ["youtube:a", "Two.m4a"]
+log = os.path.join(tmp, "somedl.log")
+with open(log, "w", encoding="utf-8") as fh:
+    fh.write("  Downloaded successfully:  2/2 New Artist - One\nVersion\n")
+files = ["New Artist - One Version.m4a"]
+positions = P._download_positions(log, files, 2)
+assert positions == {2: files[0]}
+assert not P._download_positions(log, files, 3)
+mixed = P._order_from_info(source, files, {}, positions)[1]
+assert [e["file"] for e in mixed] == ["youtube:a", files[0]]
 # real _tag_entries is safe on missing files (tag_of swallows errors)
 P._youtube_order = lambda job: ("Echte Reihenfolge", [
     {"file": "f2.m4a", "artist": "A", "title": "T2"},

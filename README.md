@@ -219,11 +219,15 @@ the bot chat. Tracks still parked in review are left out; a later `/asis`
 import fills them in and re-uploads automatically. Manual retry:
 `musik plex --playlist "Name"` (or `--playlist all`).
 
-YouTube playlist links get their true name and order from yt-dlp
+YouTube playlists use YouTube Music metadata first, then yt-dlp
 (bundled with spotDL; cookies from `musik: fetch: cookies_file` are used
 when present) — `watch?v=…&list=…` links download the whole playlist
-(`--get-playlist`). Only when yt-dlp cannot read the playlist (private/
-deleted) does the order fall back to download time (mtime). Spotify
+(`--get-playlist`). If both lookups fail, file timestamps determine order.
+The bot can fill missing downloads from beets when artist and title match
+exactly, even if the whole download fails. A failed download still shows
+as an error in the queue. For signature errors with Deno installed, update
+both packages with `.venv\Scripts\python.exe -m pip install -U "yt-dlp[default]" yt-dlp-ejs`.
+Spotify
 playlists without an m3u8 sidecar (e.g. an interrupted job) resolve
 their true name via Spotify's public oEmbed endpoint instead of showing
 the job-id slug (`spotify-37i9d…`); playlists still carrying such a

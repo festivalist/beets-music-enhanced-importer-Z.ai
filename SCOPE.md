@@ -391,3 +391,9 @@ Servers erschöpfte. Ergebnis: Filmbestand mit unveränderten IDs, 241
 Junk-Einträge aus der Plex-Bibliothek entfernt (Dateien unberührt)
 — Zahlen s. ToDo 14.8. Einzelfall mit Freigabe, keine Regel: `musik`
 schreibt weiterhin nie in die Plex-Konfiguration (14.7).*
+
+## 2026-12-22 – YouTube-Playlists aus dem Bestand
+
+Der Bot darf fehlende Downloads über exakte Künstler- und Titeltreffer
+in beets ergänzen. Auch bei null Downloads kann so eine Playlist entstehen.
+Der Downloadstatus bleibt vom Erfolg der Playlist getrennt.

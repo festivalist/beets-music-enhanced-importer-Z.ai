@@ -319,12 +319,31 @@ def _deliver_fetch(fetch_jobs, send) -> list[str]:
                 send(f"🎧 {note} — neues Album ist gleich in Plexamp sichtbar")
             elif note:  # configured but failed
                 send(f"⚠️ {note}")
-            # playlist upload waits for the scan it just triggered
-            for msg in playlists_mod.upload(fj.playlists):
-                send(msg)
-        summaries.append(fetch.summarize_job(fj))
+        elif fj.kind == "youtube" and playlists_mod.is_playlist_query(fj.query):
+            fj.playlists = playlists_mod.build(fj, playlists_mod.prepare(fj), None)
+        messages = playlists_mod.upload(fj.playlists)
+        summary = fetch.summarize_job(fj)
+        if not fj.ok or fj.errors or not fj.files:
+            summary = "❌ Download fehlgeschlagen oder unvollständig\n" + summary
+        if playlists_mod.is_playlist_query(fj.query) and not fj.playlists:
+            summary += "\n⚠️ Keine Playlist erstellt."
+        summaries.append("\n".join([summary, *messages]))
         send(summaries[-1])
     return summaries
+
+
+def _finish_fetch(job, fetch_jobs, send):
+    summaries = _deliver_fetch(fetch_jobs, send)
+    failed = not fetch_jobs or any(
+        not fj.ok or fj.errors or not fj.files
+        or (playlists_mod.is_playlist_query(fj.query) and not fj.playlists)
+        or any(pl.get("upload_failed") or not pl.get("matched")
+               for pl in fj.playlists)
+        for fj in fetch_jobs)
+    status = "error" if failed else "done"
+    jobs_mod.update_job(job["id"], status=status, finished=time.time(),
+                        summary="\n—\n".join(summaries)[:1500])
+    print(f"bot: job {job['id']} {status}")
 
 
 def _execute_fetch_resume(job: dict, send) -> None:
@@ -354,11 +373,7 @@ def _execute_fetch_resume(job: dict, send) -> None:
             # exact original request of THIS folder
             resume_query = fj_dir.query or query
             fetch_jobs = fetch.run_fetch([resume_query], resume_dir=staging)
-            summaries = _deliver_fetch(fetch_jobs, send)
-            jobs_mod.update_job(job["id"], status="done",
-                                finished=time.time(),
-                                summary="\n—\n".join(summaries)[:1500])
-            print(f"bot: job {job['id']} resume done")
+            _finish_fetch(job, fetch_jobs, send)
             # free text fell back to the spotDL/SomeDL chain (MG could not
             # deliver) — the album offer belongs to the REQUEST, so it
             # fires here too (same rule as the normal path)
@@ -379,11 +394,11 @@ def _execute_fetch_resume(job: dict, send) -> None:
             summary = "\n".join(lines) if lines else \
                 "Import war schon abgeschlossen; Playlist-Upload übersprungen " \
                 "(Plex nicht konfiguriert)."
-            send(f"🎵 Import war schon abgeschlossen — Playlist nachgeholt:\n"
-                 f"{summary}")
-            jobs_mod.update_job(job["id"], status="done",
+            status = "error" if any(p.get("upload_failed") for p in states) else "done"
+            send(f"🎵 Import war schon abgeschlossen — Playlist-Upload:\n{summary}")
+            jobs_mod.update_job(job["id"], status=status,
                                 finished=time.time(), summary=summary[:1500])
-            print(f"bot: job {job['id']} resume done (playlist only)")
+            print(f"bot: job {job['id']} resume {status} (playlist only)")
             return
         msg = ("❌ Vom unterbrochenen Job ist weder ein Staging-Ordner mit "
                "Dateien übrig noch ein ausstehender Playlist-Zustand — "
@@ -450,10 +465,7 @@ def _execute_job(job: dict, send) -> None:
             jobs_mod.update_job(job["id"], status="error", finished=time.time(),
                                 summary=msg)
             return
-        summaries = _deliver_fetch(fetch_jobs, send)
-        jobs_mod.update_job(job["id"], status="done", finished=time.time(),
-                            summary="\n—\n".join(summaries)[:1500])
-        print(f"bot: job {job['id']} done")
+        _finish_fetch(job, fetch_jobs, send)
         # free text fell back to the spotDL/SomeDL chain (MG could not
         # deliver) — the album offer belongs to the REQUEST, not to the
         # engine, so it fires here too (live case 2026-10-09: MG staging

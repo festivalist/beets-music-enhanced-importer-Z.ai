@@ -314,6 +314,8 @@ def fake_run_fetch(inputs, resume_dir=None, **kw):
                     tool="spotdl", query=inputs[0], job_dir=resume_dir,
                     log_path=os.path.join(tmp, "fake.log"))
     fj.outcomes = [("auto", "A - Eins")]
+    fj.files = ["Eins.m4a"]
+    fj.returncode = 0
     return [fj]
 
 
@@ -321,7 +323,7 @@ F.run_fetch = fake_run_fetch
 
 
 def fake_import(fjob):
-    fjob.playlists = []
+    fjob.playlists = [{"matched": 1, "name": "Test", "tracks": [{"dest": "a"}]}]
     return []
 
 
@@ -331,6 +333,21 @@ sent: list[str] = []
 B.plex_mod.refresh_library = lambda: (True, "Plex aktualisiert")
 msgs = B._deliver_fetch(fake_run_fetch(["q"], resume_dir=live_staging), sent.append)
 assert len(msgs) == 1 and msgs[0].startswith("q"), msgs
+from unittest.mock import patch
+
+failed_job = F.FetchJob("empty", "youtube", "somedl",
+                        "https://youtube.com/playlist?list=PLx", live_staging, "",
+                        timed_out=True, returncode=-9)
+with patch.object(P, "prepare", return_value=[{}]), \
+        patch.object(P, "build", return_value=[{"matched": 1, "name": "Bestand",
+                                               "tracks": [{"dest": "a"}]}]), \
+        patch.object(P, "upload", return_value=["geliefert"]) as upload, \
+        patch.object(J, "update_job") as update, patch.object(F, "_import_job") as imp:
+    B._finish_fetch({"id": "empty"}, [failed_job], sent.append)
+    assert update.call_args.kwargs["status"] == "error"
+    assert "Zeitlimit" in sent[-1] and "geliefert" in sent[-1]
+    imp.assert_not_called()
+    upload.assert_called_once()
 print("7a) _deliver_fetch shared path OK")
 
 # resume with staging: continues download IN PLACE (no new job dir)
@@ -349,7 +366,7 @@ B.playlists_mod.state_for_job = fake_state_for_job
 B._execute_fetch_resume(stored["pending"], sent.append)
 stored = {j["id"]: j for j in J.load_jobs()}
 assert stored["pending"]["status"] == "done", stored["pending"]
-assert any("Playlist nachgeholt" in m for m in sent), sent
+assert any("Playlist-Upload" in m for m in sent), sent
 print("7c) resume without staging: playlist upload only OK")
 
 # resume with nothing left: honest error

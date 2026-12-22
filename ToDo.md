@@ -408,6 +408,12 @@ musik-dev-prinzipien):**
       Mehrfachzuordnungen unterscheiden. Eine unbestätigte Reihenfolge
       darf keine endlose Folge von Uploads auslösen.
 
+- [x] 2.18 **P1 YouTube-Playlists bei Downloadfehlern**
+      22.12.2026. yt-dlp und EJS aktualisiert. Auch ohne neue Dateien
+      Bestandstreffer in Reihenfolge zustellen und Downloadfehler melden.
+      Abgedeckt durch smoke_playlists und smoke_playlist_recovery.
+      Windows mit Git Bash 54/54. Live-Abnahme der beiden Aufträge separat.
+
 ## EPIC 3 — Beschaffung ohne Nutzerinteraktion
 
 - **3.3-Report-Fall 1 (16.11., Klare Kante):** Playlist vom Nutzer abgenommen

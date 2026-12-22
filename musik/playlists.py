@@ -9,8 +9,8 @@ plain .m3u with absolute library paths. `musik/plex.py` uploads that file
 to the Plex server, which turns it into a normal playlist (visible in
 Plexamp like any other).
 
-SomeDL (YouTube) has no m3u support: entries fall back to the job's audio
-files in alphabetical order, the playlist is named after the job.
+SomeDL has no m3u support. Use source metadata and download positions,
+then file timestamps when metadata is unavailable.
 
 State: one JSON per job under <state_dir>/playlists/, so a later `/asis`
 of parked review tracks can fill the missing entries and re-upload.
@@ -139,19 +139,58 @@ def _ytdlp_fetch(url: str, cookies: str | None) -> dict | None:
     return info if info and info.get("_type") == "playlist" else None
 
 
+def _same_credit(entry: dict, item: dict) -> bool:
+    """Keep accents and version suffixes intact."""
+    for field in ("artist", "title"):
+        value = (entry.get(field) or "").casefold().split()
+        if not value or value != (item.get(field) or "").casefold().split():
+            return False
+    return True
+
+
+def _download_positions(log_path: str, files: list[str], total: int) -> dict[int, str]:
+    """SomeDL may replace video credits with album credits. Trust a
+    position only when its successful download names one unique file."""
+    names = {}
+    for path in files:
+        key = _norm(os.path.splitext(os.path.basename(path))[0])
+        if key:
+            names[key] = path if key not in names else None
+    try:
+        with open(log_path, encoding="utf-8", errors="replace") as log:
+            lines = log.readlines()
+    except OSError:
+        return {}
+    positions = {}
+    for i, line in enumerate(lines):
+        match = re.match(r"\s*Downloaded successfully:\s+(\d+)/(\d+) (.+)", line)
+        if not match or int(match[2]) != total:
+            continue
+        key = _norm(match[3])
+        path = names.get(key)
+        if not path and i + 1 < len(lines):  # wrapped console label
+            path = names.get(key + _norm(lines[i + 1]))
+        if path:
+            positions[int(match[1])] = path
+    return positions
+
+
 def _order_from_info(info: dict, files: list[str],
-                     tags: dict[str, dict] | None = None) -> tuple[str, list[dict]] | None:
+                     tags: dict[str, dict] | None = None,
+                     positions: dict[int, str] | None = None) -> tuple[str, list[dict]] | None:
     """(playlist name, entries in true playlist order) from flat yt-dlp
     info. Files are matched to entries by video title — SomeDL names
     files after the video title and retags via MusicBrainz, so basename
-    and title tag both work as match keys. Unmatched entries are skipped
-    (undownloadable videos), leftover files are appended at the end."""
+    and title tag both work as match keys. Keep identifiable gaps for a
+    strict library lookup. Leftover files are appended at the end."""
     yt_entries = [e for e in (info.get("entries") or [])
                   if e and (e.get("title") or "").strip()]
     if not yt_entries:
         return None
     tags = tags if tags is not None else {
         t["file"]: t for t in _tag_entries(files)}
+    positions = positions or {}
+    reserved = set(positions.values())
     used: set[str] = set()
     ordered: list[dict] = []
 
@@ -160,7 +199,7 @@ def _order_from_info(info: dict, files: list[str],
         if not nt:
             return None
         for f in files:
-            if f in used:
+            if f in used or f in reserved:
                 continue
             if mode == "name":
                 nb = _norm(os.path.splitext(os.path.basename(f))[0])
@@ -176,10 +215,22 @@ def _order_from_info(info: dict, files: list[str],
                     return f
         return None
 
-    for ye in yt_entries:
-        f = (find(ye["title"], "name") or find(ye["title"], "name-loose")
-             or find(ye["title"], "tag"))
+    for pos, ye in enumerate(yt_entries, 1):
+        credit = {"artist": ye.get("channel"), "title": ye["title"]}
+        f = positions.get(pos)
+        if not f or f in used:
+            f = next((path for path in files if path not in used and path not in reserved
+                      and _same_credit(credit, tags.get(os.path.basename(path), {}))), None)
+        if not f:
+            f = (find(ye["title"], "name") or find(ye["title"], "name-loose")
+                 or find(ye["title"], "tag"))
         if f is None:
+            artist = re.sub(r" - Topic$", "", ye.get("channel") or "").strip()
+            title = ye["title"].strip()
+            if ye.get("id") and artist and title:
+                ordered.append({"file": "youtube:" + ye["id"],
+                                "artist": artist, "title": title,
+                                "library_only": True})
             continue
         used.add(f)
         te = tags.get(os.path.basename(f)) or {}
@@ -200,9 +251,25 @@ def _order_from_info(info: dict, files: list[str],
     return name, ordered
 
 
+def _music_info(playlist_id: str) -> dict | None:
+    """Use SomeDL's track list first. Video uploaders can be unrelated
+    to the artist, especially on compilations."""
+    try:
+        from ytmusicapi import YTMusic
+
+        data = YTMusic().get_playlist(playlist_id, limit=None)
+        entries = [{"id": t.get("videoId"), "title": t.get("title"),
+                    "channel": (t.get("artists") or [{}])[0].get("name")}
+                   for t in data.get("tracks") or [] if t]
+        if entries and data.get("title"):
+            return {"title": data["title"], "entries": entries}
+    except Exception as exc:
+        print(f"playlists: YouTube Music {type(exc).__name__}, versuche yt-dlp")
+    return None
+
+
 def _youtube_order(job) -> tuple[str, list[dict]] | None:
-    """True playlist name + order for a YouTube job via yt-dlp (metadata
-    only — the download itself stays with SomeDL)."""
+    """Source order via YouTube Music, with yt-dlp as a fallback."""
     m = re.search(r"[?&]list=([\w-]+)", job.query)
     if not m:
         return None
@@ -214,10 +281,12 @@ def _youtube_order(job) -> tuple[str, list[dict]] | None:
         cookies = cookie_path(fetch_config())
     except Exception:
         pass
-    info = _ytdlp_fetch(url, cookies)
+    info = _music_info(m.group(1)) or _ytdlp_fetch(url, cookies)
     if info is None:
         return None
-    return _order_from_info(info, job.files)
+    positions = _download_positions(getattr(job, "log_path", ""), job.files,
+                                    len(info.get("entries") or []))
+    return _order_from_info(info, job.files, positions=positions)
 
 
 def _spotify_oembed_name(url: str) -> str | None:
@@ -291,7 +360,7 @@ def prepare(job) -> list[dict] | None:
     able to fail an import.
     """
     try:
-        if not job.files:
+        if not job.files and not (job.kind == "youtube" and is_playlist_query(job.query)):
             return None
         specs: list[dict] = []
         for name in sorted(os.listdir(job.job_dir)):
@@ -339,6 +408,8 @@ def prepare(job) -> list[dict] | None:
                         return 0.0
                 by_time = sorted(job.files, key=lambda f: (_mtime(f), f))
                 entries = _tag_entries(by_time)
+            if not entries:
+                return None
             specs = [{
                 "name": name or _job_label(job.job_id),
                 "entries": entries,
@@ -358,6 +429,8 @@ def _score(entry: dict, item: dict) -> int:
     """Similarity of a playlist entry to a library item (artist/title only —
     beets may have retagged, so 'Remastered 2011' suffixes must not kill a
     match)."""
+    if entry.get("library_only"):
+        return 5 if _same_credit(entry, item) else 0
     e_art = _norm(entry.get("artist"))
     e_tit = _norm(entry.get("title"))
     i_art = _norm(item.get("artist")) or _norm(item.get("albumartist"))
@@ -455,6 +528,8 @@ def _match_entries(entries: list[dict], items: list[dict],
         index = _ItemIndex(items)
     for entry in entries:
         cands = index.candidates(entry)
+        if entry.get("library_only") and not _norm(entry.get("title")):
+            cands = None  # non-Latin titles are absent from the ASCII index
         if cands is None:
             cands = range(len(items))
         best_idx, best_score = -1, 0
@@ -721,6 +796,8 @@ def build(job, specs: list[dict] | None, ids_before: set[int] | None) -> list[di
                 "matched": sum(1 for t in tracks if t.get("dest")),
                 "lib_token": library_token(),
             }
+            if not pl["matched"] and any(t.get("library_only") for t in tracks):
+                continue  # never replace an existing m3u with an empty file
             write_m3u(pl, prev_m3u)
             _save_state(pl)
             states.append(pl)
@@ -780,11 +857,13 @@ def upload(states: list[dict]) -> list[str]:
             msgs.append(f"🎵 Playlist umbenannt: „{title}“ → „{real}“")
             title = real
         ok, note = plex_mod.upload_playlist(pl["m3u"], title=title)
+        pl.pop("upload_failed", None)
         if ok:
             msgs.append(f"🎵 {note}")
             pl["plex"] = {"uploaded": time.time(), "message": note}
             _save_state(pl)
         elif note:  # configured but failed
+            pl["upload_failed"] = True
             msgs.append(f"⚠️ {note}")
     return msgs
 

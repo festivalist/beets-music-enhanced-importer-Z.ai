@@ -344,12 +344,16 @@ noch im Review parken, fehlen in der Playlist zunächst — ein späterer
 Retry: `.venv/bin/python musik.py plex --playlist "Name"` (oder `all`).
 
 **YouTube-Playlists:** SomeDL schreibt keine m3u — Name und Reihenfolge
-kommen stattdessen per yt-dlp (im spotDL-Bundle enthalten; Cookies aus
+kommen aus YouTube Music, ersatzweise per yt-dlp (Cookies aus
 Phase 3 werden mitgenutzt, falls vorhanden). Gemischte
 `watch?v=…&list=…`-Links laden jetzt die komplette Playlist
-(`--get-playlist`). Nur wenn yt-dlp die Playlist nicht lesen kann
-(privat/gelöscht), greift die Download-Reihenfolge (Datei-Zeitstempel)
-als Näherung.
+(`--get-playlist`). Scheitern beide Abfragen, gelten die Datei-Zeitstempel.
+Fehlende Downloads kann der Bot bei exakt gleichem Künstler und Titel
+aus beets ergänzen, auch wenn keine Datei geladen wurde. Downloadfehler
+bleiben in der Queue als Fehler sichtbar. Bei Signaturfehlern trotz Deno
+mit `.venv/bin/python -m pip install -U "yt-dlp[default]" yt-dlp-ejs`
+beide Pakete aktualisieren, mit `.venv/bin/python -m pip check` prüfen
+und den Bot im Leerlauf neu starten.
 
 **5.7b Wichtig — Pfad-Trenner (Vorfall 2026-10-08):** Die `paths:`-
 Templates in config.yaml müssen **Forward-Slashes** haben. Das Setup-
