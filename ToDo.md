@@ -2448,13 +2448,26 @@ DB-Stichproben):**
       NICHT umgesetzt. Offen: Nachmessung über 24 h (Analyselast
       beim Import größerer Mengen im Streaming-Fenster?); falls ja,
       `GenerateVADBehavior` asap → scheduled (nächtliches Wartungsfenster).
+      **Messung 21.–22.12.2026, jeweils 14:24:33 MEZ.** 2.881 Punkte
+      im 30-s-Takt, alle 2.880 CPU-Deltas gültig. Von 135 Intervallen
+      mit Session an beiden Enden hatten sechs Änderungen der Analyse-
+      Logs, jeweils nur Credits am 21.12. zwischen 20:30 und 20:36.
+      PMS gesamt dabei Ø 213,2 % eines Kerns. Die Spitze von 386,1 %
+      um 20:10 fiel mit Voice Activity ohne Session zusammen. Letzte
+      abendliche VAD-Änderung um 20:28:03, erste Session um 20:29:33.
+      Zeitliche Nähe belegt keinen CPU-Anteil einzelner Prozesse.
+      Zwei lange Ingest-Läufe am 22.12. (02:30–08:47 und 08:47–11:03)
+      ohne beobachtete Wiedergabe. Die Kombination aus großem Musik-
+      Import, Wiedergabe und VAD fehlt. 14.1 bleibt dafür offen, VAD
+      weiter asap. Für die beobachtete Überschneidung wäre die
+      Abspannanalyse separat zu prüfen.
 - [x] 14.2 [wontfix] **Plex-Server selbst nice-n:** PMS zieht
       dauerhaft ~50 % CPU (ps-Befund 14.12.).
       **VERWORFEN (Symptomfix) 2026-12-15:** die CPU ist der Scanner der
       fehlkonfigurierten Section (14.8). PMS transcodiert Video; ein
       `Nice=10`/idle-IO auf die ganze Unit bremste genau diese Streams.
       Neu bewerten, falls PMS nach 14.8 noch Dauerlast zeigt.
-- [ ] 14.3 [ready-for-agent] **Zyklus-Rauschen auditieren:** was feuert
+- [x] 14.3 **Zyklus-Rauschen auditieren:** was feuert
       sonst noch im 15-Min-Takt bzw. dauerhaft auf dem Pi (journalctl +
       atop/iostat über 24 h); Database-Lock-Kollisionen beets-Audit-Lesen
       ↔ Ingest (Klassiker aus b002) messen.
@@ -2479,6 +2492,21 @@ DB-Stichproben):**
       (Plex Web, s. PI-SETUP 5.7d Punkt 1) — kein Agenten-Eingriff in die
       Plex-Konfiguration; offen bleiben die 24-h-Nachmessung und die
       Leerlauf-Scan-Dauer nach `.plexignore` (5.4).
+      **Abnahme 22.12.2026** über die vollständigen 24 h aus 14.1.
+      PMS Ø 35,34 % eines Kerns. Ohne Session an beiden Enden
+      2.739 Intervalle (22 h 49 min 30 s), Ø 35,37 %, Median 0,38 %.
+      Sechs Wechselintervalle separat. 54 Musik-Scans per UUID von
+      0 bis 100 %, Median 25,28 s, längster 457,39 s ab 08:46 beim
+      Import. Leerlaufvergleich für 44 Scans mit lokalem Timer-Refresh
+      innerhalb 2 s vom Scanstart, zweimal „nothing to import“, ohne
+      Session oder Analyse-Logänderung im Messumfeld (±32 s). Median
+      24,92 s, Spanne 23,58–51,29 s. Kein isolierter Wirkungsnachweis
+      für .plexignore. Journal von Bot und Ingest mit 64 abgeschlossenen
+      Timer-Läufen, keinen gemeldeten DB-Sperren, 53 Scan-Anstößen vom
+      Timer und einem vom Bot. Neun Plex-503 bis 18:02 am 21.12.,
+      drei weitere 503 von MusicBrainz. Die WAL-Korrektur b915b4f
+      (14.12) fehlt im gemessenen Pi-Stand 2184809. Plan-Scan bleibt
+      auf Nutzerwunsch unverändert bei 86400 s.
 - [x] 14.12 **P1 Wiederholte Plex-Refreshs bei leerem
       Ingest klären.** 21.12. im Pi-Journal 22 von 23 Anstößen und
       alle 30 HTTP 503 nach zweimal „nothing to import“. PMS meldet
