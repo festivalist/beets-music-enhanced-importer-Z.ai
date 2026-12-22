@@ -642,6 +642,12 @@ Story 2.8).
 
 ### 0-day material and the asis command
 
+As-is imports split valid compact dates such as `20240229` into year,
+month and day before building paths. Release and original dates are handled
+independently. Conflicts with existing month/day values remain untouched.
+With tag writing enabled, the importer updates the affected date tags on
+the destination file. Existing library entries are outside this operation.
+
 Brand-new scene/WEB releases are often **not in MusicBrainz or Discogs yet**,
 even though their own tags are good. Those are handled automatically by
 priority tier 3 (see *How decisions are made*): when the sources have no

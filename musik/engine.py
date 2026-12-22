@@ -40,6 +40,7 @@ def setup_beets() -> None:
     years = beets_plugins.BeetsPlugin("musik_asis_year")
     years.register_listener("import_task_created", fill_empty_original_years)
     years.register_listener("import_task_choice", fill_empty_original_years)
+    years.register_listener("import_task_files", write_import_dates)
     _BEETS_READY = True
 
 
@@ -84,6 +85,41 @@ def library_snapshot(*, temp_dir=None):
             lib._close()
 
 
+def compact_date(year, month=0, day=0):
+    """Split YYYYMMDD only when the calendar and any existing fields agree."""
+    from datetime import date
+
+    if not year or not 10000000 <= year <= 99999999:
+        return None
+    try:
+        value = date(year // 10000, year // 100 % 100, year % 100)
+    except ValueError:
+        return None
+    if (month and month != value.month) or (day and day != value.day):
+        return None
+    return value
+
+
+def write_import_dates(session, task) -> None:
+    """As-is bypasses beets' tag writer. Only edit changed dates after filing."""
+    from mediafile import MediaFile
+
+    if not getattr(task, "_musik_dates", None) or not session.config["write"].get(bool):
+        return
+    imported = {id(it) for it in task.imported_items()}
+    for item, changes in task._musik_dates:
+        if id(item) not in imported or not item.id:
+            continue
+        if os.path.islink(item.path) or os.stat(item.path).st_nlink > 1:
+            continue
+        audio = MediaFile(os.fsdecode(item.path))
+        for field, value in changes.items():
+            setattr(audio, field, value)
+        audio.save()
+        item.mtime = item.current_mtime()
+        item.store()
+
+
 def fill_empty_original_years(session, task) -> None:
     """Set the fallback only on incoming as-is items, before beets adds
     their rows and computes destinations. Never scan or move held items."""
@@ -94,7 +130,22 @@ def fill_empty_original_years(session, task) -> None:
     if session.config["autotag"] and task.choice_flag != Action.ASIS:
         return
     for item in task.items:
-        if not item.id and not item.original_year and item.year:
+        if item.id:
+            continue
+        changes = {}
+        for prefix in ("", "original_"):
+            value = compact_date(item[prefix + "year"], item[prefix + "month"],
+                                 item[prefix + "day"])
+            if value:
+                item[prefix + "year"] = value.year
+                item[prefix + "month"] = value.month
+                item[prefix + "day"] = value.day
+                changes[prefix + "date"] = value
+        if changes:
+            if not hasattr(task, "_musik_dates"):
+                task._musik_dates = []
+            task._musik_dates.append((item, changes))
+        if not item.original_year and item.year and 0 < item.year <= 9999:
             item.original_year = item.year
 
 

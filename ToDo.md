@@ -137,6 +137,24 @@ musik-dev-prinzipien):**
       unverändert. Alle 45 Smoke-Tests auf Basis von `38426d3` mit Story
       4.7 unter Windows bestanden. Linux/Pi offen.
 
+- [x] 4.9 [ready-for-agent] **P1 Kompaktes Datum im Jahresfeld beim Import erkennen**
+      E2E am 22.12.2026 auf einer beets-Kopie. 246 Opus-Einträge haben ein
+      gültiges achtstelliges Kalenderdatum als `year` (206 Singles, 40 Albumtitel).
+      Darunter alle drei Singles der Musiktipps vom 20.12. Der As-is-Import
+      reproduziert z. B. `20261218 - To The Ground.opus` im Singles-Pfad.
+      **Abnahme** Herkunft des Datums prüfen. Gültige kompakte Datumswerte
+      bei Singles und Alben in Jahr, Monat und Tag aufteilen, ohne vorhandene
+      korrekte Werte zu überschreiben. Ungültige Daten und vierstellige Jahre
+      separat testen. Tags, DB und Zielpfade nach Wiederholung vergleichen.
+      Für den Bestand zuerst einen Bericht über betroffene IDs und Pfade erstellen.
+      **Erledigt 22.12.2026** MediaFile liest DATE ohne Trenner als Jahr.
+      As-is normalisiert beide Datumsfelder vor der Pfadbildung. Mit write
+      werden die betroffenen Tags am Ziel aktualisiert. Opus-Singles, Album
+      und EP zweimal auf Windows und Pi importiert, inklusive Schaltjahr,
+      Originaljahr und unveränderter Quelle. Bestehende Dateien nur geprüft.
+      Bericht reports/importdatum-20261222.csv mit 248 IDs, davon zwei
+      ausschließlich beim Originaljahr betroffen.
+
 ## EPIC 1 — MusicGrabber auf dem Pi (Beschaffungs-Engine Nr. 2)
 
 - [x] 1.1 Deployment Pi/Docker — **ausgeführt 2026-10-08 per SSH**:
