@@ -124,7 +124,10 @@ jobs:
           print("classify + config template OK")
           EOF
 
-      - name: doctor quick run (library bootstrap on Linux)
+      - name: Bootstrap empty library on fresh runner
+        run: .venv/bin/python manual_tests/ci_empty_library.py
+
+      - name: doctor quick run (verify existing library on Linux)
         run: |
           set -o pipefail
           if .venv/bin/python musik.py doctor --quick --limit 3 2>&1 | tee doctor.log; then

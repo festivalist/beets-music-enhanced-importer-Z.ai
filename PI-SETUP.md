@@ -737,6 +737,10 @@ sudo systemctl start musik-bot
 - Download-Playlists (m3u), die auf Pi-Tracks zeigen, die hierbei als
   Duplikat ersetzt wurden: einmal `.venv/bin/python musik.py plex
   --playlist all` neu hochladen.
+- Vor dem ersten Import kann die Datenbank noch fehlen. Der Doctor legt
+  sie beim Prüfen bewusst nicht an. Nur auf frischen CI-Runnern erzeugt
+  `manual_tests/ci_empty_library.py` eine leere Testbibliothek. Fehlt eine
+  bestehende Datenbank, zuerst Mount und Konfiguration prüfen.
 - `doctor --quick` prüft nach dem Update einmal alle Dateien neu. Das
   kann Stunden dauern. Für eine erste Stichprobe genügt `--limit 200`.
   Der Bericht trennt vollständige FLAC-Tests (`flac -t`) von

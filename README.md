@@ -930,6 +930,10 @@ Rules baked in (no manual work needed):
 - **`beatport4` token** (preflight): an expired access token is refreshed
   automatically from the stored refresh token before the import starts
   (`tools\beatport_refresh.py` does the same standalone).
+- **Fresh installs** need an initialized beets database before verification.
+  The first import initializes it. Only the disposable CI installation creates
+  an empty database explicitly. If a previously used database is missing,
+  check the mount and configured path before importing.
 - **`report --verify` and `doctor --quick`** return exit code 1 for missing
   tracks or inconclusive access, even if `--fix` repaired the rows. Stop the
   batch and rerun the check without `--fix` before continuing. Both commands

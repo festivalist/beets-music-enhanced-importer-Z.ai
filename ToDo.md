@@ -1,5 +1,10 @@
 # ToDo — offene Punkte & Story-Backlog
 
+- [ ] 6.17 [ready-for-agent] **Linux-Erstinstallation in CI prüfen**
+  Für 12.6 muss eine fehlende Datenbank beim Doctor ein Fehler bleiben.
+  Vor dem positiven Check eine leere Testbibliothek auf den beiden
+  frischen Ubuntu-Runnern initialisieren. Beide Installationsjobs müssen bestehen.
+
 - [ ] 6.16 [ready-for-agent] **Integration Windows, GitHub und Pi (28.12.2026)**
   Die Story-Branches und den Windows-Arbeitsstand zusammenführen, isolierte
   Suite auf beiden Plattformen und Linux-CI prüfen, main und Pi abgleichen.
