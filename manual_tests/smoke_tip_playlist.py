@@ -83,6 +83,8 @@ def run(root):
         elif url.endswith("/playlists/17/items"):
             for name in remote:
                 ET.SubElement(ET.SubElement(xml, "Track"), "Part", file=name)
+        elif url.endswith("/library/sections"):
+            ET.SubElement(xml, "Directory", key="4", type="artist", refreshing="0")
         else:
             assert url.endswith("/library/sections/4/all")
             name = kw["params"]["file="]
