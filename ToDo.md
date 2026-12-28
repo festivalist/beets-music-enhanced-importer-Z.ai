@@ -89,7 +89,7 @@ musik-dev-prinzipien):**
 4. btrfs-Snapshot vor Massen-Eingriffen (`sudo musik-fs-snapshot
    pre-import`).
 
-**Offene Folgeaufgaben vom 16.12.2026** (Codebasis `01e8615`).
+**Historische Folgeaufgaben vom 16.12.2026** (Codebasis `01e8615`).
 Bestand absichern (12.4–12.6, 12.8 und 5.14 lokal erledigt), weiter mit
 Zuordnung und Ersatz (3.4–3.6, 4.6 und 6.10–6.11 lokal erledigt). 2.12 ist seit dem
 17.12. lokal umgesetzt und isoliert geprüft. P0 kennzeichnet
@@ -1680,7 +1680,7 @@ drin sein.*
       mit temporärer beets-DB und simulierten Diensten. Formatabdeckung über
       die bestehenden Album-, Singleton-, VA-, Tier-3- und Playlist-Smokes,
       da die Story weder Matching noch Formatregeln ändert.
-      Veröffentlichung steht mit den lokalen Vorarbeiten an Lock und Spool aus.
+      Zusammen mit Lock und Spool am 28.12.2026 in main integriert.
       Folge zu 5.11/5.12. `musik/bot.py:169–205,280–297,434–458,552–573,598–609`
       unterscheidet Lock-Erwerb, Rückgabecode und Erfolg unvollständig. Fetch-Double
       mit Timeout, RC 1 und null Dateien endete als done. Nach simuliertem
@@ -1707,7 +1707,7 @@ drin sein.*
       im Testalbum nach Wiederaufnahme genau einen. Getestet wurden
       gezielt Wechsel, Identität, Qualität, Playlist, Lock und Jobsteuerung.
       Matching und Quellenformate bleiben unverändert.
-      Veröffentlichung steht mit den lokalen Vorarbeiten zu 3.6 aus.
+      Zusammen mit 3.6 am 28.12.2026 in main integriert.
       `musik/upgrades.py:345–362,679–712` vergleicht den besten Namens- und
       Dauertreffer mit dem Kandidaten. Ein unveränderter Testbestand mit 128 und 320
       kbit/s ergab replaced=1 trotz Mehrfachtreffer. Partial und ingest-pending
@@ -3625,6 +3625,11 @@ DB-Stichproben):**
       Import, Wiedergabe und VAD fehlt. 14.1 bleibt dafür offen, VAD
       weiter asap. Für die beobachtete Überschneidung wäre die
       Abspannanalyse separat zu prüfen.
+      **Nachprüfung 28.12.2026.** Zwischen 19:00 und 21:30 MEZ meldete
+      der Timer viermal aktive Wiedergabe. Die zehn Läufe fanden in
+      beiden Eingängen nichts zu importieren. Die Kombination aus
+      großer Importlast, Analyse und aktiver Wiedergabe bleibt unbelegt.
+      Keine Drosselung und kein weiterer Messjob eingerichtet.
 - [x] 14.2 [wontfix] **Plex-Server selbst nice-n:** PMS zieht
       dauerhaft ~50 % CPU (ps-Befund 14.12.).
       **VERWORFEN (Symptomfix) 2026-12-15:** die CPU ist der Scanner der
