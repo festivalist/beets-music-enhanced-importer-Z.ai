@@ -69,7 +69,8 @@ with tempfile.TemporaryDirectory() as tmp:
                     target = Path(os.fsdecode(it.path))
                     assert target.is_relative_to(music) and str(year) in str(target)
                     tags = OggOpus(target)
-                    assert tags["date"] == ["2024-02-29"] and tags["testtag"] == ["keep"]
+                    assert tags["date"] == ["2024-02-29"], (album, tags["date"])
+                    assert tags["testtag"] == ["keep"]
                     if original:
                         assert tags["originaldate"] == ["1998" if year == 1998 else "2000-02-29"]
                     assert OggOpus(src / "1.opus")["date"] == ["20240229"]

@@ -935,6 +935,8 @@ Rules baked in (no manual work needed):
 - **`beatport4` token** (preflight): an expired access token is refreshed
   automatically from the stored refresh token before the import starts
   (`tools\beatport_refresh.py` does the same standalone).
+- Use the versions in `requirements.txt` (beets 2.14.1 and MediaFile 0.17.0).
+  MediaFile 0.18.0 leaves compact Opus dates unchanged during import.
 - **Fresh installs** need an initialized beets database before verification.
   The first import initializes it. Only the disposable CI installation creates
   an empty database explicitly. If a previously used database is missing,

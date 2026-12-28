@@ -1,6 +1,14 @@
 # ToDo — offene Punkte & Story-Backlog
 
-- [ ] 6.19 **Dekodierung in der Linux-Suite prüfen**
+- [x] 6.20 **Datumsfelder auf allen Plattformen gleich schreiben**
+  28.12.2026. In isolierten Importen von Single, Album und EP mit beets
+  2.14.1 sowie 2.15.0 bleibt mit MediaFile 0.18.0 das Opus-Datum kompakt.
+  Mit 0.17.0 bestehen beide Kombinationen inklusive Quellschutz. Für
+  Installationen die geprüfte Kombination von Windows und Pi verwenden.
+  Vor einer Anhebung `smoke_import_dates.py` mit FFmpeg ausführen.
+
+- [x] 6.19 **Dekodierung in der Linux-Suite prüfen**
+  Lauf 52395055985 bestätigt alle vier Qualitäts- und Upgrade-Tests.
   Im separaten Smoke-Job fehlt FFmpeg für die vollständige Dekodierung.
   Akzeptanz sind grüne Qualitäts- und Upgrade-Tests ohne abgeschwächte Prüfung.
 

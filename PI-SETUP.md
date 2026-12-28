@@ -737,6 +737,8 @@ sudo systemctl start musik-bot
 - Download-Playlists (m3u), die auf Pi-Tracks zeigen, die hierbei als
   Duplikat ersetzt wurden: einmal `.venv/bin/python musik.py plex
   --playlist all` neu hochladen.
+- `requirements.txt` legt beets 2.14.1 und MediaFile 0.17.0 fest. Mit
+  MediaFile 0.18.0 bleiben kompakte Datumswerte in Opus-Dateien erhalten.
 - Vor dem ersten Import kann die Datenbank noch fehlen. Der Doctor legt
   sie beim Prüfen bewusst nicht an. Nur auf frischen CI-Runnern erzeugt
   `manual_tests/ci_empty_library.py` eine leere Testbibliothek. Fehlt eine
