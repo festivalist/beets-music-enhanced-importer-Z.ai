@@ -1,5 +1,9 @@
 # ToDo — offene Punkte & Story-Backlog
 
+- [x] 6.18 **Überholte CI-Läufe ablösen (28.12.2026)**
+  Für denselben Workflow und Branch zählt der jüngste Stand. Unabhängige
+  Plattformprüfungen innerhalb eines Laufs bleiben erhalten.
+
 - [ ] 6.17 [ready-for-agent] **Linux-Erstinstallation in CI prüfen**
   Für 12.6 muss eine fehlende Datenbank beim Doctor ein Fehler bleiben.
   Vor dem positiven Check eine leere Testbibliothek auf den beiden
