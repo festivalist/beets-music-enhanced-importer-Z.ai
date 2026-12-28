@@ -1,5 +1,11 @@
 # ToDo — offene Punkte & Story-Backlog
 
+**Betriebsstand 28.12.2026** Windows, GitHub und Pi verwenden `main`.
+Der geprüfte Code liegt in `a86df94`. Die älteren Hinweise auf lokale
+Vorarbeiten und noch ausstehende Deployments dokumentieren den damaligen
+Stand. Die Windows-Sicherung vor der Integration liegt lokal unter
+`sicherung/windows-2812`.
+
 - [x] 6.20 **Datumsfelder auf allen Plattformen gleich schreiben**
   28.12.2026. In isolierten Importen von Single, Album und EP mit beets
   2.14.1 sowie 2.15.0 bleibt mit MediaFile 0.18.0 das Opus-Datum kompakt.
@@ -22,13 +28,21 @@
   Vor dem positiven Check eine leere Testbibliothek auf den beiden
   frischen Ubuntu-Runnern initialisieren. Beide Installationsjobs müssen bestehen.
 
-- [ ] 6.16 [ready-for-agent] **Integration Windows, GitHub und Pi (28.12.2026)**
+- [x] 6.16 **Integration Windows, GitHub und Pi (28.12.2026)**
   Die Story-Branches und den Windows-Arbeitsstand zusammenführen, isolierte
   Suite auf beiden Plattformen und Linux-CI prüfen, main und Pi abgleichen.
   Akzeptanz ist derselbe Commit auf allen drei Systemen mit laufendem Bot.
   Windows 78/78. Der erste Pi-Test im Archiv zeigte vier Fehler durch
   vorzeitigen Zugriff auf den Zuordnungszähler. Die Prüfung verwendet
   jetzt direkt die Pfade. Ein leerer Bestandsabgleich erhält die alte M3U.
+  Abschluss mit 78/78 auf Windows und Linux. Pi 77/78 und erfolgreicher
+  Einzeltest nach Ergänzung der simulierten Section-Antwort für 2.20.
+  [GitHub-Lauf 52396617755](https://github.com/festivalist/beets-music-enhanced-importer-Z.ai/actions/runs/52396617755)
+  mit vier erfolgreichen Jobs inklusive x64-Einzelwiederholung.
+  Bot und Monitor aktiv, installierter Timer-Wrapper identisch. Erster
+  Timer-Lauf 23:15 bis 23:19 MEZ erfolgreich. Integritätsprüfung anhand
+  einer Kopie einschließlich WAL mit 47.116 Titeln in 3.699 Alben,
+  keine fehlenden Dateien oder Lesefehler.
 
 *Stand 2026-12-16 — Übergabestand für einen neuen Agenten. Der
 Agent-Kontext lebt jetzt komplett im git: AGENTS.md (Doktrin,
@@ -693,7 +707,9 @@ Die Modellwahl ist eine Empfehlung vom 16.12.2026 für GPT-6.2 und 6.1.
       10 bzw. 72 Positionen bleiben ohne sicheren Treffer. Bestätigte
       Wiederholungen und Repath sind im Plex-Smoke abgedeckt. Nach drei
       Läufen ohne Bestätigung desselben angenommenen Exports pausiert der
-      automatische Upload. Keine Live-Dateien umgeschrieben.
+      automatische Upload. Im ersten regulären Lauf bestätigte Plex alle
+      neun M3U-Exporte. Lesende Nachprüfung für Housewerk und Techno Beats
+      Mix bestätigte 109 bzw. 333 Part-Pfade in der erwarteten Reihenfolge.
       22.12.2026. Housewerk liefert 114/115, Techno Beats Mix 354/368
       Positionen. Jede fehlende Position wiederholt einen M3U-Pfad. Alle
       Pfade und IDs stimmen mit beets überein. Ein Pfad war per Plex-Dateisuche
