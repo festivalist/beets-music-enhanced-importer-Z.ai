@@ -1,10 +1,15 @@
 # ToDo — offene Punkte & Story-Backlog
 
+- [ ] 6.19 **Dekodierung in der Linux-Suite prüfen**
+  Im separaten Smoke-Job fehlt FFmpeg für die vollständige Dekodierung.
+  Akzeptanz sind grüne Qualitäts- und Upgrade-Tests ohne abgeschwächte Prüfung.
+
 - [x] 6.18 **Überholte CI-Läufe ablösen (28.12.2026)**
   Für denselben Workflow und Branch zählt der jüngste Stand. Unabhängige
   Plattformprüfungen innerhalb eines Laufs bleiben erhalten.
 
-- [ ] 6.17 [ready-for-agent] **Linux-Erstinstallation in CI prüfen**
+- [x] 6.17 **Linux-Erstinstallation in CI prüfen**
+  Ubuntu x64 und ARM64 haben den Erststart und Doctor in Lauf 52394471338 bestanden.
   Für 12.6 muss eine fehlende Datenbank beim Doctor ein Fehler bleiben.
   Vor dem positiven Check eine leere Testbibliothek auf den beiden
   frischen Ubuntu-Runnern initialisieren. Beide Installationsjobs müssen bestehen.
