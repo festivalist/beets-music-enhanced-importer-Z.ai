@@ -196,7 +196,8 @@ def _ingest_run(root: str | None, tok_before: str | None) -> int:
     # the final version per M3U, after the scan decision (2.8/2.14).
     final = {pl["m3u"]: pl for pl in pl_states + playlists_mod.repath(run=run)
              if pl.get("m3u")}
-    uploads = [pl for pl in final.values() if any(t.get("dest") for t in pl["tracks"])]
+    uploads = [pl for pl in final.values() if any(t.get("dest") for t in pl["tracks"])
+               and not playlists_mod.retry_exhausted(pl)]
     for line in playlists_mod.upload(uploads):
         print("ingest:", line)
     if not root and not failed:
@@ -434,7 +435,7 @@ def _watchlist_playlist_plans(root: str, ids=None,
                 "file": f"{artist} - {title}",
                 "artist": artist, "title": title,
             })
-            for field in ("spotify_track_id", "spotify_id", "track_id", "uri", "id"):
+            for field in ("spotify_track_id", "spotify_id", "track_id", "uri", "track_hash", "id"):
                 if t.get(field) is not None and t[field] != "":
                     entries[-1]["source_id"] = f"{field}:{t[field]}"
                     break
@@ -449,7 +450,8 @@ def _watchlist_playlist_plans(root: str, ids=None,
             continue
         if prev is not None:
             ts = prev.get("tracks") or []
-            same = ([playlists_mod.source_key(t) for t in ts]
+            same = (prev.get("mapping_version") == playlists_mod.MAPPING_VERSION
+                    and [playlists_mod.source_key(t) for t in ts]
                     == [playlists_mod.source_key(e) for e in entries])
             unmatched = sum(1 for t in ts if not t.get("dest"))
             # 13.5/14.5: fully matched lists need no DB lookup. For gaps

@@ -516,6 +516,7 @@ def _score(entry: dict, item: dict) -> int:
 
 
 _PREFIX_LEN = 4
+MAPPING_VERSION = 2
 
 
 class _ItemIndex:
@@ -561,6 +562,7 @@ def _match_entries(entries: list[dict], items: list[dict],
     """Resolve each position independently. Only a unique best score wins."""
     if index is None:
         index = _ItemIndex(items)
+    assignments = {}
     for entry in entries:
         cands = index.candidates(entry)
         if (entry.get("library_only") or "video_id" in entry) and not _norm(entry.get("title")):
@@ -580,9 +582,23 @@ def _match_entries(entries: list[dict], items: list[dict],
         if best_idx >= 0:
             entry["dest"] = items[best_idx]["path"]
             entry["item_id"] = items[best_idx]["id"]
+            if entry.get("source_id"):
+                assignments.setdefault(entry["dest"], []).append(
+                    (entry, _same_credit(entry, items[best_idx])))
         else:
             entry["dest"] = None
             entry.pop("item_id", None)
+
+    # A weaker title variant cannot reuse the exact match of another
+    # recording. Preserve every occurrence of the winning source ID.
+    for group in assignments.values():
+        if len({t["source_id"] for t, _ in group}) < 2:
+            continue
+        exact = {t["source_id"] for t, same in group if same}
+        for track, _ in group:
+            if len(exact) != 1 or track["source_id"] not in exact:
+                track["dest"] = None
+                track.pop("item_id", None)
 
 
 # --------------------------------------------------------------------------
@@ -793,8 +809,15 @@ def _export_key(pl: dict) -> str:
     return hashlib.sha256(data.encode("utf-8")).hexdigest()
 
 
+def retry_exhausted(pl: dict) -> bool:
+    failed = pl.get("plex_failures") or {}
+    return bool(pl.get("watchlist") and failed.get("count", 0) >= 3
+                and failed.get("export") == _export_key(pl))
+
+
 def needs_upload(pl: dict) -> bool:
     return bool(pl.get("m3u") and any(t.get("dest") for t in pl["tracks"])
+                and not retry_exhausted(pl)
                 and (pl.get("plex_pending")
                      or pl.get("plex", {}).get("export") != _export_key(pl)))
 
@@ -829,6 +852,7 @@ def write_m3u(pl: dict, path: str | None = None) -> str:
     with open(path, "w", encoding="utf-8") as fh:
         fh.write("\n".join(lines) + "\n")
     pl["m3u"] = path
+    pl["matched"] = sum(bool(t.get("dest")) for t in pl["tracks"])
     pl["plex_pending"] = True
     return path
 
@@ -870,15 +894,17 @@ def build(job, specs: list[dict] | None, ids_before: set[int] | None,
                 # watchlist planner skips the rebuild when the match count
                 # AND the library state this build saw are unchanged
                 "watchlist": spec.get("watchlist", False),
+                "mapping_version": MAPPING_VERSION,
                 "lib_token": run.token,
             }
             if old and old.get("plex"):
                 pl["plex"] = old["plex"]  # last confirmation, possibly older
+            if old and old.get("plex_failures"):
+                pl["plex_failures"] = old["plex_failures"]
             if not any(t.get("dest") for t in tracks) and any(
                     t.get("library_only") or "video_id" in t for t in tracks):
                 continue  # never replace an existing m3u with an empty file
             write_m3u(pl, prev_m3u)
-            pl["matched"] = sum(1 for t in tracks if t.get("dest"))
             _save_state(pl)
             states.append(pl)
     except Exception as e:
@@ -959,9 +985,17 @@ def upload(states: list[dict]) -> list[str]:
             pl["plex"] = {"uploaded": time.time(), "message": note,
                           "export": _export_key(pl)}
             pl["plex_pending"] = False
+            pl.pop("plex_failures", None)
             _save_state(pl)
         elif note:  # configured but failed
             pl["upload_failed"] = True
+            if pl.get("watchlist") and isinstance(note, plex_mod.UnconfirmedPlaylist):
+                export = _export_key(pl)
+                previous = pl.get("plex_failures") or {}
+                count = previous.get("count", 0) if previous.get("export") == export else 0
+                pl["plex_failures"] = {"export": export, "count": count + 1}
+                if retry_exhausted(pl):
+                    note += " — automatische Versuche für diese M3U ausgeschöpft"
             msgs.append(f"⚠️ {note}")
             pl["plex_pending"] = True
             _save_state(pl)
@@ -1075,7 +1109,8 @@ def rebuild(unit_paths: list[str]) -> list[dict]:
                 continue
             if all(t.get("dest") for t in pl.get("tracks", [])):
                 continue  # nothing to fill
-            run.match([t for t in pl["tracks"] if not t.get("dest")])
+            run.match(pl["tracks"] if pl.get("watchlist") else
+                      [t for t in pl["tracks"] if not t.get("dest")])
             write_m3u(pl)
             _save_state(pl)
             out.append(pl)
@@ -1147,7 +1182,7 @@ def repath(*, run: MatchRun | None = None) -> list[dict]:
             for t in dead:
                 t.pop("item_id", None)
                 t["dest"] = None
-            run.match(dead)
+            run.match(pl["tracks"] if pl.get("watchlist") else dead)
             write_m3u(pl)
             _save_state(pl)
             touched.append(pl)

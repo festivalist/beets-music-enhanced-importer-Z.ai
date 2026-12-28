@@ -676,7 +676,16 @@ Die Modellwahl ist eine Empfehlung vom 16.12.2026 für GPT-6.2 und 6.1.
       Auch Indie Rock Hits unter 200711 wieder 105/105 statt 103/105.
       Auf dem Pi und Windows jeweils 54/54 Smokes.
 
-- [ ] 2.17 [ready-for-agent] **P2 Wiederholte Playlist-Pfade nach Upgrades prüfen**
+- [x] 2.17 **P2 Wiederholte Playlist-Pfade nach Upgrades prüfen**
+      28.12.2026. MG liefert 119 bzw. 405 unterschiedliche Track-Hashes.
+      Die Reihenfolge entsprach dem gespeicherten Zustand, dessen M3U
+      alle zugeordneten Positionen enthielt. Unterschiedliche Künstler und
+      Versionen belegten dieselben Dateien. Auf der DB-Kopie ergibt die
+      neue Zuordnung 109 bzw. 333 eindeutige Pfade ohne Wiederholungen.
+      10 bzw. 72 Positionen bleiben ohne sicheren Treffer. Bestätigte
+      Wiederholungen und Repath sind im Plex-Smoke abgedeckt. Nach drei
+      Läufen ohne Bestätigung desselben angenommenen Exports pausiert der
+      automatische Upload. Keine Live-Dateien umgeschrieben.
       22.12.2026. Housewerk liefert 114/115, Techno Beats Mix 354/368
       Positionen. Jede fehlende Position wiederholt einen M3U-Pfad. Alle
       Pfade und IDs stimmen mit beets überein. Ein Pfad war per Plex-Dateisuche

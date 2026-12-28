@@ -1441,6 +1441,13 @@ Installer (70-musicgrabber) prüft Overlay-Datei und
   bis zu fünf Versuche pro Lauf, zehn Sekunden Abstand). Alte Zustände
   ohne Exportnachweis durchlaufen die Prüfung einmal neu. Bei Teilübernahme
   oder abweichender Reihenfolge die Plex-Part-Pfade mit der M3U vergleichen.
+  Seit 2.17 zählt auch der MG-`track_hash` als Quellkennung. Bei mehreren
+  Kennungen für dieselbe Datei gewinnt nur ein eindeutiger exakter Treffer
+  für Künstler und Titel. Wiederholungen derselben Quelle bleiben erhalten.
+  Nach drei Läufen mit angenommenem, aber unbestätigtem Export pausiert
+  der automatische Upload bis zur Änderung des Exports oder erfolgreicher
+  manueller Wiederholung über `musik plex --playlist "Name"`. Die Liste
+  bleibt als offen markiert. Verbindungsfehler zählen nicht mit.
   Fehlende Quelltreffer stehen separat in der Zuordnungsbilanz. Eine
   leere M3U wird nicht hochgeladen, eine vorhandene Plex-Liste bleibt bestehen.
   **Re-Download fehlender Dateien ist per compose-ENV global AUS**

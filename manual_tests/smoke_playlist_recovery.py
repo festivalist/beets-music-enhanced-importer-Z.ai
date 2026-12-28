@@ -508,6 +508,7 @@ print("11) watchlist plans from MG API (all enabled, disabled skipped) OK")
 
 # steady state (state complete + fully matched) is not planned again
 P._save_state({"job_id": "mg-KK", "name": "KK",
+               "mapping_version": P.MAPPING_VERSION,
                "state_file": "mg-KK",
                "tracks": [{"file": "Kettcar - Landungsbrücken",
                            "artist": "Kettcar", "title": "Landungsbrücken",

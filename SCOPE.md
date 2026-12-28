@@ -597,3 +597,9 @@ Katalogtreffer dürfen die Version nicht ändern. Bei fehlendem Download
 bleibt die Bestandsergänzung möglich, wenn Künstler und Titel einschließlich
 Versionszusatz stimmen, die Dauer höchstens drei Sekunden abweicht und
 keine widersprechende Quell-ID vorliegt. beets verwaltet die Bibliothek.
+
+*Scope change 2026-12-28 (Story 2.17). Watchlists unterscheiden die
+Quellkennungen auch bei gleichen Zielpfaden. Nach drei angenommenen,
+aber unbestätigten Zustellungen desselben Exports endet die automatische
+Wiederholung. Ein geänderter Export oder eine erfolgreiche manuelle
+Zustellung hebt die Sperre auf.*

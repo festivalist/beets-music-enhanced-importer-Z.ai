@@ -185,6 +185,7 @@ PX.requests.post = lambda *a, **kw: FakeResp(503)
 assert "503" in str(PL.upload(changed))
 saved = PL._load_state("mg-Mix")
 assert saved["plex"] == confirmed and saved["plex_pending"]
+assert not saved.get("plex_failures")  # transient outage, no accepted upload
 PX.requests.post = post
 accepted = [i["path"] for i in items[1:]]
 assert "verfügbar" in str(PL.upload(IN._build_plans(plans())))
@@ -213,6 +214,32 @@ assert len(touched) == 1 and PL.needs_upload(touched[0])
 accepted = [items[0]["path"]] * 2
 assert "2 Track(s)" in str(PL.upload(touched))
 assert not plans() and not PL.repath()
+
+# Real MG responses can expose only track_hash. A different version must
+# not borrow the sole file from an exact match, even during a repath.
+original = dict(artist="Artist", title="Quartz", track_hash="one")
+variant = dict(original, title="Quartz VIP", track_hash="two")
+current = [variant, original, original]
+mixed, = IN._build_plans(plans())
+assert [t.get("item_id") for t in mixed["tracks"]] == [None, 1, 1]
+assert mixed["tracks"][0]["source_id"] == "track_hash:two"
+assert mixed["matched"] == 2
+mixed["tracks"][0]["dest"] = os.path.join(tmp, "gone.flac")
+PL._save_state(mixed)
+healed, = PL.repath()
+assert [t.get("item_id") for t in healed["tracks"]] == [None, 1, 1]
+accepted = [items[0]["path"]]
+for i in range(3):
+    messages = PL.upload([healed] if not i else IN._build_plans(plans()))
+    assert "1/2" in str(messages)
+assert "ausgeschöpft" in str(messages) and not plans()
+assert PL._load_state("mg-Mix")["plex_pending"]
+current = [original, dict(original, track_hash="another")]
+ambiguous, = IN._build_plans(plans())
+assert not ambiguous["matched"]
+current = [original]
+assert "verfügbar" in str(PL.upload(IN._build_plans(plans())))
+assert not plans()
 current = []
 assert IN._build_plans(plans(), drop_empty=True) == []
 assert PL._load_state("mg-Mix")["tracks"] == [] and not plans()

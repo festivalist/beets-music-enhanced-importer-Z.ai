@@ -710,6 +710,10 @@ def check_playlist(m3u_path: str) -> tuple[bool, str]:
         return False, f"Zustellung ungeklärt ({type(exc).__name__})"
 
 
+class UnconfirmedPlaylist(str):
+    """PMS accepted the upload but could not confirm the ordered paths."""
+
+
 def upload_playlist(m3u_path: str, title: str | None = None) -> tuple[bool, str]:
     """Import an m3u file server-side (POST /playlists/upload — the same
     endpoint python-plexapi's m3ufilepath uses).
@@ -737,6 +741,7 @@ def upload_playlist(m3u_path: str, title: str | None = None) -> tuple[bool, str]
             return False, "Plex-Playlist: keine nutzbare Musik-Section gefunden"
         last_err = ""
         for attempt in range(max(1, cfg["playlist_attempts"])):
+            unconfirmed = False
             if attempt:
                 time.sleep(cfg["playlist_wait"])
                 # Targets checked by playlists.upload may vanish during the wait.
@@ -756,6 +761,7 @@ def upload_playlist(m3u_path: str, title: str | None = None) -> tuple[bool, str]
             pl = _find_uploaded_playlist(cfg, m3u_path)
             last_err = _delivery_error(cfg, pl, expected)
             if last_err:
+                unconfirmed = True
                 continue
             if name and pl["title"] != name and not _rename_playlist(cfg, pl["id"], name):
                 last_err = "Umbenennung fehlgeschlagen"
@@ -764,7 +770,8 @@ def upload_playlist(m3u_path: str, title: str | None = None) -> tuple[bool, str]
                           f" Track(s) in Plexamp verfügbar")
         hint = " — später erneut: musik plex --playlist " \
                f"\"{os.path.splitext(os.path.basename(m3u_path))[0]}\""
-        return False, f"Plex-Playlist-Import fehlgeschlagen ({last_err}){hint}"
+        message = f"Plex-Playlist-Import fehlgeschlagen ({last_err}){hint}"
+        return False, UnconfirmedPlaylist(message) if unconfirmed else message
     except requests.RequestException as e:
         return False, f"Plex nicht erreichbar: {str(e)[:120]}"
     except (ET.ParseError, ValueError) as e:

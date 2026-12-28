@@ -263,7 +263,12 @@ even when the length is unchanged. After a failed or partial upload,
 the next ingest with the watchlist available retries the same M3U path
 without re-matching an unchanged library. Older upload records without
 a verified export are checked by re-uploading once. An empty export
-does not delete an existing Plex playlist.
+does not delete an existing Plex playlist. When different source IDs map
+to one file, only a unique exact artist and title match keeps it. Repeats
+of that source retain their positions. After three runs in which Plex
+accepts the same export but cannot confirm the ordered paths, automatic
+uploads pause until the export changes or a manual retry succeeds.
+Connection errors do not count toward this limit.
 
 Tracks still parked in review are left out; a later `/asis`
 import fills them in and re-uploads automatically. Manual retry:

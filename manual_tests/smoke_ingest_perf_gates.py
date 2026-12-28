@@ -80,6 +80,7 @@ def set_prev(matched, tracks):
             os.remove(path)
         return
     st = {"job_id": "mg-WL", "name": "WL", "tracks": tracks,
+          "mapping_version": PL.MAPPING_VERSION,
           "matched": matched, "lib_token": PL.library_token()}
     PL._save_state(st)
 
