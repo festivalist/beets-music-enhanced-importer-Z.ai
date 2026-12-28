@@ -1441,7 +1441,11 @@ Installer (70-musicgrabber) prüft Overlay-Datei und
   Bei aktivem Upload versucht der nächste Ingest mit erreichbarer Watchlist
   nach der Scan-Entscheidung denselben M3U-Pfad erneut (standardmäßig
   bis zu fünf Versuche pro Lauf, zehn Sekunden Abstand). Alte Zustände
-  ohne Exportnachweis durchlaufen die Prüfung einmal neu. Bei Teilübernahme
+  durchlaufen bei fehlendem Exportnachweis einmal die Prüfung. Bei
+  unbestätigten Pfaden oder HTTP 500 und aktivem Scan der Musik-Section
+  wartet der Client bis zu 60 Sekunden auf dessen Ende. Dann folgt genau
+  ein weiterer Versuch mit unveränderter M3U und erneuter Pfadprüfung.
+  Bei Teilübernahme
   oder abweichender Reihenfolge die Plex-Part-Pfade mit der M3U vergleichen.
   Seit 2.17 zählt auch der MG-`track_hash` als Quellkennung. Bei mehreren
   Kennungen für dieselbe Datei gewinnt nur ein eindeutiger exakter Treffer

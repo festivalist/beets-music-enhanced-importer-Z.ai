@@ -718,7 +718,12 @@ Die Modellwahl ist eine Empfehlung vom 16.12.2026 für GPT-6.2 und 6.1.
       die Extended-Version blieb erhalten. Wiederholungsimport mit drei
       Bestandstreffern, report --verify ohne fehlende Pfade. Kein
       produktiver Playlist-Upload im Test. Regression in smoke_yt_recording.
-- [ ] 2.20 [ready-for-agent] **P2 Playlist nach Plex-Scan vervollständigen**
+- [x] 2.20 **P2 Playlist nach Plex-Scan vervollständigen**
+      28.12.2026. Nur bei unbestätigten Pfaden oder HTTP 500 und laufendem
+      Scan der Ziel-Section wartet der Client bis zu 60 Sekunden. Nach
+      beobachtetem Scanende prüft er die M3U und versucht genau eine weitere
+      Zustellung. Tests mit Teilimport, falscher Reihenfolge, Dauerlauf,
+      fremder Section und unbekanntem Status in smoke_plex_delivery.py.
       Bei der Live-Abnahme endeten die Upload-Versuche mit 31/50 Pfaden.
       Nach dem Scan bestätigte ein weiterer Upload 50/50. Nur bei noch
       laufendem Scan einen begrenzten Nachlauf vorsehen, anschließend

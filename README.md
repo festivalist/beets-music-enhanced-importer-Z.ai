@@ -254,6 +254,9 @@ tracks keep their original positions. The resulting
 `.m3u` in `<library>/_playlists/` is uploaded to PMS (`POST
 /playlists/upload` — the same endpoint python-plexapi uses). The upload
 makes up to `playlist_attempts` attempts per run while the scan catches up.
+If the paths remain unconfirmed or Plex returns HTTP 500 while the target
+music section is scanning, the client waits up to 60 seconds for that scan
+to finish. It retries once after completion if the export is unchanged.
 Success requires the exported M3U count and the ordered file paths in
 Plex to agree, including repeats. The match summary separately lists
 source tracks still missing from the export.

@@ -98,6 +98,7 @@ def _parse_sections(xml_text: str) -> list[dict]:
             sid = (d.get("key") or "").rstrip("/").rsplit("/", 1)[-1].strip()
         entry = {"id": sid, "title": d.get("title", ""),
                  "type": d.get("type", ""),
+                 "refreshing": d.get("refreshing"),
                  "locations": [loc.get("path", "") for loc in d.findall("Location")]}
         if not sid:
             entry["raw"] = " ".join(
@@ -714,6 +715,27 @@ class UnconfirmedPlaylist(str):
     """PMS accepted the upload but could not confirm the ordered paths."""
 
 
+def _scan_finished(cfg: dict, section: str) -> bool:
+    """Wait only for an observed active music scan, never for unknown state."""
+    deadline = time.monotonic() + 60
+    try:
+        for poll in range(13):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            sections = all_sections(cfg, timeout=min(5, remaining))
+            state = next((s.get("refreshing") for s in sections
+                          if s["id"] == section and s["type"] == "artist"), None)
+            if state == "0":
+                return poll > 0 and time.monotonic() <= deadline
+            if state != "1" or poll == 12:
+                break
+            time.sleep(min(5, max(0, deadline - time.monotonic())))
+    except (requests.RequestException, ET.ParseError, ValueError):
+        pass  # Keep the original upload error visible.
+    return False
+
+
 def upload_playlist(m3u_path: str, title: str | None = None) -> tuple[bool, str]:
     """Import an m3u file server-side (POST /playlists/upload — the same
     endpoint python-plexapi's m3ufilepath uses).
@@ -740,13 +762,22 @@ def upload_playlist(m3u_path: str, title: str | None = None) -> tuple[bool, str]
         if not sec:
             return False, "Plex-Playlist: keine nutzbare Musik-Section gefunden"
         last_err = ""
-        for attempt in range(max(1, cfg["playlist_attempts"])):
-            unconfirmed = False
-            if attempt:
+        attempts = max(1, cfg["playlist_attempts"])
+        unconfirmed = False
+        scan_candidate = False
+        for attempt in range(attempts + 1):
+            if attempt == attempts:
+                if not scan_candidate or not _scan_finished(cfg, sec[0]):
+                    break
+                if _export_paths(m3u_path) != expected:
+                    return False, "Plex-Playlist: M3U während des Scans geändert"
+            elif attempt:
                 time.sleep(cfg["playlist_wait"])
+            if attempt:
                 # Targets checked by playlists.upload may vanish during the wait.
                 if any(not os.path.isfile(path) for path in expected):
                     return False, "Plex-Playlist: Ziel fehlt, Upload zurückgestellt"
+            unconfirmed = scan_candidate = False
             r = requests.post(
                 f"{cfg['url']}/playlists/upload",
                 headers=_headers(cfg),
@@ -754,6 +785,7 @@ def upload_playlist(m3u_path: str, title: str | None = None) -> tuple[bool, str]
                 timeout=TIMEOUT,
             )
             if r.status_code != 200:
+                scan_candidate = r.status_code == 500
                 body = (r.text or "").strip()[:150]
                 last_err = (f"HTTP {r.status_code}"
                             + (f": {body}" if body else ""))
@@ -761,7 +793,7 @@ def upload_playlist(m3u_path: str, title: str | None = None) -> tuple[bool, str]
             pl = _find_uploaded_playlist(cfg, m3u_path)
             last_err = _delivery_error(cfg, pl, expected)
             if last_err:
-                unconfirmed = True
+                unconfirmed = scan_candidate = True
                 continue
             if name and pl["title"] != name and not _rename_playlist(cfg, pl["id"], name):
                 last_err = "Umbenennung fehlgeschlagen"

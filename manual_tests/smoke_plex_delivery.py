@@ -49,3 +49,37 @@ with tempfile.TemporaryDirectory() as tmp:
         assert post.call_count == 2
         assert all(c.kwargs["params"]["path"] == str(path) for c in post.call_args_list)
         put.assert_not_called()
+
+        # A partial upload gets one final attempt only when the target
+        # music section transitions from scanning to idle.
+        listing = listing[:len(listing)//2]
+        def section(value, key="1"):
+            return plex._parse_sections(
+                f'<MediaContainer><Directory type="artist" key="{key}" '
+                f'refreshing="{value}"/></MediaContainer>')
+
+        for responses, expected_posts in (
+                ([section("0")], 1), ([section("1", "2")], 1),
+                ([section("1"), section("")], 1), ([section("1")] * 13, 1),
+                ([section("1"), section("0")], 2)):
+            post.reset_mock()
+            tracks = files[:3]
+            def deliver(*args, **kwargs):
+                if post.call_count == 2:
+                    tracks.extend(files[3:])
+                return Mock(status_code=200)
+            post.side_effect = deliver
+            with patch.object(plex, "all_sections", side_effect=responses), \
+                    patch.object(plex.time, "sleep") as sleep:
+                ok, note = plex.upload_playlist(str(path))
+                assert ok == (expected_posts == 2), note
+                assert post.call_count == expected_posts and sleep.call_count <= 12
+                if not ok:
+                    assert isinstance(note, plex.UnconfirmedPlaylist)
+        post.reset_mock()
+        post.side_effect = None
+        tracks = files[::-1]
+        with patch.object(plex, "all_sections", side_effect=[section("1"), section("0")]), \
+                patch.object(plex.time, "sleep"):
+            ok, note = plex.upload_playlist(str(path))
+            assert not ok and "Reihenfolge" in note and post.call_count == 2
