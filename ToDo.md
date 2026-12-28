@@ -4,6 +4,9 @@
   Die Story-Branches und den Windows-Arbeitsstand zusammenführen, isolierte
   Suite auf beiden Plattformen und Linux-CI prüfen, main und Pi abgleichen.
   Akzeptanz ist derselbe Commit auf allen drei Systemen mit laufendem Bot.
+  Windows 78/78. Der erste Pi-Test im Archiv zeigte vier Fehler durch
+  vorzeitigen Zugriff auf den Zuordnungszähler. Die Prüfung verwendet
+  jetzt direkt die Pfade. Ein leerer Bestandsabgleich erhält die alte M3U.
 
 *Stand 2026-12-16 — Übergabestand für einen neuen Agenten. Der
 Agent-Kontext lebt jetzt komplett im git: AGENTS.md (Doktrin,
@@ -11,7 +14,7 @@ Telegram-Hinweise), `.agents/skills/`, `docs/agents/`, PI-SETUP, SCOPE
 und diese Datei. Ältere Detail-Historie steht in den Story-Einträgen
 unten.*
 
-**Deploy-Stand Pi (192.168.50.43, ArgonEON; geprüft 16.12. ~14:00):**
+**Historischer Deploy-Stand Pi (192.168.50.43, ArgonEON; 16.12. ~14:00):**
 Checkout auf `47fce70` — **5.9/5.10 deployt + live verifiziert
 (16.12. 07:20:** Wrapper `/usr/local/bin/musik-ingest-timer` in der
 Unit, echter Lauf Exit 0, Lock-Skip-Maske getestet, b011 endete

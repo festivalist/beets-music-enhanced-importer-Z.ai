@@ -153,6 +153,12 @@ assert "Smells" not in content
 print("m3u OK ->", m3u)
 print(P.summarize(pl))
 
+# A library fallback without a match must preserve the previous export.
+empty = dict(spec, entries=[dict(e4, library_only=True)])
+assert not P.build(FakeJob(), [empty], ids_before=None)
+assert open(m3u, encoding="utf-8").read() == content
+assert P._load_state(FakeJob.job_id)["matched"] == 2
+
 # 5) rebuild after '/asis': e4's track now exists -> filled, order kept
 items.append({"id": 9, "path": "C:\\Music\\S\\1991 - Nevermind\\01 Smells Like Teen Spirit.m4a",
               "title": "Smells Like Teen Spirit", "artist": "Nirvana",

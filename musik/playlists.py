@@ -874,7 +874,8 @@ def build(job, specs: list[dict] | None, ids_before: set[int] | None,
             }
             if old and old.get("plex"):
                 pl["plex"] = old["plex"]  # last confirmation, possibly older
-            if not pl["matched"] and any(t.get("library_only") or "video_id" in t for t in tracks):
+            if not any(t.get("dest") for t in tracks) and any(
+                    t.get("library_only") or "video_id" in t for t in tracks):
                 continue  # never replace an existing m3u with an empty file
             write_m3u(pl, prev_m3u)
             pl["matched"] = sum(1 for t in tracks if t.get("dest"))
