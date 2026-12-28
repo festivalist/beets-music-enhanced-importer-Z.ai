@@ -286,34 +286,26 @@ def verify(state: dict, fix: bool = False) -> dict:
     m3u-referenced files later archived by cleanup) are removed from the
     DB (the files are already lost, so nothing is deleted on disk).
     """
-    from .engine import open_library, setup_beets
+    from . import integrity
 
-    setup_beets()
-    lib = open_library()
-    out = {
-        "albums": 0,
-        "items": 0,
-        "albums_missing_art": 0,
-        "albums_missing_genre": 0,
-        "items_missing_path": 0,
-        "removed_dead_items": 0,
+    try:
+        lib, identity = integrity.open_checked()
+        items = list(lib.items())
+        findings = integrity.inspect_items(lib, identity, items)
+        albums = list(lib.albums())
+        if fix:
+            with integrity.repair(lib, identity, findings):
+                pass
+    except integrity.CHECK_ERRORS as exc:
+        return {"errors": [str(exc)], "items_missing_path": None, "removed_dead_items": 0}
+    return {
+        "albums": len(albums),
+        "items": len(items) - findings.removed,
+        "albums_missing_art": sum(
+            not a.artpath or not os.path.isfile(openable(os.fsdecode(a.artpath)))
+            for a in albums),
+        "albums_missing_genre": sum(not getattr(a, "genres", None) for a in albums),
+        "items_missing_path": len(findings.missing),
+        "removed_dead_items": findings.removed,
+        "errors": findings.errors,
     }
-    albums = list(lib.albums())
-    out["albums"] = len(albums)
-    out["items"] = len(list(lib.items()))
-    for a in albums:
-        if not a.artpath or not os.path.isfile(openable(os.fsdecode(a.artpath))):
-            out["albums_missing_art"] += 1
-        if not getattr(a, "genres", None):
-            out["albums_missing_genre"] += 1
-    for item in lib.items():
-        if not os.path.isfile(openable(os.fsdecode(item.path))):
-            out["items_missing_path"] += 1
-            if fix:
-                print(f"verify --fix: removing dead item #{item.id} "
-                      f"{item.artist} - {item.title}")
-                item.remove(delete=False)
-                out["removed_dead_items"] += 1
-    if fix:
-        out["items"] = len(list(lib.items()))
-    return out

@@ -14,8 +14,8 @@ the MusicGrabber staging only; typical addition: the Windows dropzone
 Invoked periodically by musik-ingest.timer (every 15 min) so the staging
 areas stay transient and nothing enters the library unprocessed. MG's own
 Playlists/<Name>/ staging dirs are consumed too (Story 2.2, planned per
-root like interrupted fetch jobs); stray .m3u files are scene packaging
-and get archived by the sweep.
+root like interrupted fetch jobs). Only completed units are eligible
+for source cleanup.
 """
 
 import os
@@ -96,66 +96,29 @@ def _activity(phase: str, detail: str = "") -> None:
         pass
 
 
-def _prune_empty_children(root: str, keep: set[str] = ()) -> None:
-    """Remove empty child dirs below root, deepest first so emptied
-    husks cascade away in one pass. The root itself and every path in
-    `keep` (the other configured roots — nested roots stay anchored,
-    as in the pre-10.1 pruner) are never removed. Hidden dirs are
-    neither entered nor removed: MusicGrabber 4.4 creates its
-    .mg_staging job dir before the first file lands, and deleting one
-    mid-job would fail the download (Story 10.1)."""
-    from .scan import walk_visible
-
-    protected = {os.path.normcase(os.path.abspath(root))}
-    protected.update(os.path.normcase(os.path.abspath(k)) for k in keep)
-    candidates = []
-    for dirpath, _dirs, _filenames in walk_visible(root):
-        if os.path.normcase(os.path.abspath(dirpath)) not in protected:
-            candidates.append(dirpath)
-    for dirpath in sorted(candidates, key=len, reverse=True):
-        try:
-            os.rmdir(dirpath)  # succeeds only when empty
-        except OSError:
-            pass
-
-
-def _scene_packaging_junk(root: str) -> list[str]:
-    """Scene-packaging files (.nfo/.sfv/.log/.m3u/.txt) below root,
-    outside hidden directories — inside .mg_staging they belong to a
-    running MusicGrabber job and must stay (Story 10.1)."""
-    from .scan import is_audio, walk_visible
-
-    junk = []
-    for dirpath, _dirs, filenames in walk_visible(root):
-        junk += [os.path.join(dirpath, f) for f in filenames
-                 if not is_audio(f)
-                 and f.lower().endswith(('.nfo', '.sfv', '.log', '.m3u', '.txt'))]
-    return junk
-
-
 def cmd_ingest(root: str | None = None) -> int:
     """One ingest run — timer, CLI, bot or upgrade batch (the caller holds
     the ingest.lock). Story 5.6: a run that dies after changing the DB
     leaves the pending scan, no matter who called it."""
     from . import plex as plex_mod
-    from .playlists import library_token
 
     # 5.6: the run's "did the DB change at all" fingerprint, taken before
     # anything in this run touches the DB (the spool drains first and may
     # import). Imports and pure removals (cleanup, upgrade leftovers) are
     # decided on it, and a scan still pending from an earlier run is
     # caught up.
-    tok_before = library_token()
-    try:
-        return _ingest_run(root, tok_before)
-    except BaseException:
-        plex_mod.defer_sync(tok_before)
-        raise
+    with plex_mod.watch_library():
+        tok_before = plex_mod._db_token()
+        try:
+            return _ingest_run(root, tok_before)
+        except BaseException:
+            plex_mod.defer_sync(tok_before)
+            raise
 
 
 def _ingest_run(root: str | None, tok_before: str | None) -> int:
     # Spooled Monitor-Aktionen zuerst (Story 9.6): hier läuft der ingest.lock
-    # bereits (systemd-flock oder Bot-Executor) — der Ingest bleibt die
+    # bereits (CLI oder Bot-Executor) — der Ingest bleibt die
     # einzige schreibende Instanz und liefert die echten Ergebnisse in die
     # Job-Records, statt dass Aktionen an Dauerbetrieb abprallen.
     from . import spool as spool_mod
@@ -191,15 +154,8 @@ def _ingest_run(root: str | None, tok_before: str | None) -> int:
             import traceback
             traceback.print_exc()
             failed.append((r, e))
-    # Imported units MOVE their files away — empty husk dirs would pile
-    # up in the dropzone forever (keep_root protects them as MG layout
-    # anchors). Prune empty CHILD dirs everywhere; the roots themselves
-    # stay (SMB drop targets must exist between timer runs) and
-    # ensure_staging_layout() below re-anchors the MusicGrabber root
-    # (Albums/Playlists/Singles).
-    root_set = {os.path.normcase(os.path.abspath(r)) for r in roots}
-    for r in roots:
-        _prune_empty_children(r, keep=root_set)
+    # Only cleanup may remove source files or empty directories. A second
+    # unconditional prune here would bypass its DB and unit checks (12.5).
     # MG's downloader expects its layout anchors host-side (ENOENT
     # incident 2026-10-09); no-op for roots that are not MG staging
     from .musicgrabber import ensure_staging_layout
@@ -216,14 +172,17 @@ def _ingest_run(root: str | None, tok_before: str | None) -> int:
     # yet this chain used to run per staging root — two roots rebuilt all
     # playlists twice per cycle.
     _activity("playlists")
-    watchlist_plans = _watchlist_playlist_plans(_mg_root(roots), ids_before)
-    wl_names = {p["specs"][0]["name"] for p in watchlist_plans}
-    pl_states = _build_plans(
-        [p for p in plans if p["specs"][0]["name"] not in wl_names])
-    pl_states += _build_plans(watchlist_plans, drop_empty=True)
-
+    # Even an unchanged watchlist owns its name. A local sidecar must
+    # never overwrite its saved order while the planner skips the build.
+    wl_names: set[str] = set()
+    watchlist_plans = _watchlist_playlist_plans(_mg_root(roots), ids_before, wl_names)
     from . import plex as plex_mod
     from . import playlists as playlists_mod
+
+    run = playlists_mod.MatchRun()
+    pl_states = _build_plans(
+        [p for p in plans if p["specs"][0]["name"] not in wl_names], run=run)
+    pl_states += _build_plans(watchlist_plans, drop_empty=True, run=run)
 
     # 13.7 + 5.6: ONE decision for the whole run — Plex is asked when the
     # DB changed (imports, removals) or a scan from an earlier run is
@@ -233,24 +192,29 @@ def _ingest_run(root: str | None, tok_before: str | None) -> int:
         print("ingest:", msg)
     elif not plex_mod._changed_since(tok_before):
         print("ingest: nichts importiert — Plex-Scan übersprungen (13.7)")
-    if pl_states:
-        for line in playlists_mod.upload(pl_states):
-            print("ingest:", line)
-    # Story 2.8: quality replacements age playlist m3u paths (the old
-    # library file is trashed when a better copy wins). Re-resolve aged
-    # entries and re-upload the touched playlists — upload replaces by
-    # file path, so this is idempotent.
-    for line in playlists_mod.upload(playlists_mod.repath()):
+    # Repath can supersede a build or a retry in this same run. Send only
+    # the final version per M3U, after the scan decision (2.8/2.14).
+    final = {pl["m3u"]: pl for pl in pl_states + playlists_mod.repath(run=run)
+             if pl.get("m3u")}
+    uploads = [pl for pl in final.values() if any(t.get("dest") for t in pl["tracks"])]
+    for line in playlists_mod.upload(uploads):
         print("ingest:", line)
+    if not root and not failed:
+        from . import tip_playlist
+        tip_playlist.sync_after_ingest()
     _activity("idle")
     if failed:
         raise failed[0][1]
     return 0
 
 
-def _has_mg_layout(root: str) -> bool:
-    return (os.path.basename(os.path.normpath(root)).lower() == "musicgrabber"
-            or os.path.isdir(os.path.join(root, "musicgrabber")))
+def _mg_staging_root(root: str) -> str | None:
+    """Resolve the selected root only, never a sibling dropzone."""
+    root = os.path.normpath(root)
+    if os.path.basename(root).lower() == "musicgrabber":
+        return root
+    child = os.path.join(root, "musicgrabber")
+    return child if os.path.isdir(child) else None
 
 
 def _mg_root(roots: list[str]) -> str:
@@ -262,7 +226,7 @@ def _mg_root(roots: list[str]) -> str:
     review unit from this staging gets as-is'd (rebuild keys on "unit
     paths live under job_dir")."""
     for r in roots:
-        if _has_mg_layout(r):
+        if _mg_staging_root(r) is not None:
             return r
     from .paths import incoming_dir
 
@@ -270,7 +234,7 @@ def _mg_root(roots: list[str]) -> str:
     return default if os.path.isdir(default) else roots[0]
 
 
-def _build_plans(plans: list[dict], drop_empty: bool = False) -> list[dict]:
+def _build_plans(plans: list[dict], drop_empty: bool = False, *, run=None) -> list[dict]:
     """Story 2.2 + 2.7 + 2.9: map the planned entries to library paths,
     write state + m3u, print one summary per playlist. Returns the
     playlist states for the upload. drop_empty: a brand-new watchlist with
@@ -278,14 +242,25 @@ def _build_plans(plans: list[dict], drop_empty: bool = False) -> list[dict]:
     and heals as tracks arrive."""
     from . import playlists as playlists_mod
 
+    run = run or playlists_mod.MatchRun()
     states: list[dict] = []
     for plan in plans:
-        got = playlists_mod.build(plan["job"], plan["specs"], plan["ids"])
+        if "retry" in plan:
+            pl = plan["retry"]
+            try:
+                # Restore a lost or stale M3U from the saved mapping.
+                playlists_mod.write_m3u(pl)
+            except OSError as e:
+                print(f"ingest: Playlist {pl['name']} bleibt offen ({e})")
+                continue
+            got = [pl]
+        else:
+            got = playlists_mod.build(plan["job"], plan["specs"], plan["ids"], run=run)
+        for s in got:
+            print("ingest: " + playlists_mod.summarize(s))
         if drop_empty:
             got = [s for s in got
                    if any(t.get("dest") for t in s.get("tracks", []))]
-        for s in got:
-            print("ingest: " + playlists_mod.summarize(s))
         if not got:
             print("ingest: playlist build leer")
         states += got
@@ -296,8 +271,8 @@ def _mg_playlist_plans(root: str, ids=None) -> list[dict]:
     """Story 2.2: MusicGrabber playlist staging (Playlists/<Name>/) —
     the scanned units force singleton split (playlist tracks belong on
     their real albums / Singles, not as one VA album) and the playlist
-    specs get prepared for the post-import build. [] on roots without a
-    musicgrabber/Playlists subtree. `ids`: the run's pre-import item-id
+    specs get prepared for the post-import build. Accept the MG staging
+    directory or its parent. `ids`: the run's pre-import item-id
     snapshot (14.5 — one library load per run instead of one per plan)."""
     from types import SimpleNamespace
 
@@ -305,8 +280,10 @@ def _mg_playlist_plans(root: str, ids=None) -> list[dict]:
     from . import state as state_mod
     from .playlists import _safe_filename
 
-    orig_marker = os.path.normpath(
-        os.path.join(root, "musicgrabber", "Playlists"))
+    staging = _mg_staging_root(os.path.abspath(root))
+    if staging is None:
+        return []
+    orig_marker = os.path.join(staging, "Playlists")
     norm_marker = os.path.normcase(orig_marker)
     if not os.path.isdir(orig_marker):
         return []
@@ -406,18 +383,17 @@ def _fetch_playlist_plans(root: str, ids=None) -> list[dict]:
     return plans
 
 
-def _watchlist_playlist_plans(root: str, ids=None) -> list[dict]:
+def _watchlist_playlist_plans(root: str, ids=None,
+                              active_names: set[str] | None = None) -> list[dict]:
     """Story 2.9: playlist specs straight from MG's watchlist DB — the
     API provides name + the full tracked order for EVERY enabled
     watchlist, regardless of where the files landed (use_playlists_dir=0
     writes into Singles/<Artist>/ where the 2.2 machinery never looks;
     live case 'Techno Beats Mix' 18.11.) and independent of MG's own m3u
     regeneration timing. The watchlist spec therefore SUPERSEDES the 2.2
-    plan for the same name (caller skips it). Steady-state cheap: a
-    watchlist is only planned when its state is missing, incomplete
-    (fewer tracks than the API lists — new downloads arrived), has
-    unmatched entries that were not yet checked against the current
-    library, or when the library changed since the last build (heal).
+    plan for the same name (caller skips it). Compare the ordered source
+    before skipping a build. A pending delivery alone reuses the saved
+    mapping without loading the library.
     [] when MG is unreachable. `root` is the MusicGrabber staging root
     (doubles as the states' job_dir), `ids` the run's pre-import
     snapshot."""
@@ -445,7 +421,9 @@ def _watchlist_playlist_plans(root: str, ids=None) -> list[dict]:
             print(f"ingest: watchlist {pl.get('name')} tracks nicht "
                   f"lesbar ({str(e)[:80]})")
             continue
-        tracks = tr.get("tracks", tr) if isinstance(tr, dict) else (tr or [])
+        tracks = tr.get("tracks") if isinstance(tr, dict) else tr
+        if not isinstance(tracks, list):
+            continue
         entries = []
         for t in tracks:
             artist = (t.get("artist") or "").strip()
@@ -456,31 +434,37 @@ def _watchlist_playlist_plans(root: str, ids=None) -> list[dict]:
                 "file": f"{artist} - {title}",
                 "artist": artist, "title": title,
             })
-        if not entries:
+            for field in ("spotify_track_id", "spotify_id", "track_id", "uri", "id"):
+                if t.get(field) is not None and t[field] != "":
+                    entries[-1]["source_id"] = f"{field}:{t[field]}"
+                    break
+        if tracks and not entries:
             continue
         name = (pl.get("name") or "").strip() or "MG Watchlist"
+        if active_names is not None:
+            active_names.add(name)
         states = playlists_mod.state_for_job(f"mg-{_safe_filename(name)}")
         prev = states[0] if len(states) == 1 else None
+        if not entries and not prev:
+            continue
         if prev is not None:
             ts = prev.get("tracks") or []
+            same = ([playlists_mod.source_key(t) for t in ts]
+                    == [playlists_mod.source_key(e) for e in entries])
             unmatched = sum(1 for t in ts if not t.get("dest"))
-            if len(ts) >= len(entries) and not unmatched:
-                continue  # steady state: complete and fully matched
-            # 13.5: permanently-unmatched entries made the old guard fire
-            # every cycle (~970 re-matched tracks/15 min). Steady also when
-            # NOTHING changed. 14.5: "unchanged" is decided on the DB FILE
-            # (library_token: mtime+size) — the 13.5 variant compared two
-            # item counts, each paid for with a full 12 s library load per
-            # watchlist, and never agreed when one side skipped dead rows.
-            # The heal path stays intact: every import writes the DB file
-            # and thereby re-arms the rebuild.
-            tok = playlists_mod.library_token()
-            if (tok is not None
-                    and len(ts) >= len(entries)
-                    and prev.get("matched") == len(ts) - unmatched
-                    and prev.get("lib_token") == tok
-                    and [t.get("file") for t in ts]
-                    == [e["file"] for e in entries]):
+            # 13.5/14.5: fully matched lists need no DB lookup. For gaps
+            # only a known, unchanged token can suppress a new match.
+            steady = same and not unmatched
+            if same and unmatched and prev.get("matched") == len(ts) - unmatched:
+                tok = playlists_mod.library_token()
+                steady = tok is not None and prev.get("lib_token") == tok
+            if steady:
+                if playlists_mod.needs_upload(prev):
+                    from .plex import plex_config
+                    cfg = plex_config()
+                    if cfg and cfg.get("playlists", True):
+                        plans.append({"specs": [{"name": name, "entries": entries}],
+                                      "retry": prev})
                 continue
         plans.append({
             "job": SimpleNamespace(
@@ -488,7 +472,7 @@ def _watchlist_playlist_plans(root: str, ids=None) -> list[dict]:
                 job_dir=os.path.normpath(root),
                 query="",
             ),
-            "specs": [{"name": name, "entries": entries}],
+            "specs": [{"name": name, "entries": entries, "watchlist": True}],
             "ids": ids,
         })
         print(f"ingest: watchlist playlist „{name}“ "
@@ -508,13 +492,26 @@ def _ingest_one(root: str, ids_before=None) -> list[dict]:
     from . import scan as scan_mod
     from .scan import collect_audio_tree
 
-    if not os.path.isdir(root) or not collect_audio_tree(root):
+    if not os.path.isdir(root):
+        return []
+    cleanup_mod.source_boundaries(root)
+    from .upgrades import delivery_marker
+    from .paths import incoming_path
+    from .guard import _is_under, _norm
+
+    marker = delivery_marker()
+    if os.path.lexists(marker):
+        singles = _norm(os.path.join(incoming_path(), "musicgrabber", "Singles"))
+        if _is_under(singles, _norm(root)) or _is_under(_norm(root), singles):
+            raise RuntimeError(f"Ungeklärte MG-Upgrade-Lieferung: {marker}")
+    if not collect_audio_tree(root):
         print(f"ingest: staging empty — nothing to do ({root})")
         return []
 
     print(f"ingest: processing {root}")
     _activity("scan", root)
-    scan_mod.cmd_scan(root)
+    from .outcomes import check_rc
+    check_rc("Scan", scan_mod.cmd_scan(root))
 
     # The staging root persists (keep_root) and MusicGrabber reuses
     # Singles/<Artist>/ — so a decided unit can RECEIVE NEW FILES later.
@@ -545,9 +542,12 @@ def _ingest_one(root: str, ids_before=None) -> list[dict]:
         state_mod.save(st)
         print(f"ingest: reopened {reopened} decided unit(s) with new files")
 
-    # Gap-aware pre-pass: album already in the library -> only missing
-    # tracks stay; one-track units become singletons (Singles\ path).
-    for note in fetch_mod.prepare_units(root):
+    # Snapshot playlist order and apply MG's singleton split before the
+    # album pre-pass can move even one track (including interrupted fetches).
+    mg_plans = _mg_playlist_plans(root, ids_before)
+    fetch_plans = _fetch_playlist_plans(root, ids_before)
+    playlist_dirs = [p["job"].job_dir for p in fetch_plans]
+    for note in fetch_mod.prepare_units(root, playlist_dirs=playlist_dirs):
         print(f"ingest: {note}")
 
     # Enrich-Gate (Befund 2026-10-20): _outcome listete historisch ALLE
@@ -563,22 +563,15 @@ def _ingest_one(root: str, ids_before=None) -> list[dict]:
         and state_mod.path_under(k, rk)
     }
 
-    # Story 2.2: MusicGrabber playlist dirs — singleton split + specs
-    mg_plans = _mg_playlist_plans(root, ids_before)
-    # Story 2.7: fetch staging dirs (interrupted bot jobs) — same contract
-    # (Story 2.9's watchlist specs are root-independent and planned by
-    # the caller once per run; they supersede 2.2 plans of the same name)
-    fetch_plans = _fetch_playlist_plans(root, ids_before)
-
     print("ingest: running import (musicbrainz chain)")
     _activity("import", root)
-    engine.cmd_import(only=root)
+    check_rc("Import", engine.cmd_import(only=root))
 
     # include_pending: staging must never linger — everything decidable
     # gets decided, tag-complete rest import on their own tags.
     print("ingest: asis fallback for review/unmatched/pending units")
     _activity("asis", root)
-    asis_mod.cmd_asis(only=root, include_pending=True)
+    check_rc("As-is", asis_mod.cmd_asis(only=root, include_pending=True, automatic=True))
 
     if os.path.isdir(root):
         # keep_root: the staging root is a docker bind-mount source —
@@ -586,19 +579,6 @@ def _ingest_one(root: str, ids_before=None) -> list[dict]:
         # MusicGrabber container (PermissionError for the PUID user).
         cleanup_mod.cmd_cleanup(root=root, keep_root=True)
     os.makedirs(root, exist_ok=True)
-
-    # Scene packaging sweep: .nfo/.sfv/.log/.m3u/.txt are import-
-    # irrelevant junk (the tags carry everything) — cleanup skips dirs
-    # that still hold audio (review/pending units), so their packaging
-    # would linger forever and block the husk prune (live 2026-10-11:
-    # 32 nfo husks after a 454-file drop). Cover images stay — they can
-    # still serve as art sources.
-    junk = _scene_packaging_junk(root)
-    if junk:
-        from . import trash as trash_mod
-        trash_mod.trash_files(junk, 'source-cleanup',
-                              detail='scene packaging (ingest sweep)')
-        print(f"ingest: archived {len(junk)} packaging file(s) from staging")
 
     counts, albums = _outcome(root, only_new_vs=pre_decided)
     if albums:

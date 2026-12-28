@@ -14,6 +14,7 @@ by the autotagger. Nothing is moved during a scan.
 
 import os
 import re
+import stat
 import time
 from collections import Counter
 
@@ -50,11 +51,16 @@ def is_audio(name: str) -> bool:
 
 
 def openable(path: str) -> str:
-    """Windows long-path-safe path (mirrors beets' util.syspath)."""
-    p = os.path.abspath(path)
-    if os.name == "nt" and len(p) > 240 and not p.startswith("\\\\?\\"):
-        p = "\\\\?\\" + p
-    return p
+    """Make paths absolute and let beets prefix long Windows paths, including UNC."""
+    path = os.fsdecode(path)
+    if os.name == "nt" and path.startswith("\\\\?\\"):
+        return path  # extended paths are already absolute and must stay verbatim
+    absolute = os.path.abspath(path)
+    if os.name == "nt" and len(absolute.encode("utf-16-le", "surrogatepass")) > 240 * 2:
+        from beets.util import syspath
+
+        return syspath(absolute)
+    return absolute
 
 
 def audio_files_in(d: str) -> list[str]:
@@ -62,9 +68,19 @@ def audio_files_in(d: str) -> list[str]:
         names = os.listdir(d)
     except OSError:
         return []
-    return sorted(
-        os.path.join(d, n) for n in names if os.path.isfile(os.path.join(d, n)) and is_audio(n)
-    )
+    files = []
+    for name in names:
+        if not is_audio(name):
+            continue
+        path = os.path.join(d, name)
+        try:
+            if not stat.S_ISREG(os.stat(openable(path)).st_mode):
+                continue
+        except OSError:
+            # Keep listed audio in the unit so the probe can retry or defer it.
+            pass
+        files.append(path)
+    return sorted(files)
 
 
 def is_hidden(name: str) -> bool:
@@ -95,14 +111,72 @@ def file_duration(path: str) -> float | None:
     return None
 
 
-def readable_file(path: str) -> bool:
-    """False for corrupt/unparseable audio (e.g. 'can't sync to MPEG
-    frame'). Such a file can never be imported; scan excludes it from
-    the unit and the engine archives it to _trash/corrupt."""
+def _format_error(path: str) -> str:
+    """Return a parser finding only. Mutagen can wrap OS errors several times."""
     try:
-        return mutagen.File(openable(path)) is not None
+        return "unrecognized" if mutagen.File(openable(path)) is None else ""
+    except mutagen.MutagenError as exc:
+        causes = [exc]
+        seen = set()
+        while causes:
+            err = causes.pop()
+            if not isinstance(err, BaseException) or id(err) in seen:
+                continue
+            seen.add(id(err))
+            if isinstance(err, OSError):
+                raise err
+            causes.extend((err.__cause__, err.__context__, *err.args))
+        if type(exc) is mutagen.MutagenError:
+            raise  # generic parser failure is insufficient evidence
+        return f"{type(exc).__module__}.{type(exc).__name__}: {exc}"
+
+
+def readable_file(path: str) -> bool:
+    """Boolean gate for callers that only need positive evidence."""
+    try:
+        return not _format_error(path)
     except Exception:
         return False
+
+
+def corrupt_evidence(path: str) -> dict | None:
+    """Only a stable, fully readable file can have a confirmed format defect."""
+    from . import trash_journal as journal
+
+    name = openable(path)
+    before = journal.file_version(name)
+    finding = _format_error(path)
+    if not finding:
+        return None
+    checksum = journal.digest(name)
+    if before != journal.file_version(name):
+        raise OSError("file changed while reading")
+    return {"version": before, "sha256": checksum, "finding": finding}
+
+
+def defer_read(unit: dict, path: str, reason: str) -> None:
+    unit.setdefault("read_errors", {})[path] = reason
+    if path in (unit.get("unreadable_files") or ()):
+        unit["unreadable_files"].remove(path)
+        unit.get("corrupt_evidence", {}).pop(path, None)
+    state_mod.set_status(unit, "error", f"rescan required: {path} ({reason})")
+
+
+def verify_exclusions(unit: dict) -> bool:
+    """Recheck before import and before quarantine, including legacy state."""
+    if unit.get("read_errors"):
+        return False
+    for path in tuple(unit.get("unreadable_files") or ()):
+        previous = (unit.get("corrupt_evidence") or {}).get(path)
+        try:
+            current = corrupt_evidence(path)
+        except Exception as exc:
+            defer_read(unit, path, f"{type(exc).__name__}: {exc}")
+            return False
+        if not current or previous != current:
+            defer_read(unit, path, "readable again" if not current else "changed or unverified file")
+            return False
+    return True
 
 
 def tag_of(path: str, field: str) -> str:
@@ -484,12 +558,20 @@ def parse_folder_guess(path: str) -> dict:
 
 def make_unit(path: str, import_path: str, files: list[str], kind: str,
               source: str = "scan") -> dict:
-    # Corrupt files never enter the unit: beets would error the whole
-    # import task on them; the engine trashes them after the run.
     good: list[str] = []
-    bad: list[str] = []
-    for f in files:
-        (good if readable_file(f) else bad).append(f)
+    bad = {}
+    errors = {}
+    for filename in files:
+        f = os.path.normpath(filename)
+        try:
+            evidence = corrupt_evidence(f)
+        except Exception as exc:
+            errors[f] = f"{type(exc).__name__}: {exc}"
+            continue
+        if evidence:
+            bad[f] = evidence
+        else:
+            good.append(f)
     files = good
     durs = [file_duration(f) for f in files]
     total = sum(d for d in durs if d)
@@ -502,7 +584,10 @@ def make_unit(path: str, import_path: str, files: list[str], kind: str,
         or (durs and total / max(n, 1) >= 480)
     ):
         hints.append("vinyl")
-    split_hint = should_split(files, kind)
+    from .yt_playlist import MANIFEST
+
+    split_hint = (os.path.basename(path).startswith("fetch-")
+                  and os.path.isfile(os.path.join(path, MANIFEST))) or should_split(files, kind)
     if split_hint:
         hints.append("multi-artist-dir")
     if files and max(len(f) for f in files) > 240:
@@ -534,7 +619,9 @@ def make_unit(path: str, import_path: str, files: list[str], kind: str,
         "artists_seen": seen,
         "year_guess": guess_year(import_path),
         "guessed": parse_folder_guess(import_path),
-        "unreadable_files": [os.path.normpath(f) for f in bad],
+        "unreadable_files": list(bad),
+        "corrupt_evidence": bad,
+        "read_errors": errors,
         "meta_files": meta_files,
         "status": "pending" if n else "ignored",
         "reason": "" if n else (
@@ -542,6 +629,8 @@ def make_unit(path: str, import_path: str, files: list[str], kind: str,
             else "no audio files found (cue-only rip?)"
         ),
     }
+    if errors:
+        defer_read(unit, *next(iter(errors.items())))
     return unit
 
 
@@ -561,7 +650,8 @@ def parse_playlist(pfile: str, root: str) -> tuple[list[str], list[str]]:
         target = os.path.normpath(
             os.path.join(base, line) if not os.path.isabs(line) else line
         )
-        if os.path.isfile(target) and is_audio(target):
+        if (os.path.isfile(target) and is_audio(target)
+                and not any(p.startswith(".upgrade-") for p in os.path.realpath(target).split(os.sep))):
             found.append(target)
         else:
             missing.append(line)
@@ -683,10 +773,8 @@ def note_side_files(d: str, units: list[dict], notes: list[str]) -> None:
 
 
 def walk_visible(d: str):
-    """os.walk over d with hidden directories pruned — the ONE place the
-    Story 10.1 rule lives for walkers (hidden dirs are invisible to the
-    ingest); listdir-based readers go through subdirs_of. Callers must
-    not mutate the yielded dirs list."""
+    """Scan audio with hidden directories pruned (Story 10.1).
+    Cleanup shares is_hidden and also checks source ownership."""
     for cur, dirs, files in os.walk(d):
         dirs[:] = [n for n in dirs if not is_hidden(n)]
         yield cur, dirs, files
@@ -718,6 +806,14 @@ def merge_unit(existing: dict, key: str, u: dict) -> str:
         existing[key] = u
         return "added"
     old = existing[key]
+    if u.get("read_errors") or old.get("read_errors"):
+        # A partial scan must never inherit a decision, and a clean rescan
+        # must unblock even when the list of good files stayed the same.
+        for field in _DECISION_FIELDS:
+            old.pop(field, None)
+        old.update(u)
+        old["updated"] = time.time()
+        return "reopened" if not u.get("read_errors") else "kept"
     old_files = {os.path.normcase(f) for f in old.get("files") or []}
     new_files = {os.path.normcase(f) for f in u.get("files") or []}
     changed = old_files != new_files
@@ -725,7 +821,7 @@ def merge_unit(existing: dict, key: str, u: dict) -> str:
     for k in ("files", "n_files", "total_duration", "hints",
               "artists_seen", "import_path", "kind", "source",
               "singleton", "split_into_singletons", "year_guess",
-              "guessed", "unreadable_files", "meta_files"):
+              "guessed", "unreadable_files", "corrupt_evidence", "read_errors", "meta_files"):
         if k in u:
             old[k] = u[k]
     # A newly-detected dead unit (e.g. cue-only rip) that never
@@ -796,7 +892,7 @@ def cmd_scan(root: str) -> int:
         # error im Monitor (Live-Fall: 1001-Albums-Unit, deren Dateien der
         # Mega-Zyklus importiert hatte, während der alte IndexError-Status
         # stehen blieb).
-        if u.get("status") not in ("review", "unmatched", "network", "error"):
+        if u.get("read_errors") or u.get("status") not in ("review", "unmatched", "network", "error"):
             continue
         files = u.get("files") or []
         if files and not any(os.path.isfile(openable(f)) for f in files):
@@ -840,4 +936,7 @@ def cmd_scan(root: str) -> int:
     if corrupt:
         print(f"corrupt audio files excluded from units: {corrupt} "
               "(archived to _trash/corrupt after their unit's import)")
+    blocked = sum(bool(u.get("read_errors")) for u in new_units)
+    if blocked:
+        print(f"units deferred after read errors: {blocked} (retry on next scan)")
     return 0

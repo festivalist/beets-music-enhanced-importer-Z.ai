@@ -31,9 +31,7 @@ if [[ -n "$LIB" && -d "$LIB" ]]; then
     else
         mark "✓" "Musik-Root $LIB (lokaler Ordner)"
     fi
-    if as_user "$RUN_USER" touch "$LIB/.verify-probe" 2>/dev/null; then
-        rm -f "$LIB/.verify-probe"
-    else
+    if ! write_probe "$LIB" 2>/dev/null; then
         mark "✗" "Schreibrechte fehlen: $RUN_USER darf nicht in $LIB schreiben"
     fi
 else

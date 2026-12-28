@@ -86,7 +86,11 @@ _Avoid_: Review-Liste
 
 **Bot-Job**:
 Ein Eintrag in der Telegram-Bot-Warteschlange (state/bot-jobs.json):
-Queued → Running → Done/Error. Fetch-Jobs merken sich ihren
+Queued → Running → Done/Partial/Error/Unverified. Bei Album-Jobs
+bezeichnet `done` die vollständig belegte Edition, `partial` einen
+bestätigten Teilbestand und `error` null bestätigte Aufnahmen oder
+einen Ausführungsfehler. `unverified` beendet den Job, wenn Referenz,
+eindeutige Edition oder Ingest-Lock fehlen. Fetch-Jobs merken sich ihren
 Staging-Ordner (`staging_dir`); nach einem Neustart werden sie
 gebounct (resume) statt mit „Link erneut schicken" liegen gelassen.
 

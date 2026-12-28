@@ -91,7 +91,7 @@ def main() -> int:
                              "album": "Alpha", "year": "2001",
                              "distance": 0.1, "source": "mb",
                              "n_tracks": 12},
-                            {"id": "cand-2", "artist": "A Two",
+                            {"id": 12345, "artist": "A Two",
                              "album": "Beta", "year": "2002",
                              "distance": 0.2, "source": "mb"}]
         # Story 5.12: letzte Entscheidung hängt an der Unit und wandert
@@ -226,13 +226,24 @@ def main() -> int:
             #    kind-review-Job; ohne decisions / unbekanntes Vokabular → 400
             code, out = _post(port, "/api/action", {"action": "review"})
             assert code == 400 and "decisions fehlt" in out["error"], (code, out)
+            shown = snap["review"][0]
+            assert [c["id"] for c in shown["candidates"]] == ["cand-1", "12345"]
+            selection = {"unit_path": shown["path"], "decision": "accept",
+                         "candidate_id": shown["candidates"][0]["id"],
+                         "unit_version": shown["unit_version"]}
+            for change in ({"candidate_id": None}, {"candidate_id": "12345"},
+                           {"unit_version": "old"}, {"unit_version": None}):
+                code, out = _post(port, "/api/action", {
+                    "action": "review", "decisions": [{**selection, **change}]})
+                assert code == 409 and "neu auswählen" in out["error"], out
             code, out = _post(port, "/api/action", {
                 "action": "review",
-                "decisions": [{"unit_path": r"C:\lib\review-album",
-                               "decision": "accept"}]})
+                "decisions": [selection]})
             assert code == 200, (code, out)
             revjob = qget()
             assert revjob["kind"] == "review", revjob
+            assert revjob["decisions"][0]["candidate_id"] == "cand-1"
+            assert revjob["decisions"][0]["unit_version"] == shown["unit_version"]
             assert revjob["decisions"][0]["decision"] == "accept", revjob
             assert revjob["decisions"][0]["unit_path"].endswith(
                 "review-album"), revjob
@@ -246,15 +257,10 @@ def main() -> int:
             code, _out, _hdr = _get(port, "/api/nope")
             assert code == 404, code
 
-            # 7) Story 13.8: bot_restart (Pause der 13.4-Abnahme) — nur
-            #    ein Batch im Status `running` ist pausierbar; der Kill
-            #    ist ein verzögerter Prozess-Ende, KEIN Queue-Job
-            #    (der serielle Worker würde ihn erst NACH dem Batch
-            #    ausführen). _KILLER ersetzt den echten os._exit.
-            upgrades_mod.state_dir = lambda: sd  # Module-Bindung
-            BH.RESTART_KILL_DELAY = 0.05
-            fired: list[int] = []
-            BH._KILLER = lambda: fired.append(1)
+            # Pause signals the active worker directly, without a queue job.
+            upgrades_mod.state_dir = lambda: sd
+            event = threading.Event()
+            upgrades_mod._pauses["upg-1-b013"] = event
             upgrades_mod.save({
                 "scanned_ts": time.time(), "candidates": [],
                 "batches": [
@@ -271,14 +277,15 @@ def main() -> int:
                 "action": "bot_restart", "batch_id": "upg-1-b014"})
             assert code == 400 and "laufender Batch" in out["error"], \
                 (code, out)
-            assert fired == [], fired  # Validierung schlägt vor dem Kill
+            assert not event.is_set()
             code, out = _post(port, "/api/action", {
                 "action": "bot_restart", "batch_id": "upg-1-b013"})
             assert code == 200, (code, out)
             assert out.get("queued") is None, out  # kein Job → keine id
             assert "Fortsetzen" in out.get("text", ""), out
-            time.sleep(0.5)
-            assert fired == [1], fired  # verzögerter Kill, genau einmal
+            assert event.is_set()
+            assert upgrades_mod.load()["batches"][0]["status"] == "running"
+            upgrades_mod._pauses.clear()
             assert queue.qsize() == 0, queue.qsize()  # nichts in der Queue
             # nichts in die Job-Persistenz geschrieben
             assert not [j for j in jobs_mod.load_jobs()
@@ -296,6 +303,26 @@ def main() -> int:
                            "bot_restart", "upgSigOf", "upgdone",
                            "last_action", "ing.open"):
                 assert marker in page, marker
+            # 9.14: an old running job stays addressable past the 30-row cutoff.
+            records = [{"id": str(i), "text": "test", "status": "queued"}
+                       for i in range(101)]
+            records[0]["status"] = "running"
+            store = os.path.join(sd, "bot-jobs.json")
+            with open(store, "w", encoding="utf-8") as fh:
+                json.dump(records, fh)
+            code, out, _ = _get(port, "/api/status")
+            assert code == 200 and len(out["jobs_all"]) == 101, len(out["jobs_all"])
+            assert out["jobs"]["running_job"]["id"] == "0"
+            assert out["jobs"]["queued"] == 100
+            with open(store, "wb") as fh:
+                fh.write(b"[broken")
+            code, out, _ = _get(port, "/api/status")
+            assert code == 503 and "Jobspeicher" in out["error"], (code, out)
+            code, out = _post(port, "/api/action", {"action": "ingest"})
+            assert code == 503 and "Jobspeicher" in out["error"], (code, out)
+            with open(store, "rb") as fh:
+                assert fh.read() == b"[broken"
+            assert queue.empty()
         finally:
             srv.shutdown()
             loop.call_soon_threadsafe(loop.stop)

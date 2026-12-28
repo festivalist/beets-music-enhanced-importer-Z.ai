@@ -9,8 +9,7 @@ POST /api/action   → Auftrag in die bestehende Bot-Job-Queue — derselbe
                      Worker, dasselbe ingest.lock wie Telegram-Jobs.
                      Aktionen: asis, retry, ingest, upgrade_scan,
                      upgrade_batch, upgrade_decide — plus bot_restart
-                     (Story 13.8: Pause-Knopf der 13.4-Abnahme; beendet
-                     den Bot-Prozess bewusst OHNE Queue, s. dort)
+                     (direkte Pausenanforderung an den laufenden Worker)
 
 Keine Auth: Betriebsart ist LAN-only ohne Port-Forwarding — dieselbe
 Postur wie die MusicGrabber-UI. Konfiguration unter
@@ -27,6 +26,7 @@ from . import cookies as cookies_mod
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import jobs as jobs_mod
+from . import review as review_mod
 from . import spool as spool_mod
 from . import state as state_mod
 
@@ -36,7 +36,7 @@ DEFAULT_PORT = 8283
 # (deckungsgleich mit _asis_candidates im Bot).
 CANDIDATE_STATUSES = ("review", "unmatched", "network", "pending")
 # review.csv-Vokabular (review.py) + reviewbare Ausgangs-Statusse
-REVIEW_DECISIONS = ("accept", "accept2", "override", "unmatched", "ignore")
+REVIEW_DECISIONS = (*review_mod.CANDIDATE_RANK, "override", "unmatched", "ignore")
 REVIEWABLE_STATUSES = ("review", "unmatched", "network")
 
 _refs: dict | None = None
@@ -74,14 +74,14 @@ def snapshot() -> dict:
          for u in state_mod.units(st).values()),
         key=lambda u: (u["status"], u["path"] or ""))
     # Review-Liste reicher als die slim Units: Kandidaten-Labels für die
-    # Aktions-Buttons im Tab (Story 9.5), ohne ids — die Apply-Logik liest
-    # sie selbst aus dem state.
+    # Aktions-Buttons mit genau der angezeigten ID und Unit-Version.
     review = []
     for u in state_mod.units(st).values():
         if u.get("status") != "review":
             continue
         review.append({
             "path": u.get("path"),
+            "unit_version": review_mod.unit_version(u),
             "reason": (u.get("reason") or "")[:200],
             "updated": u.get("updated"),
             "n_files": len(u.get("files") or []),
@@ -91,11 +91,12 @@ def snapshot() -> dict:
             "guessed": {k: (u.get("guessed") or {}).get(k, "")
                         for k in ("artist", "album")},
             "candidates": [
-                {"source": c.get("source", ""), "artist": c.get("artist", ""),
+                {"id": review_mod.cand_id(u, rank),
+                 "source": c.get("source", ""), "artist": c.get("artist", ""),
                  "album": c.get("album", ""), "year": c.get("year", ""),
                  "distance": c.get("distance", ""),
                  "n_tracks": c.get("n_tracks")}
-                for c in (u.get("candidates") or [])[:3]
+                for rank, c in enumerate((u.get("candidates") or [])[:3], 1)
             ],
         })
     review.sort(key=lambda u: u["path"] or "")
@@ -125,16 +126,18 @@ def snapshot() -> dict:
     except OSError:
         backlog = None
         by_root = None
+    records = jobs_mod.load_jobs()
     all_jobs = [
         {"id": j.get("id"), "status": j.get("status"),
+         "terminal": j["status"] in jobs_mod.FINISHED_STATUSES,
          "kind": j.get("kind"),
          "text": (j.get("text") or "")[:80],
          "summary": (j.get("summary") or "")[:200],
          "created": j.get("created"), "finished": j.get("finished")}
-        for j in jobs_mod.load_jobs()[-30:]
+        for j in records
     ]
     return {
-        "jobs": jobs_mod.queue_stats(),
+        "jobs": jobs_mod.queue_stats(records),
         # komplette Historie (slim) — das Tab verfolgt damit die eigenen
         # Aufträge bis zum ECHTEN Ergebnis (Story 9.6, kein stilles
         # Verfallen mehr)
@@ -159,7 +162,7 @@ def snapshot() -> dict:
         "backlog": {"audio_files": backlog, "by_root": by_root},
         # Story 10.10: offene Nutzer-Entscheidungen im Spool — das Tab
         # zeigt den Zähler, bis der Ingest sie geflusht hat
-        "spool": spool_mod.open_actions(),
+        "spool": spool_mod.open_actions(records),
         # Story 3.3: Upgrade-Kandidaten als Leichte-Sicht (Counts + Batches;
         # die Track-Liste holt das Tab on-demand über /api/upgrades)
         "upgrades": _upgrades_summary_safe(),
@@ -204,41 +207,8 @@ def handle_action(payload: dict) -> tuple[int, dict]:
     return 400, {"error": f"unbekannte Aktion: {action!r}"}
 
 
-# Story 13.8: Delay zwischen HTTP-Antwort und Prozess-Ende — die Antwort
-# muss zuerst durch den Socket, bevor systemd den Restart übernimmt.
-RESTART_KILL_DELAY = 1.0
-# Test-Hook: ersetzt den echten Selbst-Kill (os._exit), sonst würde der
-# Smoke den eigenen Testprozess töten. Live-Pfad: bot._self_restart_now.
-_KILLER = None
-
-
-def _kill_for_restart() -> None:
-    """Der 5.9-Primitiv: Prozess abrupt beenden (exit 75), systemd
-    (Restart=on-failure, RestartSec=15) startet neu — im neuen Prozess
-    heilt reconcile_stale() den Zombie-Batch beim Boot (Story 13.4)."""
-    print("bot_http: Pause (13.8) — Bot-Prozess endet für den "
-          "systemd-Restart", flush=True)
-    if _KILLER is not None:
-        _KILLER()
-        return
-    from .bot import _self_restart_now
-
-    _self_restart_now()
-
-
 def _action_bot_restart(payload: dict) -> tuple[int, dict]:
-    """Story 13.8: Pause-Knopf der 13.4-Abnahme — den Bot MITTEN im
-    laufenden Batch beenden, ohne etwas im Terminal zu tippen.
-
-    Validierung gegen state/upgrades.json: nur ein Batch im Status
-    `running` ist pausierbar (ohne Lauf wäre es ein sinnloser Restart,
-    der auch laufende Ingest-/Fetch-Jobs abbrechen würde — die
-    recover_interrupted() beim Boot wieder einreiht).
-
-    Absichtlich NICHT als Job über die Bot-Queue: der Worker ist
-    seriell, ein Restart-Auftrag würde erst NACH dem laufenden Batch
-    ausgeführt — die Pause käme zu spät. Der Kill läuft deshalb direkt
-    im HTTP-Thread-Timer, nachdem die Antwort rausgeschrieben ist."""
+    """Compatibility action name. Signal the worker without interrupting it."""
     from . import upgrades as upgrades_mod
 
     bid = (payload.get("batch_id") or "").strip()
@@ -251,13 +221,10 @@ def _action_bot_restart(payload: dict) -> tuple[int, dict]:
     if batch.get("status") != "running":
         return 400, {"error": f"Batch {bid} ist {batch.get('status')} — "
                               "nur ein laufender Batch ist pausierbar"}
-    text = (f"⏸️ Batch {bid} pausiert: der Bot endet in "
-            f"{RESTART_KILL_DELAY:g} s, systemd startet neu "
-            "(RestartSec=15). Der Boot heilt den Batch auf "
-            "ingest-pending (13.4) — dann ▶️ Fortsetzen drücken; "
-            "bereits geholte Tracks werden NICHT erneut geladen.")
-    threading.Timer(RESTART_KILL_DELAY, _kill_for_restart).start()
-    return 200, {"queued": None, "text": text}
+    if not upgrades_mod.request_pause(bid):
+        return 409, {"error": "Batch ist nicht mehr aktiv"}
+    return 200, {"queued": None, "text": f"Pause für {bid} angefordert. "
+                 "Fortsetzen erscheint nach dem sicheren Speichern."}
 
 
 def _action_upgrade_batch(payload: dict) -> tuple[int, dict]:
@@ -273,7 +240,7 @@ def _action_upgrade_batch(payload: dict) -> tuple[int, dict]:
     if batch is None:
         return 400, {"error": f"unbekannter Batch: {bid!r} (nach einem "
                               "Rescan den neuen Plan benutzen)"}
-    if batch.get("status") not in ("queued", "error", "ingest-pending",
+    if batch.get("status") not in ("queued", "error", "ingest-pending", "paused",
                                    "partial"):
         return 400, {"error": f"Batch {bid} ist {batch.get('status')} — "
                               "nicht anstoßbar"}
@@ -329,8 +296,15 @@ def _action_review(payload: dict) -> tuple[int, dict]:
                 or unit.get("status") not in REVIEWABLE_STATUSES):
             bad.append(d.get("unit_path", "?"))
             continue
+        selection = {}
+        if decision in review_mod.CANDIDATE_RANK:
+            selection = {"candidate_id": d.get("candidate_id"),
+                         "unit_version": d.get("unit_version")}
+            if not review_mod.matches_selection(unit, {"decision": decision, **selection}):
+                return 409, {"error": review_mod.RESELECT}
         canon.append({
             "unit_path": unit.get("path") or d["unit_path"],
+            **selection,
             "decision": decision,
             "override_artist": (d.get("override_artist") or "").strip(),
             "override_album": (d.get("override_album") or "").strip(),
@@ -377,9 +351,7 @@ def _enqueue_job(text: str, **fields) -> tuple[int, dict]:
         refs = _refs
     if not refs:
         return 503, {"error": "Bot-Queue nicht bereit (Bot startet noch?)"}
-    job = jobs_mod.add_job(text, 0)
-    job.update(fields)
-    jobs_mod.update_job(job["id"], **fields)  # restart-sicher auf Disk
+    job = jobs_mod.add_job(text, 0, **fields)
     fut = asyncio.run_coroutine_threadsafe(refs["queue"].put(job),
                                            refs["loop"])
     fut.result(timeout=10)
@@ -441,7 +413,10 @@ class _Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         path = self.path.split("?")[0]
         if path == "/api/status":
-            self._json(200, snapshot())
+            try:
+                self._json(200, snapshot())
+            except jobs_mod.JobStoreError as exc:
+                self._json(503, {"error": str(exc)})
         elif path == "/api/upgrades":
             # Story 3.3: kompletter Upgrade-Zustand — on-demand (Tab
             # öffnet die Sektion / Scan ändert scanned_ts), nicht im 5-s-Poll
@@ -468,5 +443,9 @@ class _Handler(BaseHTTPRequestHandler):
         except ValueError:
             self._json(400, {"error": "ungültiges JSON"})
             return
-        code, out = handle_action(payload)
+        try:
+            code, out = handle_action(payload)
+        except jobs_mod.JobStoreError as exc:
+            self._json(503, {"error": str(exc)})
+            return
         self._json(code, out)

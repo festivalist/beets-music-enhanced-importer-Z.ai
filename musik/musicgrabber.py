@@ -11,7 +11,9 @@ to it on localhost.
 """
 
 import os
+from pathlib import Path, PurePosixPath
 import re
+import tempfile
 import time
 
 import requests
@@ -41,6 +43,10 @@ class MGNoResults(Exception):
 
 class MGJobFailed(Exception):
     """Download job failed or did not finish in time."""
+
+
+class MGJobTimeout(MGJobFailed):
+    """The job may still be writing to staging."""
 
 
 def mg_config() -> dict:
@@ -94,6 +100,8 @@ def ensure_staging_layout() -> None:
 
 
 def _dur_secs(text) -> int | None:
+    if isinstance(text, (int, float)):
+        return int(text) if text > 0 else None
     m = re.match(r"^(\d+):(\d{1,2})$", (text or "").strip())
     return int(m.group(1)) * 60 + int(m.group(2)) if m else None
 
@@ -102,12 +110,12 @@ def _tokens(text: str) -> set[str]:
     return {t for t in re.split(r"[^a-z0-9]+", (text or "").lower()) if t}
 
 
-def search(query: str, limit: int = 10) -> tuple[str, list[dict]]:
+def search(query: str, limit: int = 10, *, source: str = "all") -> tuple[str, list[dict]]:
     """Returns (search_token, normalized results) in MG's own ranking.
     The search_token enables MusicGrabber's completeness check when the
     chosen result is passed to download()."""
     d = _api("POST", "/api/search",
-             {"query": query, "limit": limit, "source": "all"},
+             {"query": query, "limit": limit, "source": source},
              timeout=(5, 60))
     out = []
     for r in d.get("results") or []:
@@ -181,7 +189,7 @@ def pick_result(query: str, results: list[dict]) -> dict | None:
     return ranked[0] if ranked else None
 
 
-def download(result: dict, search_token: str = ""):
+def download(result: dict, search_token: str = "", *, album_track=None, tip_track=None):
     """Queue a single-track download; returns the MusicGrabber job id
     (a string in current MG builds — live-probed 2026-10-08)."""
     body = {
@@ -196,6 +204,24 @@ def download(result: dict, search_token: str = ""):
         body["search_token"] = search_token
     if result.get("duration_secs"):
         body["selected_duration_secs"] = result["duration_secs"]
+    if tip_track:
+        body.update(artist=tip_track.artist, title=tip_track.title, convert_audio=False)
+        if tip_track.album:
+            body.update(album_artist=tip_track.artist, album_name=tip_track.album,
+                        album_track_title=tip_track.title, album_track_number=tip_track.number,
+                        album_track_total=tip_track.total)
+    if album_track:
+        # Same manual album routing as MG's search.js. Never change the
+        # server-wide bitrate setting for a single job.
+        edition, track = album_track
+        body.update(artist=track.artist, convert_audio=False,
+                    album_release_mbid=edition.release,
+                    album_artist=edition.artist, album_name=edition.title,
+                    album_track_title=track.title,
+                    album_track_number=track.position,
+                    album_track_total=sum(t.disc == track.disc for t in edition.tracks),
+                    album_disc_number=track.disc,
+                    album_disc_total=edition.tracks[-1].disc)
     d = _api("POST", "/api/download", body, timeout=(5, 60))
     for key in ("id", "job_id"):
         v = d.get(key)
@@ -220,10 +246,40 @@ def wait_for_job(job_id, timeout: float | None = None,
         if status in ("failed", "error", "cancelled", "canceled"):
             raise MGJobFailed((job.get("error") or status)[:200])
         if time.monotonic() >= deadline:
-            raise MGJobFailed(
+            raise MGJobTimeout(
                 f"job {job_id} not finished within "
                 f"{int(timeout or mg_config()['job_timeout'])}s (status: {status})")
         time.sleep(5)
+
+
+def reserve_file(job, job_id, existing, pick, section, prefix, incoming, *, before_move=None):
+    """Reserve only the completed job's new file, outside normal ingest."""
+    from . import scan
+
+    path = PurePosixPath(job.get("file_path") or "")
+    if (not job_id or str(job.get("id")) != str(job_id)
+            or job.get("file_deleted") in (1, "1")
+            or (job.get("video_id") and job["video_id"] != pick["video_id"])
+            or (job.get("source") and job["source"] != pick["source"])
+            or not path.is_relative_to(PurePosixPath("/music") / section)
+            or not scan.is_audio(str(path))
+            or any(p.startswith(".") for p in path.parts)
+            or "\\" in str(path) or ":" in str(path)):
+        return None
+    root = Path(incoming).resolve()
+    local = root / "musicgrabber" / path.relative_to("/music")
+    if local in existing or local.resolve() != local or not local.is_file():
+        return None
+    before = local.stat()
+    if before.st_nlink != 1:
+        return None
+    folder = Path(tempfile.mkdtemp(prefix=prefix, dir=root))
+    if before_move:
+        before_move(local, folder / local.name)
+    reserved = local.rename(folder / local.name)
+    if not os.path.samestat(before, reserved.stat()) or reserved.resolve() != reserved:
+        raise OSError(f"MG delivery changed during reservation: {reserved}")
+    return str(reserved)
 
 
 def resolve_release_group(release_group_mbid: str) -> dict:
@@ -262,26 +318,42 @@ def wait_for_import(import_id, timeout: float | None = None,
     """Poll the bulk import until every track job has settled; returns the
     final status dict ({status, total_tracks, searched, completed, failed,
     tracks[], complete, ...}). `progress(status)` fires per poll (caller
-    rate-limits its own messages). A completed import with failed tracks is
-    a PARTIAL SUCCESS — returned, not raised; the caller reports the gaps.
-    Raises MGJobFailed only on import error/cancelled or timeout."""
+    rate-limits its own messages). Even 0/N can settle normally. These
+    counts describe downloads only. The caller verifies library coverage
+    independently. An import-level failure takes precedence over complete."""
     deadline = time.monotonic() + (timeout or float(mg_config()["album_job_timeout"]))
     while True:
-        d = _api("GET", f"/api/bulk-import/{import_id}/status",
-                 timeout=(5, 30))
+        d = import_status(import_id)
         if progress:
             progress(d)
+        status = (d.get("status") or "").lower()
+        if status in ("error", "failed", "cancelled", "canceled"):
+            raise MGJobFailed((d.get("error") or status)[:200])
         if d.get("complete"):
             return d
-        status = (d.get("status") or "").lower()
-        if status in ("error", "cancelled", "canceled"):
-            raise MGJobFailed((d.get("error") or status)[:200])
         if time.monotonic() >= deadline:
             raise MGJobFailed(
                 f"album import {import_id} not finished within "
                 f"{int(timeout or mg_config()['album_job_timeout'])}s "
                 f"(status: {status})")
         time.sleep(10)
+
+
+def minimum_kbps() -> int:
+    try:
+        data = _api("GET", "/api/settings", timeout=(3, 5))
+        value = int(data.get("settings", data)["min_audio_bitrate"])
+        if value >= 0:
+            return value
+    except (MGUnavailable, KeyError, TypeError, ValueError, AttributeError):
+        pass
+    print("tips: MG minimum unavailable, checking against 192 kbit/s")
+    return 192
+
+
+def claimed_kbps(quality) -> int:
+    match = re.search(r"(\d{2,4})\s*kbps", str(quality or ""), re.I)
+    return int(match.group(1)) if match else 0
 
 
 def verify_delivered_quality(pick: dict, since_ts: float) -> str | None:
@@ -291,10 +363,9 @@ def verify_delivered_quality(pick: dict, since_ts: float) -> str | None:
     newest staging file written since `since_ts` against the claim.
     Returns a warning line, or None when fine / unverifiable (no badge,
     no new file, unreadable) — advisory only, the import proceeds."""
-    m = re.search(r"(\d{2,4})\s*kbps", (pick.get("quality") or ""), re.I)
-    if not m:
+    claimed = claimed_kbps(pick.get("quality"))
+    if not claimed:
         return None
-    claimed = int(m.group(1))
     from .paths import incoming_dir
     from .scan import is_audio
 

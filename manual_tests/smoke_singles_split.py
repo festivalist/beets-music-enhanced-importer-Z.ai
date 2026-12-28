@@ -33,7 +33,7 @@ def fake_tag(f: str, field: str) -> str:
 
 scan_mod.tag_of = fake_tag
 # dummies are 0-byte; make_unit must keep them as readable audio files
-scan_mod.readable_file = lambda p: os.path.isfile(p)
+scan_mod._format_error = lambda p: ""
 
 _n = 0
 

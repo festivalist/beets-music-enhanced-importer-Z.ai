@@ -4,19 +4,21 @@ A downloaded playlist ends up track-by-track in its real album folders —
 which is right for the library, but loses the playlist itself. This module
 rebuilds it: order and title come from spotDL's `--m3u` sidecar (written
 into the job dir before beets moves anything), the final library paths come
-from diffing the beets DB around the import chain, and the result is a
+from matching against the full beets library after import, and the result is a
 plain .m3u with absolute library paths. `musik/plex.py` uploads that file
 to the Plex server, which turns it into a normal playlist (visible in
 Plexamp like any other).
 
-SomeDL (YouTube) has no m3u support: entries fall back to the job's audio
-files in alphabetical order, the playlist is named after the job.
+New YouTube jobs use a recording manifest. Legacy SomeDL jobs use
+source metadata and download positions, then file timestamps.
 
 State: one JSON per job under <state_dir>/playlists/, so a later `/asis`
 of parked review tracks can fill the missing entries and re-upload.
 """
 
 import difflib
+from functools import lru_cache
+import hashlib
 import json
 import os
 import re
@@ -50,7 +52,7 @@ def is_playlist_query(query: str) -> bool:
 
 
 def _norm(s: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "", (s or "").lower())
+    return re.sub(r"[\W_]+", "", (s or "").casefold())
 
 
 def _parse_sidecar(path: str) -> list[dict]:
@@ -139,19 +141,58 @@ def _ytdlp_fetch(url: str, cookies: str | None) -> dict | None:
     return info if info and info.get("_type") == "playlist" else None
 
 
+def _same_credit(entry: dict, item: dict) -> bool:
+    """Keep accents and version suffixes intact."""
+    for field in ("artist", "title"):
+        value = (entry.get(field) or "").casefold().split()
+        if not value or value != (item.get(field) or "").casefold().split():
+            return False
+    return True
+
+
+def _download_positions(log_path: str, files: list[str], total: int) -> dict[int, str]:
+    """SomeDL may replace video credits with album credits. Trust a
+    position only when its successful download names one unique file."""
+    names = {}
+    for path in files:
+        key = _norm(os.path.splitext(os.path.basename(path))[0])
+        if key:
+            names[key] = path if key not in names else None
+    try:
+        with open(log_path, encoding="utf-8", errors="replace") as log:
+            lines = log.readlines()
+    except OSError:
+        return {}
+    positions = {}
+    for i, line in enumerate(lines):
+        match = re.match(r"\s*Downloaded successfully:\s+(\d+)/(\d+) (.+)", line)
+        if not match or int(match[2]) != total:
+            continue
+        key = _norm(match[3])
+        path = names.get(key)
+        if not path and i + 1 < len(lines):  # wrapped console label
+            path = names.get(key + _norm(lines[i + 1]))
+        if path:
+            positions[int(match[1])] = path
+    return positions
+
+
 def _order_from_info(info: dict, files: list[str],
-                     tags: dict[str, dict] | None = None) -> tuple[str, list[dict]] | None:
+                     tags: dict[str, dict] | None = None,
+                     positions: dict[int, str] | None = None) -> tuple[str, list[dict]] | None:
     """(playlist name, entries in true playlist order) from flat yt-dlp
     info. Files are matched to entries by video title — SomeDL names
     files after the video title and retags via MusicBrainz, so basename
-    and title tag both work as match keys. Unmatched entries are skipped
-    (undownloadable videos), leftover files are appended at the end."""
+    and title tag both work as match keys. Keep identifiable gaps for a
+    strict library lookup. Leftover files are appended at the end."""
     yt_entries = [e for e in (info.get("entries") or [])
                   if e and (e.get("title") or "").strip()]
     if not yt_entries:
         return None
     tags = tags if tags is not None else {
         t["file"]: t for t in _tag_entries(files)}
+    positions = positions or {}
+    reserved = set(positions.values())
     used: set[str] = set()
     ordered: list[dict] = []
 
@@ -160,7 +201,7 @@ def _order_from_info(info: dict, files: list[str],
         if not nt:
             return None
         for f in files:
-            if f in used:
+            if f in used or f in reserved:
                 continue
             if mode == "name":
                 nb = _norm(os.path.splitext(os.path.basename(f))[0])
@@ -176,10 +217,22 @@ def _order_from_info(info: dict, files: list[str],
                     return f
         return None
 
-    for ye in yt_entries:
-        f = (find(ye["title"], "name") or find(ye["title"], "name-loose")
-             or find(ye["title"], "tag"))
+    for pos, ye in enumerate(yt_entries, 1):
+        credit = {"artist": ye.get("channel"), "title": ye["title"]}
+        f = positions.get(pos)
+        if not f or f in used:
+            f = next((path for path in files if path not in used and path not in reserved
+                      and _same_credit(credit, tags.get(os.path.basename(path), {}))), None)
+        if not f:
+            f = (find(ye["title"], "name") or find(ye["title"], "name-loose")
+                 or find(ye["title"], "tag"))
         if f is None:
+            artist = re.sub(r" - Topic$", "", ye.get("channel") or "").strip()
+            title = ye["title"].strip()
+            if ye.get("id") and artist and title:
+                ordered.append({"file": "youtube:" + ye["id"],
+                                "artist": artist, "title": title,
+                                "library_only": True})
             continue
         used.add(f)
         te = tags.get(os.path.basename(f)) or {}
@@ -200,9 +253,27 @@ def _order_from_info(info: dict, files: list[str],
     return name, ordered
 
 
+def _music_info(playlist_id: str) -> dict | None:
+    """Use SomeDL's track list first. Video uploaders can be unrelated
+    to the artist, especially on compilations."""
+    try:
+        from ytmusicapi import YTMusic
+
+        data = YTMusic().get_playlist(playlist_id, limit=None)
+        entries = [{"id": t.get("videoId"), "title": t.get("title"),
+                    "duration": t.get("duration_seconds"),
+                    "album": (t.get("album") or {}).get("name"),
+                    "channel": (t.get("artists") or [{}])[0].get("name")}
+                   for t in data.get("tracks") or [] if t]
+        if entries and data.get("title"):
+            return {"title": data["title"], "entries": entries}
+    except Exception as exc:
+        print(f"playlists: YouTube Music {type(exc).__name__}, versuche yt-dlp")
+    return None
+
+
 def _youtube_order(job) -> tuple[str, list[dict]] | None:
-    """True playlist name + order for a YouTube job via yt-dlp (metadata
-    only — the download itself stays with SomeDL)."""
+    """Source order via YouTube Music, with yt-dlp as a fallback."""
     m = re.search(r"[?&]list=([\w-]+)", job.query)
     if not m:
         return None
@@ -214,10 +285,12 @@ def _youtube_order(job) -> tuple[str, list[dict]] | None:
         cookies = cookie_path(fetch_config())
     except Exception:
         pass
-    info = _ytdlp_fetch(url, cookies)
+    info = _music_info(m.group(1)) or _ytdlp_fetch(url, cookies)
     if info is None:
         return None
-    return _order_from_info(info, job.files)
+    positions = _download_positions(getattr(job, "log_path", ""), job.files,
+                                    len(info.get("entries") or []))
+    return _order_from_info(info, job.files, positions=positions)
 
 
 def _spotify_oembed_name(url: str) -> str | None:
@@ -291,7 +364,18 @@ def prepare(job) -> list[dict] | None:
     able to fail an import.
     """
     try:
-        if not job.files:
+        if job.kind == "youtube":
+            from . import yt_playlist
+
+            data = yt_playlist.read(job.job_dir)
+            if data:
+                available = {os.path.basename(f) for f in job.files}
+                for entry in data["entries"]:
+                    entry["library_only"] = entry["file"] not in available
+                return [data]
+            if getattr(job, "tool", "") == "yt_playlist":
+                return None
+        if not job.files and not (job.kind == "youtube" and is_playlist_query(job.query)):
             return None
         specs: list[dict] = []
         for name in sorted(os.listdir(job.job_dir)):
@@ -339,6 +423,8 @@ def prepare(job) -> list[dict] | None:
                         return 0.0
                 by_time = sorted(job.files, key=lambda f: (_mtime(f), f))
                 entries = _tag_entries(by_time)
+            if not entries:
+                return None
             specs = [{
                 "name": name or _job_label(job.job_id),
                 "entries": entries,
@@ -354,20 +440,52 @@ def prepare(job) -> list[dict] | None:
 # item matching (new beets items vs. playlist entries)
 # --------------------------------------------------------------------------
 
+_CREDIT_SEPARATOR = re.compile(r"\s+(?:feat(?:uring)?\.?|ft\.?|with|x|and)\s+|[&,;]", re.I)
+_VERSION = re.compile(r"\b(?:live|remix|mix|edit|demo|acoustic|instrumental|karaoke|cover|dub)\b", re.I)
+
+
+def _credits(artist: str) -> set[str]:
+    return {_norm(part) for part in _CREDIT_SEPARATOR.split(artist)} - {""}
+
+
 def _score(entry: dict, item: dict) -> int:
-    """Similarity of a playlist entry to a library item (artist/title only —
-    beets may have retagged, so 'Remastered 2011' suffixes must not kill a
-    match)."""
-    e_art = _norm(entry.get("artist"))
-    e_tit = _norm(entry.get("title"))
-    i_art = _norm(item.get("artist")) or _norm(item.get("albumartist"))
-    i_tit = _norm(item.get("title"))
+    """Rank title variants only when the artists agree."""
+    if "video_id" in entry:
+        from . import yt_playlist as yt
+
+        if not (yt.VIDEO.fullmatch(entry["video_id"])
+                and yt.credits(entry, item.get("artist"), item.get("title"), item.get("album"))
+                and yt.close_length(entry, item.get("length"))):
+            return 0
+        return 3 * yt.evidence(entry, item["path"])
+    if entry.get("library_only"):
+        return 5 if _same_credit(entry, item) else 0
+    artist = entry.get("artist") or ""
+    credit = item.get("artist") or item.get("albumartist") or ""
+    e_art, i_art = _norm(artist), _norm(credit)
+    e_tit, i_tit = _norm(entry.get("title")), _norm(item.get("title"))
     if not e_tit or not i_tit:
         return 0
-    score = 0
+    bonus = 0
+    if e_art and i_art:
+        if e_art == i_art and _credits(artist) == _credits(credit):
+            bonus = 2
+        else:
+            # One side may name only a participant. Different collaborators
+            # on both sides do not establish the same recording.
+            a, b = _credits(artist), _credits(credit)
+            if not a or not b or not (a <= b or b <= a):
+                return 0
+            bonus = 1
     if e_tit == i_tit:
-        score += 3
-    elif (len(e_tit) >= 6 and i_tit.startswith(e_tit)) or \
+        return 3 + bonus
+    if not bonus:
+        return 0
+    versions = _VERSION.findall(entry["title"].casefold())
+    if versions != _VERSION.findall(item["title"].casefold()):
+        return 0
+    score = 0
+    if (len(e_tit) >= 6 and i_tit.startswith(e_tit)) or \
             (len(i_tit) >= 6 and e_tit.startswith(i_tit)):
         score += 2
     elif e_tit in i_tit or i_tit in e_tit:
@@ -392,14 +510,9 @@ def _score(entry: dict, item: dict) -> int:
         # canonical item 'X' (live case 'Amor (feat. CERES)'). The core
         # title is identical, the rest is a credit, not another song.
         score = 3
-    if not e_art or not i_art:
-        return score
-    if e_art == i_art:
-        score += 2
-    elif e_art in i_art or i_art in e_art or \
-            difflib.SequenceMatcher(None, e_art, i_art).ratio() >= 0.8:
-        score += 1
-    return score
+    if versions and score < 3:
+        return 0
+    return min(score, 2) + bonus
 
 
 _PREFIX_LEN = 4
@@ -412,7 +525,7 @@ class _ItemIndex:
     (b) an EXACT artist match — the substring/ratio rules score 1 and need
     the +2 artist bonus. Items by first title characters plus items by
     normalized artist therefore cover every item that could match: the
-    greedy result is identical to the full scan (smoke_playlist_index
+    result is identical to the full scan (smoke_playlist_index
     differential test), at a fraction of its cost — 42k items cost ~10 s
     per permanently-unmatched entry on the Pi, every cycle."""
 
@@ -444,30 +557,29 @@ class _ItemIndex:
 
 
 def _match_entries(entries: list[dict], items: list[dict],
-                   index: _ItemIndex | None = None) -> None:
-    """Fill entry['dest'] greedily in playlist order; each item is used at
-    most once. Unmatched entries keep dest=None (still parked in review,
-    failed download, ...). `index` reuses a _ItemIndex built for the same
-    `items` list across calls (build() matches several playlists against
-    the library); without one it is built here."""
-    used: set[int] = set()
+                   index: _ItemIndex | None = None, *, check_files=False) -> None:
+    """Resolve each position independently. Only a unique best score wins."""
     if index is None:
         index = _ItemIndex(items)
     for entry in entries:
         cands = index.candidates(entry)
+        if (entry.get("library_only") or "video_id" in entry) and not _norm(entry.get("title")):
+            cands = None  # non-Latin titles are absent from the ASCII index
         if cands is None:
             cands = range(len(items))
-        best_idx, best_score = -1, 0
+        best_idx, best_score = -1, 2
         for i in cands:
-            if i in used:
-                continue
             s = _score(entry, items[i])
+            # Include ties: a dead row must neither win nor hide a live match.
+            if check_files and s >= max(3, best_score) and not os.path.isfile(items[i]["path"]):
+                continue
             if s > best_score:
                 best_idx, best_score = i, s
-        if best_idx >= 0 and best_score >= 3:
+            elif s == best_score:
+                best_idx = -1
+        if best_idx >= 0:
             entry["dest"] = items[best_idx]["path"]
             entry["item_id"] = items[best_idx]["id"]
-            used.add(best_idx)
         else:
             entry["dest"] = None
             entry.pop("item_id", None)
@@ -494,8 +606,8 @@ def _file_token(path: str) -> str:
 
 def library_token() -> str | None:
     """State fingerprint of the beets DB FILE: "<mtime:size>|<wal>" — it
-    changes with every committed write (importing an item is a write) and
-    with nothing else, so callers can decide "library unchanged" WITHOUT
+    can also change on WAL creation or checkpoint. Use it for cache
+    invalidation only (Plex compares row contents), WITHOUT
     loading it (the ingest planner paid a 12 s item load per watchlist for
     that answer, EPIC 14). A STRING on purpose: the token travels through
     the playlist-state JSON, and a tuple would come back as a list that
@@ -536,14 +648,14 @@ def _library_items() -> list[dict]:
     albumartist) — cached for the process until the DB file changes. The
     beets ORM load is the expensive part (42k Item objects = 12 s on the
     Pi), so it is shared by every caller in a run and only paid when
-    something is actually matched; the per-file existence check stays
-    with _items_since (a file can vanish at any time)."""
+    something is actually matched. MatchRun checks live candidate paths."""
     tok = library_token()
     if (tok is not None and _ITEMS["token"] == tok
             and _ITEMS["items"] is not None):
         return _ITEMS["items"]
     items = [{"id": it.id, "path": os.fsdecode(it.path),
               "title": it.title or "", "artist": it.artist or "",
+              "length": getattr(it, "length", 0), "album": getattr(it, "album", ""),
               "albumartist": it.albumartist or ""} for it in _lib().items()]
     _ITEMS["items"], _ITEMS["token"] = items, tok
     return items
@@ -581,6 +693,23 @@ def _items_since(ids_before: set[int] | None) -> list[dict]:
             continue
         out.append(it)
     return out
+
+
+class MatchRun:
+    """One lazy candidate index per matching pass, never cache file status."""
+
+    def __init__(self):
+        self.rows = self.index = self.token = None
+
+    def match(self, entries):
+        # Use the token from before loading. A concurrent write must never
+        # mark old matches as up to date under a newer DB/WAL token.
+        self.token = library_token()
+        rows = _library_items()
+        if self.rows is not rows:
+            self.rows = rows
+            self.index = _ItemIndex(rows)
+        _match_entries(entries, rows, self.index, check_files=True)
 
 
 # --------------------------------------------------------------------------
@@ -629,6 +758,15 @@ def _load_state(job_id: str) -> dict | None:
     return None
 
 
+# A legacy state_file can be unrelated to its job ID. Remember only the
+# owner, never the tracks or a Plex receipt, and re-read on replacement.
+_STATE_JOBS: dict[str, tuple] = {}
+
+
+def _state_stamp(st):
+    return st.st_mtime_ns, st.st_size, st.st_ino if os.name != "nt" else st.st_ctime_ns
+
+
 def _save_state(pl: dict) -> None:
     pl["updated"] = time.time()
     p = _state_path(pl)
@@ -636,6 +774,38 @@ def _save_state(pl: dict) -> None:
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(pl, fh, indent=1, ensure_ascii=False)
     os.replace(tmp, p)
+    _job_files.cache_clear()
+    try:
+        _STATE_JOBS[p] = (_state_stamp(os.stat(p)), pl["job_id"])
+    except OSError:
+        _STATE_JOBS.pop(p, None)
+
+
+def source_key(entry: dict) -> tuple:
+    """Ordered tracks already persist the source fields, even across repath."""
+    return (entry.get("source_id"), entry.get("artist"), entry.get("title"),
+            entry.get("file"))
+
+
+def _export_key(pl: dict) -> str:
+    paths = [t["dest"] for t in pl["tracks"] if t.get("dest")]
+    data = json.dumps([pl["m3u"], pl["name"], paths], ensure_ascii=False)
+    return hashlib.sha256(data.encode("utf-8")).hexdigest()
+
+
+def needs_upload(pl: dict) -> bool:
+    return bool(pl.get("m3u") and any(t.get("dest") for t in pl["tracks"])
+                and (pl.get("plex_pending")
+                     or pl.get("plex", {}).get("export") != _export_key(pl)))
+
+
+def _fill_repeats(tracks: list[dict]) -> None:
+    # Older watchlist states may have resolved only one repeated position.
+    resolved = {source_key(t): t for t in tracks if t.get("dest")}
+    for t in tracks:
+        match = resolved.get(source_key(t))
+        if match and not t.get("dest"):
+            t.update(dest=match["dest"], item_id=match.get("item_id"))
 
 
 def write_m3u(pl: dict, path: str | None = None) -> str:
@@ -648,6 +818,8 @@ def write_m3u(pl: dict, path: str | None = None) -> str:
     'Umbenennung idempotent')."""
     path = path or pl.get("m3u") \
         or os.path.join(m3u_dir(), _safe_filename(pl["name"]) + ".m3u")
+    if pl.get("watchlist"):
+        _fill_repeats(pl["tracks"])
     lines = ["#EXTM3U"]
     for t in pl["tracks"]:
         if not t.get("dest"):
@@ -657,6 +829,7 @@ def write_m3u(pl: dict, path: str | None = None) -> str:
     with open(path, "w", encoding="utf-8") as fh:
         fh.write("\n".join(lines) + "\n")
     pl["m3u"] = path
+    pl["plex_pending"] = True
     return path
 
 
@@ -664,49 +837,27 @@ def write_m3u(pl: dict, path: str | None = None) -> str:
 # public API (used by fetch/bot/cli)
 # --------------------------------------------------------------------------
 
-def build(job, specs: list[dict] | None, ids_before: set[int] | None) -> list[dict]:
+def build(job, specs: list[dict] | None, ids_before: set[int] | None,
+          *, run: MatchRun | None = None) -> list[dict]:
     """After the import chain: map entries to final paths, write state+m3u.
     Returns the playlist states (also stored on job.playlists)."""
     if not specs:
         return []
     states: list[dict] = []
     try:
-        new_items = _items_since(ids_before) if ids_before is not None else []
-        # 1) freshly imported items (exact-ish), 2) the rest of the
-        # library — a playlist track that was discarded as a duplicate
-        # of an existing copy should reference that copy. Loaded + indexed
-        # once for ALL specs (EPIC 14.6: per spec cost two full library
-        # loads + an unindexed match per spec)
-        lib_items = _items_since(None)
-        new_index = _ItemIndex(new_items)
-        lib_index = _ItemIndex(lib_items)
+        # The full snapshot includes new arrivals. Recency cannot establish
+        # identity or resolve a tie. Reuse one index for all playlists.
+        run = run or MatchRun()
         for spec in specs:
             # one job usually yields one playlist; several sidecars get
             # one state file each (plain job_id would overwrite)
             sf = job.job_id if len(specs) == 1 else (
                 f"{job.job_id}--{_safe_filename(spec['name'])}")
-            # keep earlier matches (item_id) stable across rebuilds; keep
-            # the m3u file path stable even across RENAMES — Plex replaces
-            # a playlist by file path, a new filename would spawn a second
-            # playlist (Story 2.7, 'Umbenennung idempotent')
-            prev = None
-            prev_m3u = None
+            # Recheck prior matches, retaining the path Plex uses for updates.
             old = _load_state(sf)
-            if old:
-                if old.get("name") == spec["name"]:
-                    prev = {t["file"]: t for t in old.get("tracks", [])}
-                prev_m3u = old.get("m3u")
-            tracks = []
-            for e in spec["entries"]:
-                t = dict(e)
-                if prev and prev.get(e["file"], {}).get("dest"):
-                    t["dest"] = prev[e["file"]]["dest"]
-                    t["item_id"] = prev[e["file"]].get("item_id")
-                tracks.append(t)
-            _match_entries([t for t in tracks if not t.get("dest")],
-                           new_items, new_index)
-            _match_entries([t for t in tracks if not t.get("dest")],
-                           lib_items, lib_index)
+            prev_m3u = (old or {}).get("m3u")
+            tracks = [dict(e) for e in spec["entries"]]
+            run.match(tracks)
             pl = {
                 "job_id": job.job_id,
                 "job_dir": job.job_dir,
@@ -718,10 +869,15 @@ def build(job, specs: list[dict] | None, ids_before: set[int] | None) -> list[di
                 # steady-state markers (13.5, token since 14.5) — the
                 # watchlist planner skips the rebuild when the match count
                 # AND the library state this build saw are unchanged
-                "matched": sum(1 for t in tracks if t.get("dest")),
-                "lib_token": library_token(),
+                "watchlist": spec.get("watchlist", False),
+                "lib_token": run.token,
             }
+            if old and old.get("plex"):
+                pl["plex"] = old["plex"]  # last confirmation, possibly older
+            if not pl["matched"] and any(t.get("library_only") or "video_id" in t for t in tracks):
+                continue  # never replace an existing m3u with an empty file
             write_m3u(pl, prev_m3u)
+            pl["matched"] = sum(1 for t in tracks if t.get("dest"))
             _save_state(pl)
             states.append(pl)
     except Exception as e:
@@ -774,32 +930,91 @@ def upload(states: list[dict]) -> list[str]:
     for pl in states:
         if not pl.get("m3u"):
             continue
+        verified = [t for t in pl.get("tracks", []) if "video_id" in t and t.get("dest")]
+        if verified:
+            from . import yt_playlist as yt
+            if any(not yt.valid_file(t, t["dest"]) for t in verified):
+                pl["upload_failed"] = True
+                pl["plex_pending"] = True
+                if pl.get("job_id"):
+                    _save_state(pl)
+                msgs.append("⚠️ Playlist zurückgestellt: Aufnahme stimmt nicht mit YouTube überein.")
+                continue
+            write_m3u(pl)
+        if any(t.get("dest") and not os.path.isfile(t["dest"]) for t in pl["tracks"]):
+            pl["plex_pending"] = True
+            _save_state(pl)
+            msgs.append(f"⚠️ {pl['name']}: Playlist-Ziel fehlt, Upload zurückgestellt")
+            continue
         title = pl.get("name")
         real = _resolve_upload_name(pl)
         if real:
             msgs.append(f"🎵 Playlist umbenannt: „{title}“ → „{real}“")
             title = real
         ok, note = plex_mod.upload_playlist(pl["m3u"], title=title)
+        pl.pop("upload_failed", None)
         if ok:
             msgs.append(f"🎵 {note}")
-            pl["plex"] = {"uploaded": time.time(), "message": note}
+            pl["plex"] = {"uploaded": time.time(), "message": note,
+                          "export": _export_key(pl)}
+            pl["plex_pending"] = False
             _save_state(pl)
         elif note:  # configured but failed
+            pl["upload_failed"] = True
             msgs.append(f"⚠️ {note}")
+            pl["plex_pending"] = True
+            _save_state(pl)
     return msgs
 
 
+@lru_cache(maxsize=1)
+def _job_files(directory, generation):
+    """Map job IDs (including sidecar parents) to filenames, never payloads.
+
+    _save_state replaces files atomically. A changed directory generation
+    also catches a save by another process. Discover legacy aliases once.
+    """
+    index = {}
+    owners = {}
+    with os.scandir(directory) as entries:
+        for entry in entries:
+            if not entry.name.endswith(".json"):
+                continue
+            stamp = _state_stamp(entry.stat())
+            cached = _STATE_JOBS.get(entry.path)
+            name = entry.name[:-5]
+            if cached and cached[0] == stamp:
+                owner = cached[1]
+            else:
+                pl = _load_state(name)
+                if not pl:
+                    continue
+                owner = pl.get("job_id") or ""
+            owners[entry.path] = (stamp, owner)
+            index.setdefault(owner, []).append(name)
+            for separator in re.finditer(r"(?=--)", owner):
+                index.setdefault(owner[:separator.start()], []).append(name)
+    _STATE_JOBS.clear()
+    _STATE_JOBS.update(owners)
+    return index
+
+
 def state_for_job(job_id: str) -> list[dict]:
-    """Playlist states belonging to one fetch job id (exact match or the
-    multi-sidecar '<job_id>--<name>' variants). Used by the resume path
-    (Story 2.7) to re-upload a playlist whose staging folder is gone."""
+    """Reload only this job's states, preserving filename order and retries."""
     job_id = (job_id or "").strip()
     if not job_id:
         return []
+    try:
+        directory = _playlists_state_dir()
+        files = _job_files(directory, _state_stamp(os.stat(directory)))
+    except OSError:
+        return [pl for pl in all_states() if pl.get("job_id") == job_id
+                or (pl.get("job_id") or "").startswith(job_id + "--")]
     out = []
-    for pl in all_states():
-        if pl.get("job_id") == job_id or \
-                (pl.get("job_id") or "").startswith(f"{job_id}--"):
+    for name in sorted(files.get(job_id, ()), key=lambda ident: ident + ".json"):
+        pl = _load_state(name)
+        if pl and (pl.get("job_id") == job_id
+                   or (pl.get("job_id") or "").startswith(job_id + "--")):
             out.append(pl)
     return out
 
@@ -839,6 +1054,7 @@ def rebuild(unit_paths: list[str]) -> list[dict]:
     """Re-resolve playlist entries whose tracks appeared later (typically a
     /asis import of parked review units). Returns the touched states; a
     state belongs to the job dir its unit paths live under."""
+    run = MatchRun()
     roots = [state_mod.norm_key(p) for p in unit_paths if p]
     out: list[dict] = []
     try:
@@ -858,10 +1074,7 @@ def rebuild(unit_paths: list[str]) -> list[dict]:
                 continue
             if all(t.get("dest") for t in pl.get("tracks", [])):
                 continue  # nothing to fill
-            _match_entries(
-                [t for t in pl["tracks"] if not t.get("dest")],
-                _items_since(None),
-            )
+            run.match([t for t in pl["tracks"] if not t.get("dest")])
             write_m3u(pl)
             _save_state(pl)
             out.append(pl)
@@ -870,7 +1083,50 @@ def rebuild(unit_paths: list[str]) -> list[dict]:
     return out
 
 
-def repath() -> list[dict]:
+def redirect_item(item_id, old, new, *, previous_id=None):
+    """Keep repeated positions and include already redirected lists on retry."""
+    import tempfile
+    from .state import norm_key
+    from .trash_journal import sync_dir
+
+    touched = []
+    for name in os.listdir(_playlists_state_dir()):
+        if not name.endswith(".json"):
+            continue
+        pl = _load_state(name[:-5])
+        if not pl:
+            raise ValueError(f"Unlesbarer Playlist-Stand: {name}")
+        changed = False
+        redirected = False
+        for track in pl["tracks"]:
+            if track.get("item_id") == item_id and norm_key(track.get("dest") or "") == norm_key(new):
+                redirected = True
+            if norm_key(track.get("dest") or "") != norm_key(old):
+                continue
+            if track.get("item_id") not in (None, previous_id or item_id):
+                raise ValueError(f"Widersprüchliche Playlist-ID: {name}")
+            track.update(dest=new, item_id=item_id)
+            changed = True
+        if changed or redirected:
+            path = pl.get("m3u")
+            if path:
+                with tempfile.TemporaryDirectory(dir=os.path.dirname(path)) as tmp:
+                    replacement = os.path.join(tmp, "playlist.m3u")
+                    write_m3u(pl, replacement)
+                    with open(replacement, "rb+") as stream:
+                        os.fsync(stream.fileno())
+                    os.replace(replacement, path)
+                    sync_dir(os.path.dirname(path))
+                pl["m3u"] = path
+            _save_state(pl)
+            with open(_state_path(pl), "rb+") as stream:
+                os.fsync(stream.fileno())
+            sync_dir(os.path.dirname(_state_path(pl)))
+            touched.append(pl)
+    return touched
+
+
+def repath(*, run: MatchRun | None = None) -> list[dict]:
     """Re-resolve playlist entries whose dest FILE vanished (Story 2.8):
     quality upgrades replace library files (singleton dedup 2.3/2.8,
     dedupe --apply, manual trash) and the old m3u paths age — entries
@@ -880,6 +1136,7 @@ def repath() -> list[dict]:
     uploads them after its Plex refresh. A track with no surviving
     library copy stays unmatched (m3u entry dropped until it returns)."""
     touched: list[dict] = []
+    run = run or MatchRun()
     try:
         for pl in all_states():
             dead = [t for t in pl.get("tracks", [])
@@ -889,7 +1146,7 @@ def repath() -> list[dict]:
             for t in dead:
                 t.pop("item_id", None)
                 t["dest"] = None
-            _match_entries(dead, _items_since(None))
+            run.match(dead)
             write_m3u(pl)
             _save_state(pl)
             touched.append(pl)

@@ -9,13 +9,14 @@ made programmatically instead of interactively:
 - *no* candidate is ever applied "as-is": silent acceptance is banned;
 - a lookup that failed (rate limit, network) is recorded as `network`,
   never as "no match found";
-- duplicates are resolved by audio quality: the loser goes to _trash.
+- unsafe replacements stay in review until a durable switch is available.
 """
 
 import logging
 import os
 import re
 import threading
+import unicodedata
 
 import mutagen
 
@@ -82,14 +83,6 @@ class NetworkErrorRecorder(logging.Handler):
         with self._lock:
             return list(self.errors)
 
-    @staticmethod
-    def errors_from(errors: list[tuple[str, str]], source_part: str) -> list[str]:
-        return [
-            msg
-            for src, msg in errors
-            if source_part.lower() in src.lower()
-        ]
-
 
 def candidate_preview(match, max_len: int = 80) -> dict:
     info = match.info
@@ -143,23 +136,24 @@ class Decider:
 
     def _classify_empty(self) -> tuple[str, str]:
         errors = self.netrec.snapshot()
-        mb_errors = NetworkErrorRecorder.errors_from(errors, "musicbrainz")
-        if mb_errors:
-            msg = mb_errors[0]
-            if len(msg) > 300:
-                msg = msg[:300] + "..."
-            return "network", f"MusicBrainz lookup failed: {msg}"
-        bp_errors = NetworkErrorRecorder.errors_from(errors, "beatport")
-        if bp_errors:
-            msg = bp_errors[0]
-            if len(msg) > 300:
-                msg = msg[:300] + "..."
-            return "network", f"Beatport lookup failed: {msg}"
-        other = errors[0][1] if errors else ""
-        return "unmatched", (
-            f"no candidates from any source"
-            + (f" (other source errors: {other[:200]})" if other else "")
+        if not errors:
+            return "unmatched", "no candidates from any source"
+        failures = {}
+        for method, msg in errors:
+            source = method.split(".", 1)[0]
+            if source.lower() == "musicbrainz":
+                source = "MusicBrainz"
+            failures.setdefault(source, msg[:300])
+        return "network", "; ".join(
+            f"{source} lookup failed: {msg}" for source, msg in failures.items()
         )
+
+    def _defer_failed_lookup(self, guessed: dict) -> dict | None:
+        """Only a verified match may bypass an unresolved source error."""
+        status, reason = self._classify_empty()
+        if status == "network":
+            return {"status": status, "reason": reason, "candidates": [], "guessed": guessed}
+        return None
 
     @staticmethod
     def _guessed(task) -> dict:
@@ -412,11 +406,8 @@ class Decider:
         tags are complete and consistent, and (for album units) the
         folder-name parse agrees with the tags. Never fires after a
         network failure — "MB answered: nothing" must be real."""
-        mb_errors = NetworkErrorRecorder.errors_from(
-            self.netrec.snapshot(), "musicbrainz"
-        )
-        if mb_errors:
-            return None  # MB unreachable: cannot conclude "not in MB"
+        if self.netrec.snapshot():
+            return None
         ok, _why = tags_complete(self.unit)
         if not ok:
             return None
@@ -698,11 +689,14 @@ class Decider:
                 if prop.candidates:
                     task.candidates = list(prop.candidates) + list(candidates)
                     candidates = task.candidates
-                    match = prop.candidates[0]
+                    match = next((c for c in prop.candidates
+                                  if str(c.info.album_id) == str(forced_id)), None)
             if match is not None:
                 return "apply", self._apply_record(
                     match, "review-apply", f"forced album id {forced_id}", guessed
                 )
+            if failure := self._defer_failed_lookup(guessed):
+                return "skip", failure
             return "skip", {
                 "status": "review",
                 "reason": f"forced id {forced_id} not among candidates",
@@ -726,6 +720,8 @@ class Decider:
                     f"override search '{self.override_artist}' - '{self.override_album}'",
                     guessed,
                 )
+            if failure := self._defer_failed_lookup(guessed):
+                return "skip", failure
             return "skip", {
                 "status": "unmatched",
                 "reason": "override search found nothing",
@@ -765,6 +761,9 @@ class Decider:
                         verdict, guessed
                     )
                 return "apply", self._apply_record(cand, "auto", "", guessed)
+
+        if failure := self._defer_failed_lookup(guessed):
+            return "skip", failure
 
         # VA guard + survivor (Stories 10.5/10.6): no candidate passed —
         # a compilation largely already in the library is archived, a
@@ -847,6 +846,8 @@ class Decider:
                 return "apply", self._apply_record(
                     match, "review-apply", f"forced track id {self.forced_track_id}", guessed
                 )
+            if failure := self._defer_failed_lookup(guessed):
+                return "skip", failure
             return "skip", {
                 "status": "review",
                 "reason": f"forced id {self.forced_track_id} not among candidates",
@@ -874,6 +875,8 @@ class Decider:
                 if ok:
                     return "apply", self._apply_record(cand, "auto", "", guessed)
 
+        if failure := self._defer_failed_lookup(guessed):
+            return "skip", failure
         best = candidates[0]
         dist = float(best.distance)
         if dist > self.TIER3_REJECT_FLOOR:
@@ -909,6 +912,57 @@ class Decider:
         }
 
 
+def _singleton_name(value):
+    """Keep punctuation, versions and script intact for duplicate decisions."""
+    return unicodedata.normalize("NFC", " ".join((value or "").split()).lower())
+
+
+def _singleton_candidates(lib, pair):
+    """Share only normalized names and IDs across import units on this library."""
+    from itertools import chain
+    from beets.dbcore.query import InQuery
+    from beets.library import Item, Library
+
+    # Computed fields may override the stored names. Keep the original
+    # comparison for these and for library adapters without SQLite access.
+    if not isinstance(lib, Library) or {"artist", "title"} & Item._getters().keys():
+        return lib.items()
+
+    with lib.transaction():
+        conn = lib._connection()
+        if conn.in_transaction:
+            # Uncommitted names may disappear on rollback without changing
+            # total_changes again. Never publish an index from that snapshot.
+            return lib.items()
+
+        def version():
+            return (conn, conn.total_changes,
+                    conn.execute("PRAGMA data_version").fetchone()[0])
+
+        stamp = version()
+        cached = getattr(lib, "_musik_singletons", None)
+        if cached is None or cached[0] != stamp:
+            index = {}
+            for ident, artist, title in conn.execute("SELECT id, artist, title FROM items"):
+                key = (_singleton_name(artist), _singleton_name(title))
+                index.setdefault(key, []).append(ident)
+            lib._musik_singletons = stamp, index
+        else:
+            index = cached[1]
+
+        # Load fresh models only for these names. An external commit during
+        # the lookup invalidates both the IDs and the loaded candidates.
+        # Batch below SQLite's traditional 999-variable limit. Results
+        # materialize models lazily, so ambiguity can stop at two matches.
+        ids = index.get(tuple(pair), ())
+        batches = [lib.items(InQuery("id", ids[i:i + 900]))
+                   for i in range(0, len(ids), 900)]
+        if version() != stamp:
+            lib._musik_singletons = None
+            return lib.items()
+        return chain.from_iterable(batches)
+
+
 class MusikSession(ImportSession):
     """Non-interactive ImportSession driven by a Decider."""
 
@@ -921,7 +975,7 @@ class MusikSession(ImportSession):
         self.singletons_flag = singletons
         self.results: list[dict] = []
         self.duplicate_losers: list[str] = []   # new files that lost -> trash
-        self.duplicate_replacements: list[dict] = []
+        self.deferred_duplicate = ""
         self.extra_files: list[str] = []        # unmapped tracks -> trash
 
     def set_config(self, config) -> None:
@@ -1013,6 +1067,11 @@ class MusikSession(ImportSession):
         return Action.SKIP
 
     def choose_item(self, task):
+        from . import yt_playlist as yt
+
+        source = yt.staged(task.item.path)
+        if source:
+            return self._choose_youtube(task, source)
         action, record = self.decider.decide_item(task)
         record["paths"] = [os.fsdecode(p) for p in task.paths]
         self.results.append(record)
@@ -1030,11 +1089,10 @@ class MusikSession(ImportSession):
             # without this, an upgraded copy silently paired with the held
             # one (KK case 16.11.: 17 pairs, resolved manually). The dupe
             # check falls back to the item's own tags (no MB match here);
-            # a better copy replaces the held one (loser -> _trash), a
-            # worse one archives the new file and skips the import.
+            # replacement of held items requires a separate secured switch.
             if self._singleton_dupe(task, None):
-                record["status"] = "duplicate"
-                record["reason"] = (
+                record["status"] = "review" if self.deferred_duplicate else "duplicate"
+                record["reason"] = self.deferred_duplicate or (
                     "singleton duplicate of a held track "
                     "(quality loser archived, Story 2.3/2.8)"
                 )
@@ -1045,8 +1103,8 @@ class MusikSession(ImportSession):
             # Story 2.3: cross-engine singleton dedup (beets' duplicate
             # detection misses same-song items whose album tags differ).
             if self._singleton_dupe(task, match):
-                record["status"] = "duplicate"
-                record["reason"] = (
+                record["status"] = "review" if self.deferred_duplicate else "duplicate"
+                record["reason"] = self.deferred_duplicate or (
                     "singleton duplicate of a held track "
                     "(quality loser archived, Story 2.3)"
                 )
@@ -1059,53 +1117,113 @@ class MusikSession(ImportSession):
             return match
         return Action.SKIP
 
+    def _choose_youtube(self, task, source):
+        """Do not let a catalogue result silently change the recording."""
+        from beets.dbcore.query import MatchQuery
+        from . import yt_playlist as yt
+
+        path = os.fsdecode(task.item.path)
+        if yt.evidence(source, path) != 2 or not yt.credits(
+                source, task.item.artist, task.item.title, task.item.album):
+            raise ValueError("YouTube-Aufnahme stimmt nicht mit der Quelle überein")
+        # A different version is never a loser, regardless of bitrate.
+        for it in self.lib.items(MatchQuery("title", source["title"])):
+            held = os.fsdecode(it.path)
+            if (yt.credits(source, it.artist, it.title, it.album)
+                    and yt.evidence(source, held) == 2
+                    and not quality.better([path], [held])):
+                self.duplicate_losers.append(path)
+                self.results.append({"status": "duplicate", "paths": [path],
+                                     "reason": "YouTube-Aufnahme schon vorhanden"})
+                return Action.SKIP
+        action, record = self.decider.decide_item(task)
+        if action == "apply":
+            match = self._match_for(task, record)
+            info = getattr(match, "info", None)
+            if (info and yt.credits(source, info.artist, info.title, getattr(info, "album", ""))
+                    and yt.close_length(source, getattr(info, "length", None))):
+                self.results.append(dict(record, paths=[path]))
+                return match
+        self.results.append({"status": "asis", "paths": [path],
+                             "reason": "Geprüfte YouTube-Quellaufnahme"})
+        return Action.ASIS
+
     def _singleton_dupe(self, task, match) -> bool:
-        """True when the track about to import duplicates a held item:
-        same normalized artist+title within a duration grace (15 s —
-        different recordings of the same title pass). The quality loser
-        goes to _trash: a better new copy replaces the held one, a worse
-        one is archived and the import skipped. Covers both 2.3 findings:
-        cross-engine singletons (MG 320k vs YouTube fallback) and
-        gap-fills whose source release carried duplicate track numbers."""
-        from .scan import norm_name
-
+        """Skip a confirmed duplicate or defer an unsafe choice to review."""
+        if self.lib is None:
+            return False
         info = getattr(match, "info", None)
-        artist = getattr(info, "artist", "") or (task.item.artist or "")
-        title = getattr(info, "title", "") or (task.item.title or "")
-        if not artist or not title or self.lib is None:
+        source = task.item
+        # A proposed tag must not silently erase a source version qualifier.
+        pair = []
+        for field in ("artist", "title"):
+            raw = _singleton_name(getattr(source, field, ""))
+            proposed = _singleton_name(getattr(info, field, ""))
+            if raw and proposed and raw != proposed:
+                return False
+            key = proposed or raw
+            if not any(c.isalnum() for c in key):
+                return False
+            pair.append(key)
+        recordings = {r for r in (getattr(source, "mb_trackid", ""),
+                                   getattr(info, "track_id", "")) if r}
+        length = float(getattr(source, "length", 0) or 0)
+        if len(recordings) > 1 or not length > 0:
             return False
-        pair = (norm_name(artist), norm_name(title))
-        length = float(getattr(task.item, "length", 0) or 0)
-        old = []
-        for item in self.lib.items():
-            if (norm_name(getattr(item, "artist", "")),
-                    norm_name(getattr(item, "title", ""))) != pair:
+        held = None
+        for item in _singleton_candidates(self.lib, pair):
+            if (_singleton_name(item.artist) != pair[0]
+                    or _singleton_name(item.title) != pair[1]):
                 continue
-            if abs(float(getattr(item, "length", 0) or 0) - length) > 15:
+            duration = float(getattr(item, "length", 0) or 0)
+            if not (duration > 0 and abs(duration - length) <= 15):
                 continue
-            old.append(item)
-        if not old:
+            recording = getattr(item, "mb_trackid", "")
+            if recordings and recording and recording not in recordings:
+                continue
+            if held is not None:
+                self.deferred_duplicate = "Mehrere passende Einzeltracks im Bestand"
+                return True
+            held = item
+        if held is None:
             return False
-        new_file = os.fsdecode(task.item.path)
-        old_files = [os.fsdecode(i.path) for i in old]
-        if quality.better([new_file], old_files):
-            from . import trash as trash_mod
-
-            losers = [p for p in old_files if os.path.isfile(p)]
-            trash_mod.trash_files(
-                losers, "duplicate",
-                f"replaced by {new_file} (singleton dedup, Story 2.3)",
-            )
-            for item in old:
-                try:
-                    item.remove(with_album=False)
-                except Exception:
-                    pass
-            return False
+        if getattr(held, "album_id", None) or getattr(source, "album_id", None):
+            self.deferred_duplicate = "Einzeltrack mit Albumzuordnung"
+            return True
+        for field in ("mb_albumid", "album", "albumartist"):
+            a = _singleton_name(getattr(source, field, ""))
+            b = _singleton_name(getattr(held, field, ""))
+            if a and b and a != b:
+                self.deferred_duplicate = "Abweichende Albumzuordnung"
+                return True
+        new_file = os.fsdecode(source.path)
+        better = quality.better([new_file], [os.fsdecode(held.path)])
+        if better is not False:
+            self.deferred_duplicate = ("Dateien nicht eindeutig lesbar" if better is None
+                                       else "Einzeltrack ohne gesicherten Ersatz")
+            return True
         self.duplicate_losers.extend(
             p for p in [new_file] if os.path.isfile(p)
         )
         return True
+
+    def archive_duplicates(self, unit, detail):
+        """Only staged, unreferenced losers may leave the import directory."""
+        from . import trash
+
+        def key(path):
+            return os.path.normcase(os.path.realpath(os.fsdecode(path)))
+
+        pending = {key(p) for p in self.duplicate_losers}
+        if (len(pending) != len(self.duplicate_losers)
+                or any(key(item.path) in pending for item in self.lib.items())):
+            self.deferred_duplicate = "Dublette bereits in beets referenziert"
+            return
+        moved = trash.trash_files(self.duplicate_losers, "duplicate", detail)
+        if len(moved) != len(pending):
+            self.deferred_duplicate = "Quarantäne der Dublette nicht bestätigt"
+            return
+        trash.prune_empty_dirs(self.duplicate_losers, unit["import_path"])
 
     def _match_for(self, task, record):
         chosen = record.get("chosen") or {}
@@ -1120,50 +1238,32 @@ class MusikSession(ImportSession):
     # -- duplicates -----------------------------------------------------------
 
     def get_duplicate_action(self, task, found_duplicates):
-        new_files = [os.fsdecode(i.path) for i in task.imported_items()] or [
-            os.fsdecode(p) for p in task.paths
-        ]
-        old_files: list[str] = []
-        old_models = []
-        # found_duplicates are Albums for album imports but plain Items for
-        # singletons — an Item also has a Model.items() (dict view, yields
-        # tuples), so decide on the type, not on the attribute.
+        from . import yt_playlist as yt
+
+        album_task = getattr(task, "is_album", False)
+        source = None if album_task else yt.staged(task.item.path)
+        if source:
+            # Only the verified same recording may be replaced. Album
+            # tracks and other versions remain in their original context.
+            found_duplicates = [
+                it for it in found_duplicates if not getattr(it, "album_id", None)
+                and yt.credits(source, it.artist, it.title, it.album)
+                and yt.evidence(source, os.fsdecode(it.path)) == 2]
+            if not found_duplicates:
+                return DuplicateAction.KEEP
         from beets.library import Album
+        from .dedupe import covers_album
 
-        for dup in found_duplicates:
-            items = list(dup.items()) if isinstance(dup, Album) else [dup]
-            old_models.append((dup, items))
-            old_files.extend(os.fsdecode(i.path) for i in items)
-
-        if quality.better(new_files, old_files):
-            # New copy wins: archive the old files, drop them from the DB,
-            # let the new import proceed (KEEP does not block).
-            from . import trash as trash_mod
-
-            losers = [f for f in old_files if os.path.isfile(f)]
-            detail = f"replaced by {new_files[0] if new_files else '?'} ({quality.describe(quality.score_files(new_files))})"
-            trashed = trash_mod.trash_files(losers, "duplicate", detail)
-            for dup, items in old_models:
-                for item in items:
-                    try:
-                        item.remove(with_album=False)
-                    except Exception:
-                        pass
-                try:
-                    dup.remove(with_items=False)
-                except Exception:
-                    pass
-            self.duplicate_replacements.append({
-                "trashed": trashed,
-                "detail": detail,
-            })
-            return DuplicateAction.KEEP
-
-        # Existing copy wins: skip the new import; engine trashes the
-        # losing new files afterwards so nothing lingers untagged.
-        self.duplicate_losers.extend(
-            f for f in new_files if os.path.isfile(f)
-        )
+        found = list(found_duplicates)
+        if album_task:
+            new = list(task.imported_items())
+            if not found or not all(isinstance(d, Album) and covers_album(new, d.items())
+                                    for d in found):
+                self.deferred_duplicate = "Albumabdeckung oder Edition nicht belegt"
+                return DuplicateAction.SKIP
+        # KEEP would import another copy. Never remove the held rows here:
+        # beets has not even added the new item at this stage.
+        self.deferred_duplicate = "Dublette ohne gesicherten Ersatz (6.11)"
         return DuplicateAction.SKIP
 
 

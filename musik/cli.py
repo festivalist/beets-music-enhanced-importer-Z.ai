@@ -15,6 +15,9 @@ _MUTATING = frozenset({
 })
 
 
+_WRITERS = _MUTATING | {"scan", "session-begin", "summary", "similar", "releases", "upgrades"}
+
+
 def _default_scan_root() -> str:
     import yaml
 
@@ -40,12 +43,23 @@ def main(argv: list[str] | None = None) -> int:
     scan for the next run instead of a scan request on the way out. After
     Ctrl+C (exit code 130) the scan is not waited for any more."""
     words = sys.argv[1:] if argv is None else list(argv)
-    if not words or words[0] not in _MUTATING:
+    # Dedupe selects the writer path only after parsing its mode.
+    if (not words or words[0] not in _WRITERS or words[0] == "dedupe"
+            or words[1:] in (["--help"], ["-h"])):
         return _run(argv)
+    return _run_locked(words[0], _run, argv)
 
-    from . import plex as plex_mod
 
-    return plex_mod.run_with_sync(_run, argv, skip_wait=lambda rc: rc == 130)
+def _run_locked(command, fn, *args):
+    from . import paths, plex as plex_mod
+
+    with paths.ingest_lock() as locked:
+        if not locked:
+            print("ingest.lock busy — retry later", file=sys.stderr)
+            return 75
+        if command not in _MUTATING:
+            return fn(*args)
+        return plex_mod.run_with_sync(fn, *args, skip_wait=lambda rc: rc == 130)
 
 
 def _run(argv: list[str] | None = None) -> int:
@@ -116,17 +130,19 @@ def _run(argv: list[str] | None = None) -> int:
     sub.add_parser("summary",
                    help="totals of everything decided since the session started")
 
-    p_ded = sub.add_parser("dedupe", help="resolve duplicates in the library by quality")
-    p_ded.add_argument("--dry-run", action="store_true")
+    p_ded = sub.add_parser("dedupe", help="report album coverage or check track fingerprints")
+    mode = p_ded.add_mutually_exclusive_group()
+    mode.add_argument("--dry-run", action="store_true",
+                      help="report from a temporary database copy without changing the library")
     p_ded.add_argument("--fingerprint", action="store_true",
                        help="track-level dupe hunt via AcoustID "
                             "(same recording under different metadata; report only)")
-    p_ded.add_argument("--apply", action="store_true",
-                       help="with --fingerprint: actually trash the lower-quality copies")
+    mode.add_argument("--apply", action="store_true",
+                      help="with --fingerprint: archive losing singletons, keep album members")
 
     p_clean = sub.add_parser(
         "cleanup",
-        help="archive leftovers (.nfo/.sfv/...) of imported albums, remove emptied source folders",
+        help="archive packaging of completed imports after source and DB checks",
     )
     p_clean.add_argument("--root", required=True, help="source folder to tidy")
     p_clean.add_argument("--dry-run", action="store_true", help="show what would happen")
@@ -151,7 +167,7 @@ def _run(argv: list[str] | None = None) -> int:
 
     p_guard = sub.add_parser(
         "guard",
-        help="veto check: exit 1 when beets DB rows live under the given path (delete nothing there)",
+        help="veto check: exit 1 for protected paths, DB references or an unverifiable library",
     )
     p_guard.add_argument("path", help="path about to be cleaned/deleted")
     p_guard.add_argument("--limit", type=int, default=10,
@@ -177,15 +193,18 @@ def _run(argv: list[str] | None = None) -> int:
     p_doc.add_argument("--fix", action="store_true",
                        help="remove dead DB rows, backfill missing art/genre")
     p_doc.add_argument("--quick", action="store_true",
-                       help="skip files already decode-tested (mtime/size cache)")
+                       help="reuse successful audio checks for unchanged files and methods")
     p_doc.add_argument("--limit", type=int, default=None,
-                       help="decode-test at most N files spread across the library (spot check)")
+                       help="check audio for at most N files spread across the library (spot check)")
 
     sub.add_parser("stats", help="library statistics (totals, formats, decades, top artists)")
 
     p_plex = sub.add_parser(
         "plex", help="trigger a Plex library scan (needs musik: plex: config)")
-    p_plex.add_argument(
+    playlist_mode = p_plex.add_mutually_exclusive_group()
+    playlist_mode.add_argument("--check-playlist", metavar="M3U",
+                               help="verify Plex track paths and order without writing")
+    playlist_mode.add_argument(
         "--playlist", metavar="NAME|all", default=None,
         help="re-upload playlist m3u(s) to Plex instead of scanning "
              "(e.g. after tracks left review)")
@@ -312,6 +331,7 @@ def _run(argv: list[str] | None = None) -> int:
         if args.verify:
             v = report_mod.verify(st, fix=args.fix)
             print("verification:", v)
+            return int(bool(v["items_missing_path"] or v["errors"]))
         return 0
 
     if args.cmd == "session-begin":
@@ -325,11 +345,12 @@ def _run(argv: list[str] | None = None) -> int:
         return report_mod.cmd_summary()
 
     if args.cmd == "dedupe":
+        from functools import partial
         from . import dedupe
 
-        return dedupe.cmd_dedupe(
-            dry_run=args.dry_run, fingerprint=args.fingerprint, apply=args.apply
-        )
+        run = partial(dedupe.cmd_dedupe, dry_run=args.dry_run,
+                      fingerprint=args.fingerprint, apply=args.apply)
+        return run() if args.dry_run else _run_locked(args.cmd, run)
 
     if args.cmd == "asis":
         from . import asis
@@ -375,6 +396,10 @@ def _run(argv: list[str] | None = None) -> int:
     if args.cmd == "plex":
         from . import plex as plex_mod
 
+        if args.check_playlist is not None:
+            ok, note = plex_mod.check_playlist(args.check_playlist)
+            print(note)
+            return 0 if ok else 1
         if args.playlist:
             from . import playlists as playlists_mod
 

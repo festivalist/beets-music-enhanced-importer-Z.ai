@@ -42,6 +42,7 @@ from . import jobs as jobs_mod
 from . import plex as plex_mod
 from . import playlists as playlists_mod
 from . import state as state_mod
+from .outcomes import Result
 from .paths import PROJECT_DIR, bootstrap, musik_config
 from .scan import artist_values, tags_complete
 
@@ -167,42 +168,13 @@ HELP_TEXT = (
 # --------------------------------------------------------------------------
 
 def _run_exclusive(fn, patience: float = 120.0) -> bool:
-    """Run fn while holding the ingest lockfile (same one the ingest
-    timer's `flock -n` uses) so a bot import and a long timer run never
-    write the beets DB / state.json concurrently. Waits up to `patience`
-    seconds for a running timer ingest to finish; returns False (without
-    calling fn) when the lock stays busy — the timer ingests all roots
-    anyway and will pick the file up. No fcntl (Windows bot): run
-    directly, nothing competes there."""
-    try:
-        import fcntl
-    except ImportError:
-        fn()
-        return True
-    import time as _time
+    """Share the CLI/timer writer lock, including nested bot actions."""
+    from .paths import ingest_lock
 
-    from .paths import state_dir
-
-    lock_path = os.path.join(state_dir(), "ingest.lock")
-    os.makedirs(os.path.dirname(lock_path), exist_ok=True)
-    deadline = _time.monotonic() + patience
-    fh = open(lock_path, "a+")
-    try:
-        while True:
-            try:
-                fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except OSError:
-                if _time.monotonic() >= deadline:
-                    return False
-                _time.sleep(5)
-        try:
+    with ingest_lock(wait=patience) as locked:
+        if locked:
             fn()
-        finally:
-            fcntl.flock(fh, fcntl.LOCK_UN)
-        return True
-    finally:
-        fh.close()
+        return locked
 
 
 def _is_free_text(query: str) -> bool:
@@ -213,6 +185,49 @@ def _is_free_text(query: str) -> bool:
     except Exception:
         return False
     return bool(pairs) and all(kind == "search" for kind, _value in pairs)
+
+
+def _finish(job, send, result, title, action):
+    status, summary = result.finish(title, action)
+    jobs_mod.update_job(job["id"], status=status, finished=time.time(), summary=summary)
+    send(summary)
+    return status
+
+
+def _ingest_result(pick=None):
+    from . import ingest
+
+    result = Result()
+
+    def run():
+        before = playlists_mod.snapshot_ids()
+        started = time.time()
+        rc = ingest.cmd_ingest()
+        if rc:
+            result.failed = 1
+            result.messages.append(f"Import fehlgeschlagen (RC {rc})")
+            return
+        after = playlists_mod.snapshot_ids()
+        added = after - before if before is not None and after is not None else set()
+        statuses = []
+        if pick and added:
+            # The shared ingest can also have imported unrelated downloads.
+            lib = engine.open_library()
+            added = {iid for iid in added if (item := lib.get_item(iid))
+                     and os.path.isfile(item.path)
+                     and all((getattr(item, key) or "").casefold() == pick[key].casefold()
+                             for key in ("artist", "title"))}
+        elif not pick:
+            statuses = [u["status"] for u in state_mod.units(state_mod.load()).values()
+                        if (u.get("updated") or 0) >= started]
+        result.count_import(len(added), statuses)
+        if not added:
+            result.messages.append("Kein neuer beets-Zugang bestätigt.")
+
+    if not _run_exclusive(run):
+        result.deferred = 1
+        result.messages.append("Ingest belegt. Timer übernimmt offene Dateien.")
+    return result
 
 
 def _try_musicgrabber(job: dict, query: str, send) -> bool:
@@ -268,29 +283,12 @@ def _try_musicgrabber(job: dict, query: str, send) -> bool:
         if quality_note:
             send(quality_note)
         # file is in the MG staging area -> import now, no 15-min-timer wait
-        from . import ingest as ingest_mod
-        from .paths import state_dir
-
         send("📦 geladen — Import & Tagging laufen…")
-        # Same lockfile as the ingest timer (flock -n): a long timer run
-        # (big dropzone batch) and a bot import must never write the
-        # beets DB / state.json concurrently. Wait briefly for the timer
-        # run to finish; if it still holds the lock, hand the work to
-        # the timer (it ingests all roots anyway) instead of stacking.
-        locked = _run_exclusive(ingest_mod.cmd_ingest, patience=120)
-        if not locked:
-            send("⏳ Ein größerer Import läuft gerade — der Timer übernimmt "
-                 "deinen Titel in spätestens 15 Minuten.")
-        prefix = ("✅ via MusicGrabber" if locked
-                  else "📦 via MusicGrabber (Import über Timer)")
-        summary = (f"{prefix} [{pick['source']}{quality}]:\n"
-                   f"{pick['artist'][:50]} - {pick['title'][:70]}")
+        result = _ingest_result(pick)
+        result.messages.append(f"{pick['artist'][:50]} - {pick['title'][:70]} [{pick['source']}{quality}]")
         if quality_note:
-            summary = f"{quality_note}\n{summary}"
-        send(summary)
-        jobs_mod.update_job(job["id"], status="done", finished=time.time(),
-                            summary=summary)
-        print(f"bot: job {job['id']} done (musicgrabber)")
+            result.messages.append(quality_note)
+        _finish(job, send, result, "MusicGrabber", "Bestand prüfen")
         # "whole album instead?" buttons — after the summary, so the track
         # result reads first; silent best-effort (never breaks the job)
         _maybe_album_offer(job, query, pick, send)
@@ -305,29 +303,67 @@ def _try_musicgrabber(job: dict, query: str, send) -> bool:
         return False
 
 
-def _deliver_fetch(fetch_jobs, send) -> list[str]:
-    """Import + Plex-Refresh + Playlist-Upload for finished fetch jobs
-    (shared by the normal and the resume path, Story 2.7). Returns the
-    per-job summaries (already sent as progress messages)."""
-    summaries = []
+def _deliver_fetch(fetch_jobs, send) -> Result:
+    """One result for both new and resumed downloads."""
+    result = Result()
     for fj in fetch_jobs:
+        if not fj.ok or fj.errors or not fj.files:
+            result.failed += 1
+            result.messages.append(f"Download RC {fj.returncode}, {len(fj.files)} Datei(en)")
         if fj.files:
             send(f"📦 {len(fj.files)} Track(s) geladen — Import & Tagging laufen…")
-            fetch._import_job(fj)
-            ok, note = plex_mod.refresh_library()
-            if ok:
-                send(f"🎧 {note} — neues Album ist gleich in Plexamp sichtbar")
-            elif note:  # configured but failed
-                send(f"⚠️ {note}")
-            # playlist upload waits for the scan it just triggered
-            for msg in playlists_mod.upload(fj.playlists):
-                send(msg)
-        summaries.append(fetch.summarize_job(fj))
-        send(summaries[-1])
-    return summaries
+            try:
+                fetch._import_job(fj)  # _locked_fetch owns staging through delivery
+            except Exception as exc:
+                result.failed += 1
+                result.messages.append(f"Import fehlgeschlagen: {exc}")
+                continue
+            result.count_import(fj.added, [status for status, _ in fj.outcomes])
+            if fj.added:
+                ok, note = plex_mod.refresh_library()
+                if note:
+                    send(("🎧 " if ok else "⚠️ ") + note)
+        elif fj.kind == "youtube" and playlists_mod.is_playlist_query(fj.query):
+            fj.playlists = playlists_mod.build(fj, playlists_mod.prepare(fj), None)
+        if playlists_mod.is_playlist_query(fj.query) and not fj.playlists:
+            result.failed += 1
+            result.messages.append("Keine Playlist erstellt.")
+        lines = playlists_mod.upload(fj.playlists)
+        for pl in fj.playlists:
+            if not pl.get("matched") or any("video_id" in t and not t.get("dest")
+                                            for t in pl.get("tracks", [])):
+                result.failed += 1
+            elif pl.get("plex_pending") or pl.get("upload_failed"):
+                result.deferred += 1
+        result.messages.extend(lines)
+        result.messages.append(fetch.summarize_job(fj))
+    return result
+
+
+def _finish_fetch(job, send, fetch_jobs):
+    result = _deliver_fetch(fetch_jobs, send) if fetch_jobs else Result(failed=1)
+    action = "Download prüfen" if result.failed else "Bestand und Review prüfen"
+    return _finish(job, send, result, "Fetch", action)
+
+
+def _locked_fetch(job, send, fn):
+    """Own staging from the first inspection through download and import."""
+    try:
+        if _run_exclusive(lambda: fn(job, send)):
+            return
+        result = Result(deferred=1, messages=["Ingest nach 120 s noch belegt."])
+        _finish(job, send, result, "Fetch", "Später erneut senden")
+    except Exception as exc:
+        traceback.print_exc()
+        message = f"Fetch fehlgeschlagen: {type(exc).__name__}: {str(exc)[:300]}"
+        _finish(job, send, Result(failed=1, messages=[message]), "Fetch", "Quelle prüfen")
 
 
 def _execute_fetch_resume(job: dict, send) -> None:
+    _locked_fetch(job, send, _resume_locked)
+
+
+def _resume_locked(job: dict, send) -> None:
     """Continuation of a job the restart killed (Story 2.7 bounce of the
     11.6 recovery) — WITHOUT asking the user to send the link again.
 
@@ -354,11 +390,7 @@ def _execute_fetch_resume(job: dict, send) -> None:
             # exact original request of THIS folder
             resume_query = fj_dir.query or query
             fetch_jobs = fetch.run_fetch([resume_query], resume_dir=staging)
-            summaries = _deliver_fetch(fetch_jobs, send)
-            jobs_mod.update_job(job["id"], status="done",
-                                finished=time.time(),
-                                summary="\n—\n".join(summaries)[:1500])
-            print(f"bot: job {job['id']} resume done")
+            _finish_fetch(job, send, fetch_jobs)
             # free text fell back to the spotDL/SomeDL chain (MG could not
             # deliver) — the album offer belongs to the REQUEST, so it
             # fires here too (same rule as the normal path)
@@ -376,14 +408,10 @@ def _execute_fetch_resume(job: dict, send) -> None:
             elif note:
                 send(f"⚠️ {note}")
             lines = playlists_mod.upload(states)
-            summary = "\n".join(lines) if lines else \
-                "Import war schon abgeschlossen; Playlist-Upload übersprungen " \
-                "(Plex nicht konfiguriert)."
-            send(f"🎵 Import war schon abgeschlossen — Playlist nachgeholt:\n"
-                 f"{summary}")
-            jobs_mod.update_job(job["id"], status="done",
-                                finished=time.time(), summary=summary[:1500])
-            print(f"bot: job {job['id']} resume done (playlist only)")
+            pending = sum(bool(pl.get("plex_pending")) for pl in states) if lines else 0
+            result = Result(applied=len(states) - pending if lines else 0, deferred=pending,
+                            unchanged=0 if lines else len(states), messages=lines)
+            _finish(job, send, result, "Playlist", "Plex prüfen")
             return
         msg = ("❌ Vom unterbrochenen Job ist weder ein Staging-Ordner mit "
                "Dateien übrig noch ein ausstehender Playlist-Zustand — "
@@ -403,14 +431,17 @@ def _execute_fetch_resume(job: dict, send) -> None:
 
 def _execute_job(job: dict, send) -> None:
     """Run one job end to end; `send` delivers progress messages."""
-    jobs_mod.update_job(job["id"], status="running", started=time.time())
+    if not jobs_mod.update_job(job["id"], allowed=("queued",),
+                               status="running", started=time.time()):
+        return  # Duplicate delivery, finished or already owned by ingest.
     if job.get("resume"):
         _execute_fetch_resume(job, send)
         return
     if job.get("kind") == "asis":
         _execute_asis(job, send)
         return
-    if job.get("kind") == "album":
+    # Older queued offers persisted the album payload but not the kind.
+    if job.get("kind") == "album" or (not job.get("kind") and job.get("album")):
         _execute_album(job, send)
         return
     if job.get("kind") == "retry":
@@ -431,6 +462,10 @@ def _execute_job(job: dict, send) -> None:
     if job.get("kind") == "upgrade_decide":
         _execute_upgrade_decide(job, send)
         return
+    _locked_fetch(job, send, _fetch_locked)
+
+
+def _fetch_locked(job, send):
     query = job["text"].strip()
     print(f"bot: job {job['id']} running: {query[:120]}")
     if _is_free_text(query) and _try_musicgrabber(job, query, send):
@@ -450,10 +485,7 @@ def _execute_job(job: dict, send) -> None:
             jobs_mod.update_job(job["id"], status="error", finished=time.time(),
                                 summary=msg)
             return
-        summaries = _deliver_fetch(fetch_jobs, send)
-        jobs_mod.update_job(job["id"], status="done", finished=time.time(),
-                            summary="\n—\n".join(summaries)[:1500])
-        print(f"bot: job {job['id']} done")
+        _finish_fetch(job, send, fetch_jobs)
         # free text fell back to the spotDL/SomeDL chain (MG could not
         # deliver) — the album offer belongs to the REQUEST, not to the
         # engine, so it fires here too (live case 2026-10-09: MG staging
@@ -472,14 +504,15 @@ def _execute_job(job: dict, send) -> None:
 def _spool_or_note(kind: str, job: dict, payload: dict, send) -> None:
     """Lock dauerhaft belegt (Ingest-Dauerbetrieb): Aktion in den Spool
     — der nächste Ingest-Zyklusstart führt sie aus und setzt das echte
-    Ergebnis in den Job-Record. Der Job bleibt absichtlich 'queued'."""
+    Ergebnis in den Job-Record. Die Übergabe erfolgt in einem Schreibzugriff."""
     from . import spool as spool_mod
 
-    spool_mod.add(kind, job["id"], payload)
     summary = ("📋 Ingest beschäftigt — Aktion ist eingeplant und wird "
                "beim nächsten Import-Zyklus ausgeführt.")
-    jobs_mod.update_job(job["id"], status="queued", summary=summary)
-    send(summary)
+    if spool_mod.add(kind, job["id"], payload, summary=summary):
+        send(summary)
+    elif not jobs_mod.get_job(job["id"]):
+        raise RuntimeError(f"Spool-Übergabe ohne gespeicherten Job: {job['id']}")
 
 
 def _execute_asis(job: dict, send) -> None:
@@ -501,18 +534,8 @@ def _execute_asis(job: dict, send) -> None:
                             finished=time.time(), summary=msg)
         send(msg)
         return
-    if locked and box:
-        lines, failed = box[0]
-        summary = "\n".join(lines)[:1500]
-        jobs_mod.update_job(job["id"],
-                            status="error" if failed else "done",
-                            finished=time.time(),
-                            summary=summary or "fertig")
-        send(summary or "fertig")
-    elif locked:
-        jobs_mod.update_job(job["id"], status="done",
-                            finished=time.time(), summary="nichts zu tun")
-        send("nichts zu tun")
+    if locked:
+        _finish(job, send, box[0], "As-is", "Bestand prüfen")
     else:
         _spool_or_note("asis", job, {"unit_paths": paths}, send)
 
@@ -540,11 +563,7 @@ def _execute_retry(job: dict, send) -> None:
         send(msg)
         return
     if locked:
-        summary = (f"🔁 {box[0] if box else 0} Unit(s) auf pending — "
-                   "der nächste Ingest versucht sie erneut.")
-        jobs_mod.update_job(job["id"], status="done",
-                            finished=time.time(), summary=summary)
-        send(summary)
+        _finish(job, send, spool_mod.retry_result(paths, box[0]), "Retry", "Status prüfen")
     else:
         _spool_or_note("retry", job, {"unit_paths": paths}, send)
 
@@ -552,11 +571,10 @@ def _execute_retry(job: dict, send) -> None:
 def _execute_ingest(job: dict, send) -> None:
     """Manueller Ingest-Lauf — exakt derselbe Aufruf wie der Timer
     (cmd_ingest unter dem ingest.lock)."""
-    from . import ingest as ingest_mod
 
     send("🔄 Ingest-Lauf angestoßen …")
     try:
-        locked = _run_exclusive(ingest_mod.cmd_ingest, patience=120)
+        result = _ingest_result()
     except Exception as e:
         traceback.print_exc()
         msg = f"❌ Ingest fehlgeschlagen: {type(e).__name__}: {str(e)[:200]}"
@@ -564,14 +582,7 @@ def _execute_ingest(job: dict, send) -> None:
                             finished=time.time(), summary=msg)
         send(msg)
         return
-    if locked:
-        summary = "✅ Ingest-Lauf abgeschlossen."
-    else:
-        summary = ("⏳ Ein anderer Ingest läuft — dein Auftrag ist damit "
-                   "abgedeckt (der Lauf nimmt alle Units mit).")
-    jobs_mod.update_job(job["id"], status="done", finished=time.time(),
-                        summary=summary)
-    send(summary)
+    _finish(job, send, result, "Ingest", "Staging prüfen")
 
 
 def _execute_review(job: dict, send) -> None:
@@ -596,19 +607,9 @@ def _execute_review(job: dict, send) -> None:
                             finished=time.time(), summary=msg)
         send(msg)
         return
-    if locked and box:
-        applied, deferred, messages = box[0]
-        summary = (f"📋 Review: {applied} Entscheidung(en) angewandt"
-                   + (f", {deferred} zurückgestellt" if deferred else "")
-                   + "\n" + "\n".join(messages[:10]))
-        jobs_mod.update_job(job["id"], status="done", finished=time.time(),
-                            summary=summary[:1500])
-        send(summary)
-    elif locked:
-        summary = "📋 Review: 0 Entscheidungen angewandt."
-        jobs_mod.update_job(job["id"], status="done", finished=time.time(),
-                            summary=summary)
-        send(summary)
+    if locked:
+        action = "Fehler prüfen und erneut versuchen" if box[0].failed else "Review prüfen"
+        _finish(job, send, box[0], "Review", action)
     else:
         _spool_or_note("review", job, {"decisions": rows}, send)
 
@@ -637,8 +638,8 @@ def _execute_upgrade_scan(job: dict, send) -> None:
 
 
 def _execute_upgrade_batch(job: dict, send) -> None:
-    """Upgrade-Batch ausführen: MG-Downloads je Track, EIN Ingest unter
-    dem ingest.lock (2.3/2.8-Dupe-Vergleich entscheidet), Reconcile.
+    """Upgrade-Batch ausführen: MG-Downloads und ID-gebundene Trackwechsel
+    unter dem ingest.lock, danach Auswertung.
     Progress geht in den Job-Record (Monitor-Poll) — Telegram-Zeilen nur
     gedrosselt und nur für Chat-Jobs."""
     from . import upgrades as upgrades_mod
@@ -655,8 +656,8 @@ def _execute_upgrade_batch(job: dict, send) -> None:
             send(f"⬆️ Upgrade-Batch ({idx}/{total}):\n{line}")
 
     try:
-        lines, failed = upgrades_mod.cmd_batch(bid, progress=progress,
-                                               lock_runner=_run_exclusive)
+        lines, code = upgrades_mod.cmd_batch(bid, progress=progress,
+                                             lock_runner=_run_exclusive)
     except Exception as e:
         traceback.print_exc()
         msg = f"❌ Upgrade-Batch fehlgeschlagen: {type(e).__name__}: {str(e)[:300]}"
@@ -665,8 +666,9 @@ def _execute_upgrade_batch(job: dict, send) -> None:
         send(msg)
         return
     summary = "\n".join(lines)[:1500]
-    jobs_mod.update_job(job["id"], status="error" if failed else "done",
-                        finished=time.time(), summary=summary)
+    status = {0: "done", upgrades_mod.BATCH_PARTIAL: "partial",
+              upgrades_mod.BATCH_BUSY: "partial"}.get(code, "error")
+    jobs_mod.update_job(job["id"], status=status, finished=time.time(), summary=summary)
     send(summary)
 
 
@@ -733,40 +735,25 @@ _ALBUM_SEQ = [0]
 _ALBUM_OFFER_MAX = 30  # forget ancient offers, not today's
 
 
-def _find_singleton(lib, artist: str, title: str):
-    """The item this track request just created (artist/title match,
-    singleton = no album row, newest added first): (beets item id,
-    MusicBrainz artist id or None). The id rides along in the album offer
-    so the album job can remove the now-redundant copy; the artist MBID
-    lets the candidate search use MB's hard arid: filter."""
+def _album_artist_mbid(lib, artist: str, title: str) -> str | None:
+    """Optional arid: hint for the recording search. A name match cannot
+    identify the file created by this request, even if it is the newest."""
+    from beets.dbcore.query import AndQuery, StringQuery
+
+    from .similar import UUID_RE
+
     try:
-        items = [i for i in lib.items(f"artist:{artist} title:{title}")]
-        if not items:
-            return None
-        newest = max(items, key=lambda i: i.added or 0)
-        mbid = engine.first_mbid(newest.mb_artistid)
-        return newest.id, mbid or None
+        query = AndQuery([StringQuery("artist", artist),
+                          StringQuery("title", title)])
+        ids = {engine.first_mbid(item.mb_artistid)
+               for item in lib.items(query) if item.album_id is None}
+        if len(ids) == 1:
+            mbid = ids.pop()
+            if UUID_RE.fullmatch(mbid):
+                return mbid
     except Exception:
         traceback.print_exc()
-        return None
-
-
-def _remove_singleton(item_id) -> str:
-    """Delete the track-request singleton (row + file) once the album
-    import has verifiably brought the same song. Returns a label or ''."""
-    if not item_id:
-        return ""
-    try:
-        lib = engine.open_library()
-        item = lib.get_item(item_id)
-        if item is None:
-            return ""
-        label = f"{item.artist} - {item.title}"
-        item.remove(delete=True)
-        return label
-    except Exception:
-        traceback.print_exc()
-        return ""
+    return None
 
 
 def _maybe_album_offer(job: dict, query: str, pick: dict, send) -> None:
@@ -790,10 +777,9 @@ def _maybe_album_offer(job: dict, query: str, pick: dict, send) -> None:
         if not artist or not title:
             return
         lib = engine.open_library()
-        found = _find_singleton(lib, artist, title)
-        singleton_id, artist_mbid = found if found else (None, None)
-        cands = track_album_candidates(artist, title, library=lib,
-                                       artist_mbid=artist_mbid)
+        cands = track_album_candidates(
+            artist, title, library=lib,
+            artist_mbid=_album_artist_mbid(lib, artist, title))
         if not cands:
             return
     except Exception:
@@ -818,7 +804,7 @@ def _maybe_album_offer(job: dict, query: str, pick: dict, send) -> None:
                 "album_title": c["title"], "year": c.get("year") or "",
                 "type": c.get("type") or "album",
                 "track_artist": artist, "track_title": title,
-                "singleton_id": singleton_id, "chat_id": job["chat_id"],
+                "chat_id": job["chat_id"],
             }
         rows.append([InlineKeyboardButton(label, callback_data=f"album:{key}")])
     with _ALBUM_LOCK:
@@ -827,88 +813,45 @@ def _maybe_album_offer(job: dict, query: str, pick: dict, send) -> None:
                                       callback_data=f"album:{seq}:no")])
     send(f"„{title[:60]}“ liegt auf — das Ganze laden?\n"
          "(MusicGrabber, mehrere Quellen, bevorzugt Lossless; "
-         "✓ = Album bereits vorhanden, wird nur ergänzt)",
+         "✓ = Release-Gruppe in der Bibliothek gelistet)",
          markup=InlineKeyboardMarkup(rows))
 
 
 def _execute_album(job: dict, send) -> None:
-    """Whole-album download via MusicGrabber: resolve the release group to
-    a concrete release, queue the per-track bulk import, wait, ingest, then
-    remove the track-request singleton the album supersedes. Partial
-    results (some tracks failed at the sources) are reported, not fatal."""
-    from . import musicgrabber as mg
+    """An offer never retires the requested single, even for legacy jobs."""
+    from . import album_import, musicgrabber as mg
 
     a = job.get("album") or {}
-    rg_mbid = a.get("rg_mbid") or ""
+    group = a.get("rg_mbid") or ""
     label = f"{a.get('artist', '?')} - {a.get('album_title', '?')}"
-    if not rg_mbid:
+    if not group:
         msg = f"❌ Album-Job ohne Release-Group (Bot-Neustart?) — {label}"
         send(msg)
         jobs_mod.update_job(job["id"], status="error", finished=time.time(),
                             summary=msg)
         return
     try:
-        mg.ensure_staging_layout()  # ENOENT guard: Albums/ must exist
         send(f"🔍 löse das Release auf: {label[:120]}")
-        summary = mg.resolve_release_group(rg_mbid)
+        summary = mg.resolve_release_group(group)
         artist = summary.get("artist") or a.get("artist") or "?"
-        album_title = summary.get("album_title") or a.get("album_title") or "?"
-        d = mg.download_album(artist, album_title, summary["release_mbid"])
-        total = d.get("track_count") or summary.get("track_count") or 0
-        jobs_mod.update_job(job["id"],
-                            mg_import={"import_id": d["import_id"],
-                                       "total": total})
-        send(f"⬇️ Album-Download läuft: {album_title[:80]} — "
-             f"{total} Track(s) via MusicGrabber")
-
-        # one progress line per minute, not per 10-second poll. Start
-        # "expired", not at 0: monotonic() is UPTIME — on a freshly
-        # booted machine (<60 s) the first progress line would otherwise
-        # be silently dropped (CI-Fund 2026-11-16, Story 6.6).
-        last_note = [-60.0]
-
-        def _progress(st: dict) -> None:
-            now = time.monotonic()
-            if now - last_note[0] < 60:
-                return
-            last_note[0] = now
-            done, tot = st.get("completed", 0), st.get("total_tracks", total)
-            failed = st.get("failed", 0)
-            extra = f", {failed} fehlgeschlagen" if failed else ""
-            send(f"⏱ {done}/{tot} Track(s) geladen{extra}")
-
-        result = mg.wait_for_import(d["import_id"], progress=_progress)
-
-        from . import ingest as ingest_mod
-
-        send("📦 geladen — Import & Tagging laufen …")
-        _run_exclusive(ingest_mod.cmd_ingest, patience=120)
-
-        removed = _remove_singleton(a.get("singleton_id"))
-        ok, note = plex_mod.refresh_library()
-        lines = [f"✅ {album_title[:80]}: {result.get('completed', 0)}/"
-                 f"{result.get('total_tracks', total)} Track(s) importiert"]
-        if removed:
-            lines.append(f"🧹 Single-Version entfernt ({removed})")
-        failed_tracks = [t for t in result.get("tracks") or []
-                         if (t.get("status") or "").lower() == "failed"]
-        if failed_tracks:
-            names = "; ".join(t.get("song") or t.get("title") or "?"
-                              for t in failed_tracks[:5])[:280]
-            lines.append(f"⚠️ {len(failed_tracks)} Track(s) nicht lieferbar: "
-                         f"{names}")
-        if result.get("dupe_skipped"):
-            lines.append(f"♻️ {result['dupe_skipped']} bereits vorhanden "
-                         "(übersprungen)")
-        if ok:
-            lines.append(f"🎧 {note}")
-        elif note:
-            lines.append(f"⚠️ {note}")
+        title = summary.get("album_title") or a.get("album_title") or "?"
+        release = summary["release_mbid"]
+        edition = album_import.reference(release, group)
+        # MG only knows its staging folder. Once beets has this edition,
+        # even a repeat tap must never queue the whole album again.
+        existing = album_import.albums(engine.open_library(), release)
+        result = None
+        if not existing:
+            result = _download_album(job, send, artist, title, summary)
+        status, lines, check = _ingest_album(send, edition, result)
+        if result is not None:
+            lines.extend(_album_download_lines(result, summary))
+        lines[0] += f" — {title[:80]}"
         summary_text = "\n".join(lines)[:1500]
         send(summary_text)
-        jobs_mod.update_job(job["id"], status="done", finished=time.time(),
-                            summary=summary_text)
-        print(f"bot: job {job['id']} done (album)")
+        jobs_mod.update_job(job["id"], status=status, finished=time.time(),
+                            summary=summary_text, album_check=dict(check, release=release))
+        print(f"bot: job {job['id']} {status} (album)")
     except mg.MGUnavailable as e:
         _album_failed(job, send, label, f"MusicGrabber nicht erreichbar ({str(e)[:150]})")
     except mg.MGJobFailed as e:
@@ -917,6 +860,85 @@ def _execute_album(job: dict, send) -> None:
         traceback.print_exc()
         _album_failed(job, send, label,
                       f"{type(e).__name__}: {str(e)[:200]}")
+
+
+def _download_album(job, send, artist, title, summary):
+    from . import musicgrabber as mg
+
+    mg.ensure_staging_layout()
+    d = mg.download_album(artist, title, summary["release_mbid"])
+    total = d.get("track_count") or summary.get("track_count") or 0
+    jobs_mod.update_job(job["id"], mg_import={"import_id": d["import_id"],
+                                             "total": total})
+    send(f"⬇️ Album-Download läuft: {title[:80]} — {total} Track(s) via MusicGrabber")
+    last_note = -60.0  # monotonic is uptime, allow the first poll immediately
+
+    def progress(st):
+        nonlocal last_note
+        now = time.monotonic()
+        if now - last_note < 60:
+            return
+        last_note = now
+        done, tot = st.get("completed", 0), st.get("total_tracks", total)
+        failed = st.get("failed", 0)
+        extra = f", {failed} fehlgeschlagen" if failed else ""
+        send(f"⏱ {done}/{tot} Track(s) geladen{extra}")
+
+    result = mg.wait_for_import(d["import_id"], progress=progress)
+    result.setdefault("total_tracks", total)
+    return result
+
+
+def _album_download_lines(result, summary):
+    count = result.get("total_tracks") or summary.get("track_count") or "?"
+    lines = [f"MusicGrabber hat {result.get('completed') or 0}/{count} geladen."]
+    failed_tracks = [t for t in result.get("tracks") or []
+                     if (t.get("status") or "").lower() == "failed"]
+    failed = result.get("failed") or len(failed_tracks)
+    if failed:
+        names = ", ".join(t.get("song") or t.get("title") or "?"
+                          for t in failed_tracks[:5])[:280]
+        lines.append(f"Beim Album-Download waren {failed} nicht lieferbar" +
+                     (f" — {names}" if names else ""))
+    if result.get("dupe_skipped"):
+        lines.append(f"♻️ {result['dupe_skipped']} von MusicGrabber als Duplikat übersprungen")
+    return lines
+
+
+def _ingest_album(send, edition, result):
+    """Re-read beets under the same lock as ingest and targeted gap fills.
+    Exit 0 of a multi-root ingest alone says nothing about this edition."""
+    from . import album_import, ingest as ingest_mod
+
+    downloaded = int((result or {}).get("completed") or 0)
+    unverified = ("unverified", ["Album ungeprüft",
+                                 "Keine eindeutige Referenz oder Edition."], {})
+    if not edition and not downloaded:
+        return unverified
+
+    outcome = unverified
+
+    def run():
+        nonlocal outcome
+        if downloaded:
+            rc = ingest_mod.cmd_ingest()
+            if rc != 0:
+                outcome = "error", [f"Ingest fehlgeschlagen (Exit {rc})"], {}
+                return
+        if edition:
+            outcome = album_import.check_and_fill(engine.open_library(), edition, send)
+
+    if downloaded:
+        send("📦 Starte Import & Tagging, sobald der Ingest frei ist …")
+    try:
+        if not _run_exclusive(run, patience=120):
+            return "unverified", ["Album ungeprüft",
+                                  "⏳ Ingest belegt. Der nächste Timer-Lauf "
+                                  "prüft das Staging."], {}
+    except Exception as e:
+        traceback.print_exc()
+        return "error", [f"Ingest fehlgeschlagen ({type(e).__name__}) — {str(e)[:200]}"], {}
+    return outcome
 
 
 def _album_failed(job: dict, send, label: str, reason: str) -> None:
@@ -973,6 +995,10 @@ def _run_job(job: dict, app, loop) -> None:
         except Exception as e:  # never let a telegram hiccup kill a job
             print(f"bot: send failed: {e}")
 
+    if job.get("kind") == "tips":
+        from . import tip_jobs
+        tip_jobs.execute(job)
+        return
     if _defer_to_heavy_window(job, app, loop):
         return
     # Story 5.6: a job ends like a CLI command — Plex learns what it
@@ -1025,8 +1051,11 @@ async def _cookie_watch(app) -> None:
         try:
             result = await asyncio.to_thread(cookies_mod.check, path)
             state = result.get("state")
-            if state == "stale" and prev != "stale":
-                for chat in _allowlist():
+            expired = prev == "fresh" and state == "stale"
+            if state in ("fresh", "stale"):
+                prev = state
+            if expired:
+                for chat in dict.fromkeys(_allowlist()):
                     try:
                         await app.bot.send_message(
                             chat_id=chat, text=(
@@ -1035,14 +1064,14 @@ async def _cookie_watch(app) -> None:
                                 "cookies.txt nach ~/musik/cookies.txt legen "
                                 "(Anleitung: PI-SETUP „Cookie refreshen“)."))
                     except Exception as e:
-                        print(f"bot: cookie-notify failed for chat {chat}: {e}")
-        except Exception:
-            traceback.print_exc()
-        prev = (await asyncio.to_thread(cookies_mod.status)).get("state")
+                        print(f"bot: cookie-notify failed for chat {chat}: {type(e).__name__}")
+        except Exception as exc:
+            print(f"bot: cookie check failed: {type(exc).__name__}")
         await asyncio.sleep(cookies_mod.CHECK_INTERVAL)
 
 
-async def _post_init(app) -> None:
+async def _start_local(app) -> list[asyncio.Task]:
+    """Start once, before Telegram's first getMe and any bootstrap retries."""
     queue: asyncio.Queue = asyncio.Queue()
     app.bot_data["queue"] = queue
     # Story 11.6: the queue is memory-only — repair the store BEFORE the
@@ -1051,16 +1080,14 @@ async def _post_init(app) -> None:
     killed, requeued = jobs_mod.recover_interrupted()
     for job in requeued:
         queue.put_nowait(job)
-    # Story 13.4: batches stuck on `running` are zombies at boot (only
-    # this process runs them) — flip them to ingest-pending so retry
-    # chains stop hitting "running — nicht anstoßbar".
+    # Resolve interrupted batches before the serial worker starts.
     from . import upgrades as upgrades_mod
 
     healed = upgrades_mod.reconcile_stale()
     if healed:
-        print(f"bot: reconciled zombie batch(es) running -> ingest-pending: "
+        print(f"bot: interrupted batches checked (paused or parked): "
               f"{', '.join(healed)}")
-    app.create_task(_worker(app))
+    app.bot_data["interrupted"] = killed
     http_cfg = musik_config().get("bot_http") or {}
     if http_cfg.get("enabled", True):
         from . import bot_http
@@ -1070,13 +1097,25 @@ async def _post_init(app) -> None:
                        host=http_cfg.get("host", ""),
                        port=int(http_cfg.get("port",
                                              bot_http.DEFAULT_PORT)))
-    me = await app.bot.get_me()
-    print(f"bot: listening as @{me.username} (long polling, Ctrl+C to stop)")
-    app.create_task(_cookie_watch(app))
+    from . import tip_jobs
+
+    def recipients():
+        return _allowlist() if app.bot_data.get("telegram_ready") else []
+
+    print("bot: lokale Warteschlange bereit, verbinde mit Telegram …", flush=True)
+    return [asyncio.create_task(_worker(app)),
+            asyncio.create_task(tip_jobs.watch(app, recipients)),
+            asyncio.create_task(_cookie_watch(app))]
+
+
+async def _post_init(app) -> None:
+    # initialize() already fetched the bot identity. A second getMe here
+    # would sit outside the transport's bootstrap retry loop.
+    app.bot_data["telegram_ready"] = True
+    print(f"bot: listening as @{app.bot.username} (long polling, Ctrl+C to stop)")
+    killed = app.bot_data.pop("interrupted")
     if killed:
-        texts = [j.get("text", "") for j in killed if j.get("chat_id")]
-        print(f"bot: restart killed {len(killed)} job(s) "
-              f"(re-enqueued {len(requeued)} queued)")
+        print(f"bot: restart killed {len(killed)} job(s)")
         by_chat: dict[int, list[str]] = {}
         for job in killed:
             chat = job.get("chat_id")
@@ -1179,28 +1218,16 @@ def _mg_import_progress(mg_import: dict) -> str:
 
 
 def _ingest_busy(state_dir: str) -> bool | None:
-    """True, wenn ein anderer Prozess den ingest.lock hält (Ingest läuft).
-    None, wenn ohne fcntl (Windows-Dev) nicht prüfbar; False bei freiem
-    oder fehlendem Lock."""
-    try:
-        import fcntl
-    except ImportError:
-        return None
+    """Probe the same writer lock as the timer, without waiting."""
+    from .paths import ingest_lock
+
     if not os.path.isdir(state_dir):
         return False
     try:
-        fh = open(os.path.join(state_dir, "ingest.lock"), "a+")
+        with ingest_lock(directory=state_dir) as locked:
+            return not locked
     except OSError:
-        return False
-    try:
-        try:
-            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            return True
-        fcntl.flock(fh, fcntl.LOCK_UN)
-        return False
-    finally:
-        fh.close()
+        return None
 
 
 def _rel_age(ts: float, now: float | None = None) -> str:
@@ -1242,7 +1269,7 @@ def _ingest_state_lines(state_dir: str | None = None) -> str:
     age = _rel_age(max(updated)) if updated else "unbekannt"
     busy = _ingest_busy(d)
     busy_txt = (" · 🔄 Ingest läuft gerade" if busy
-                else " · Lock-Status unbekannt (Windows-Dev)"
+                else " · Lock-Status unbekannt"
                 if busy is None else "")
     lines = [f"🗄 Ingest-Stand: {total} Unit(s) — {', '.join(parts)}"
              f"{busy_txt} · letzte Änderung {age}"]
@@ -1280,9 +1307,9 @@ async def _cmd_status(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         lines.append(ingest_state)
     lines.append(f"⏳ in Warteschlange: {stats['queued']}")
     for j in stats["recent"]:
-        icon = "✅" if j["status"] == "done" else "❌"
+        icon = {"done": "✅", "partial": "⚠️", "unverified": "⚠️"}.get(j["status"], "❌")
         summary = j.get("summary") or ""
-        head = summary.splitlines()[0][:80] if summary else j["text"][:60]
+        head = summary.splitlines()[0][:150] if summary else j["text"][:60]
         lines.append(f"{icon} {head}")
         # the playlist result (🎵 … N/N zugeordnet) lives on a later line —
         # surface it so /status answers "10/30 importiert?" directly
@@ -1339,9 +1366,8 @@ async def _on_asis_callback(update: Update,
                            "schick /asis erneut", show_alert=True)
         return
     await query.answer()
-    job = jobs_mod.add_job(f"/asis {len(paths)} unit(s)", _chat_id(update))
-    job["kind"] = "asis"
-    job["unit_paths"] = paths
+    job = jobs_mod.add_job(f"/asis {len(paths)} unit(s)", _chat_id(update),
+                           kind="asis", unit_paths=paths)
     await context.bot_data["queue"].put(job)
     await update.effective_message.reply_text(
         f"✅ as-is-Import angenommen ({len(paths)} Einheit(en)) — "
@@ -1380,10 +1406,8 @@ async def _on_album_callback(update: Update,
             "läuft als Nächstes über MusicGrabber.")
     except Exception:
         pass
-    job = jobs_mod.add_job(f"Album: {label[:150]}", _chat_id(update))
-    job["kind"] = "album"
-    job["album"] = offer
-    jobs_mod.update_job(job["id"], album=offer)  # restart-safe on disk
+    job = jobs_mod.add_job(f"Album: {label[:150]}", _chat_id(update),
+                           kind="album", album=offer)
     await context.bot_data["queue"].put(job)
 
 
@@ -1409,6 +1433,25 @@ async def _on_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 # --------------------------------------------------------------------------
 # entry point
 # --------------------------------------------------------------------------
+
+def _serve(app) -> None:
+    # PTB drives this same loop during initialize and webhook removal.
+    # Keep local tasks independent of Application.start()/stop().
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    try:
+        tasks = loop.run_until_complete(_start_local(app))
+        try:
+            app.run_polling(allowed_updates=Update.ALL_TYPES,
+                            bootstrap_retries=-1, close_loop=False)
+        finally:
+            for task in tasks:
+                task.cancel()
+            loop.run_until_complete(asyncio.gather(*tasks, return_exceptions=True))
+    finally:
+        asyncio.set_event_loop(None)
+        loop.close()
+
 
 def cmd_bot() -> int:
     bootstrap()
@@ -1445,6 +1488,5 @@ def cmd_bot() -> int:
     app.add_handler(CallbackQueryHandler(_on_album_callback, pattern=r"^album:"))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, _on_message))
 
-    print("bot: starte long polling …")
-    app.run_polling(allowed_updates=Update.ALL_TYPES)
+    _serve(app)
     return 0

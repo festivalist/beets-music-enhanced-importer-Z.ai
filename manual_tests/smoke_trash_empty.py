@@ -41,7 +41,7 @@ DB = {"hits": [], "asked": 0}       # fake beets rows under the trash
 LOCK = {"locked": True, "taken": 0}
 
 
-def fake_rows(target, limit=10):
+def fake_rows(target, limit=10, *, origins=None):
     DB["asked"] += 1
     return list(DB["hits"])
 
@@ -69,8 +69,14 @@ def build():
     with open(os.path.join(TRASH, "manifest.csv"), "w", encoding="utf-8-sig", newline="") as fh:
         w = csv.writer(fh)
         w.writerow(T.MANIFEST_HEADER)
-        w.writerow(["2026-12-01 00:00:00", "duplicate", "/lib/a.mp3",
-                    os.path.join(TRASH, "duplicate", "20261201-000000", "a.mp3"), "test"])
+        # Legacy manifest without operation IDs, one receipt per file.
+        for folder, stamp, name in [
+                ("duplicate", "20261201-000000", "a.mp3"),
+                ("duplicate", "20261201-000000", "b.mp3"),
+                ("stray", "20261215-204931", "s.m4a"),
+                ("va-redundant", "20261210-101500", "c.flac")]:
+            w.writerow(["2026-12-01 00:00:00", folder, os.path.join(LIB, name),
+                        os.path.join(TRASH, folder, stamp, name), "test"])
 
 
 def run(snapshot=None, dry_run=False):
@@ -134,14 +140,14 @@ print("4) DB rows under the trash -> VETO OK")
 rows = run(snapshot="Musik-pre-import-20261215-210000")
 rc, out = rows
 assert rc == 0 and "purged 3 folder(s), 4 file(s)" in out and "doctor --quick" in out, out
-assert alive() == ["manifest.csv", "notes.txt"], alive()
+assert alive() == [".trash.lock", "manifest.csv", "notes.txt"], alive()
 m = manifest()
 assert m[0] == T.MANIFEST_HEADER and m[1][1] == "duplicate", m[:2]
 purged = [r for r in m if r[1] == T.PURGED]
 assert [r[3] for r in purged] == [os.path.join(TRASH, "duplicate"),
                                   os.path.join(TRASH, "stray"),
                                   os.path.join(TRASH, "va-redundant")], purged
-assert purged[0][4] == "2 files, 15 bytes, snapshot Musik-pre-import-20261215-210000", purged[0]
+assert purged[0][4].startswith("2 files, 15 bytes, snapshot Musik-pre-import-20261215-210000 | op="), purged[0]
 assert all(r[2] == "" for r in purged)
 print("5) empty: folders deleted, manifest kept + purged rows OK")
 

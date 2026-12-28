@@ -26,10 +26,17 @@ request failed, command died) is kept in
 `<state_dir>/plex-refresh-pending` until a later run gets it through.
 """
 
+import hashlib
+import marshal
 import os
+import sqlite3
 import sys
 import time
 import xml.etree.ElementTree as ET
+from contextlib import contextmanager
+from contextvars import ContextVar
+from pathlib import Path
+from urllib.parse import unquote
 
 import requests
 
@@ -335,7 +342,73 @@ def has_pending_refresh() -> bool:
     return os.path.isfile(_pending_file())
 
 
+_observer = ContextVar("plex_observer", default=None)
+
+
+class _LibraryObserver:
+    """Cache one Plex-visible snapshot per SQLite version within a command."""
+
+    def __init__(self, conn):
+        self.conn = conn
+        self.version = self.token = None
+
+    def read(self):
+        # TRUNCATE checkpoints also advance data_version. Use it only to
+        # invalidate the cache, never as evidence that music changed.
+        version = self.conn.execute("PRAGMA data_version").fetchone()[0]
+        if version != self.version:
+            digest = hashlib.blake2b(digest_size=16)
+            # Include same-path replacements, tag edits and flexible fields.
+            # One short snapshot for all tables, no ORM or retained rows.
+            self.conn.execute("BEGIN")
+            try:
+                for table in ("items", "albums", "item_attributes", "album_attributes"):
+                    digest.update(table.encode())
+                    for row in self.conn.execute(f"SELECT * FROM {table} ORDER BY rowid"):
+                        digest.update(marshal.dumps(row, 2))
+            finally:
+                self.conn.rollback()
+            self.token = digest.hexdigest()
+            self.version = version
+        return self.token
+
+
+@contextmanager
+def watch_library():
+    """Share one data_version counter across the command and nested ingest.
+
+    A WAL can appear on the first SELECT and disappear at last close.
+    No transaction stays open while the command or Plex runs.
+    """
+    if _observer.get() is not None or plex_config() is None:
+        yield
+        return
+    _LAST_ATTEMPT["token"] = _NEVER
+    try:
+        bootstrap()
+        from beets import config
+        path = Path(config["library"].as_filename())
+        conn = sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True,
+                               isolation_level=None, timeout=1)
+    except Exception:
+        # A first import may still have to create the DB. Use file tokens.
+        conn = None
+    handle = _observer.set(_LibraryObserver(conn))
+    try:
+        yield
+    finally:
+        _observer.reset(handle)
+        if conn is not None:
+            conn.close()
+
+
 def _db_token() -> str | None:
+    observer = _observer.get()
+    if observer is not None and observer.conn is not None:
+        try:
+            return observer.read()
+        except sqlite3.Error:
+            return None
     from .playlists import library_token
     return library_token()
 
@@ -397,7 +470,11 @@ def run_with_sync(fn, *args, skip_wait=None, **kwargs):
     not to wait for a playback gap; the CLI does after Ctrl+C."""
     if plex_config() is None:
         return fn(*args, **kwargs)
-    _LAST_ATTEMPT["token"] = _NEVER
+    with watch_library():
+        return _run_and_sync(fn, args, kwargs, skip_wait)
+
+
+def _run_and_sync(fn, args, kwargs, skip_wait):
     before = _db_token()
     try:
         result = fn(*args, **kwargs)
@@ -535,7 +612,7 @@ def ensure_plexignore() -> list[str]:
 # playlist upload (m3u -> server-side playlist, shows up in Plexamp)
 # --------------------------------------------------------------------------
 
-def _find_uploaded_playlist(cfg: dict, m3u_path: str) -> dict | None:
+def _find_uploaded_playlist(cfg: dict, m3u_path: str, *, unique_title=None) -> dict | None:
     """The playlist PMS created from our m3u. Imported playlists carry the
     source file path in their guid (same trick python-plexapi uses); slash
     style may differ between PMS platforms, so both sides are normalized."""
@@ -546,16 +623,37 @@ def _find_uploaded_playlist(cfg: dict, m3u_path: str) -> dict | None:
         timeout=TIMEOUT,
     )
     r.raise_for_status()
-    suffix = os.path.abspath(m3u_path).replace("\\", "/").lower()
+    suffix = os.path.normcase(os.path.abspath(m3u_path)).replace("\\", "/")
+    found = None
     for pl in ET.fromstring(r.text).iter("Playlist"):
-        guid = (pl.get("guid") or "").replace("\\", "/").lower()
-        if guid.endswith(suffix):
-            return {
+        guid = os.path.normcase(pl.get("guid") or "").replace("\\", "/")
+        if guid.endswith(suffix) or unquote(guid).endswith(suffix):
+            if found:
+                raise ValueError("multiple playlists for one M3U")
+            found = {
                 "id": pl.get("ratingKey", ""),
                 "title": pl.get("title", ""),
                 "leaf_count": int(pl.get("leafCount", "0") or 0),
             }
-    return None
+        elif unique_title and (pl.get("title") or "").casefold() == unique_title.casefold():
+            raise ValueError("playlist title belongs to a different source")
+    return found
+
+
+def _playlist_parts(cfg: dict, playlist_id: str) -> list[set[str]]:
+    """Keep track boundaries and order, including tracks with multiple parts."""
+    r = requests.get(f"{cfg['url']}/playlists/{playlist_id}/items",
+                     headers=_headers(cfg), timeout=TIMEOUT)
+    r.raise_for_status()
+    return [{p.get("file") for p in t.iter("Part") if p.get("file")}
+            for t in ET.fromstring(r.text).iter("Track")]
+
+
+def _indexed_path(cfg: dict, section: str, path: str) -> bool:
+    r = requests.get(f"{cfg['url']}/library/sections/{section}/all",
+                     params={"type": 10, "file=": path}, headers=_headers(cfg), timeout=TIMEOUT)
+    r.raise_for_status()
+    return any(part.get("file") == path for part in ET.fromstring(r.text).iter("Part"))
 
 
 def _rename_playlist(cfg: dict, playlist_id: str, title: str) -> bool:
@@ -566,6 +664,50 @@ def _rename_playlist(cfg: dict, playlist_id: str, title: str) -> bool:
         timeout=TIMEOUT,
     )
     return r.status_code == 200
+
+
+def _export_paths(m3u_path: str) -> list[str]:
+    with open(m3u_path, encoding="utf-8-sig") as fh:
+        return [line.rstrip("\r\n") for line in fh
+                if line.strip() and not line.startswith("#")]
+
+
+def _delivery_error(cfg, pl, expected):
+    if not pl or not pl["id"]:
+        return "keine eindeutige Playlist-ID"
+    if pl["leaf_count"] != len(expected):
+        return f"{pl['leaf_count']}/{len(expected)} Tracks übernommen"
+    parts = _playlist_parts(cfg, pl["id"])
+    if len(parts) != len(expected):
+        return (f"Zustellung ungeklärt: Plex meldet {pl['leaf_count']} Titel, "
+                f"liefert aber {len(parts)} Track(s)")
+
+    def key(path):
+        return os.path.normcase(os.path.normpath(path))
+
+    for pos, (files, path) in enumerate(zip(parts, expected), 1):
+        if not any(key(part) == key(path) for part in files):
+            return f"Pfade oder Reihenfolge nicht bestätigt (Position {pos})"
+    return ""
+
+
+def check_playlist(m3u_path: str) -> tuple[bool, str]:
+    """Compare the exported file with PMS via GET only, without retrying an upload."""
+    bootstrap()
+    cfg = plex_config()
+    if not cfg:
+        return False, "Plex nicht konfiguriert"
+    try:
+        expected = _export_paths(m3u_path)
+        if not expected or any(not os.path.isfile(path) for path in expected):
+            return False, "M3U leer oder Ziel fehlt"
+        pl = _find_uploaded_playlist(cfg, m3u_path)
+        error = _delivery_error(cfg, pl, expected)
+        if error:
+            return False, error
+        return True, f"Plex-ID {pl['id']}: {len(expected)} Pfade in M3U-Reihenfolge bestätigt"
+    except (requests.RequestException, ET.ParseError, OSError, ValueError) as exc:
+        return False, f"Zustellung ungeklärt ({type(exc).__name__})"
 
 
 def upload_playlist(m3u_path: str, title: str | None = None) -> tuple[bool, str]:
@@ -587,6 +729,9 @@ def upload_playlist(m3u_path: str, title: str | None = None) -> tuple[bool, str]
         return False, f"Plex-Playlist: Datei fehlt: {m3u_path}"
     name = title or os.path.splitext(os.path.basename(m3u_path))[0]
     try:
+        expected = _export_paths(m3u_path)
+        if not expected:
+            return False, "Plex-Playlist: keine exportierten Einträge"
         sec = _resolve_section(cfg)
         if not sec:
             return False, "Plex-Playlist: keine nutzbare Musik-Section gefunden"
@@ -594,6 +739,9 @@ def upload_playlist(m3u_path: str, title: str | None = None) -> tuple[bool, str]
         for attempt in range(max(1, cfg["playlist_attempts"])):
             if attempt:
                 time.sleep(cfg["playlist_wait"])
+                # Targets checked by playlists.upload may vanish during the wait.
+                if any(not os.path.isfile(path) for path in expected):
+                    return False, "Plex-Playlist: Ziel fehlt, Upload zurückgestellt"
             r = requests.post(
                 f"{cfg['url']}/playlists/upload",
                 headers=_headers(cfg),
@@ -606,16 +754,14 @@ def upload_playlist(m3u_path: str, title: str | None = None) -> tuple[bool, str]
                             + (f": {body}" if body else ""))
                 continue
             pl = _find_uploaded_playlist(cfg, m3u_path)
-            if pl is None:
-                last_err = "Playlist wurde nicht erzeugt"
+            last_err = _delivery_error(cfg, pl, expected)
+            if last_err:
                 continue
-            if pl["leaf_count"] > 0:
-                if name and pl["title"] != name:
-                    _rename_playlist(cfg, pl["id"], name)
-                return True, (f"Plex-Playlist „{name}“: {pl['leaf_count']}"
-                              f" Track(s) in Plexamp verfügbar")
-            # tracks not scanned yet — replacing on the next round
-            last_err = "0 Tracks (Plex hat die neuen Dateien noch nicht gescannt)"
+            if name and pl["title"] != name and not _rename_playlist(cfg, pl["id"], name):
+                last_err = "Umbenennung fehlgeschlagen"
+                continue
+            return True, (f"Plex-Playlist „{name}“: {len(expected)}"
+                          f" Track(s) in Plexamp verfügbar")
         hint = " — später erneut: musik plex --playlist " \
                f"\"{os.path.splitext(os.path.basename(m3u_path))[0]}\""
         return False, f"Plex-Playlist-Import fehlgeschlagen ({last_err}){hint}"
@@ -623,3 +769,5 @@ def upload_playlist(m3u_path: str, title: str | None = None) -> tuple[bool, str]
         return False, f"Plex nicht erreichbar: {str(e)[:120]}"
     except (ET.ParseError, ValueError) as e:
         return False, f"Plex-Playlist: unerwartete Server-Antwort: {e}"
+    except OSError as e:
+        return False, f"Plex-Playlist: M3U nicht lesbar: {e}"

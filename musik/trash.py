@@ -9,66 +9,88 @@ what the owner asked to be rid of, inside the trash only, and keeps the
 audit trail: the manifest stays and gets a `purged` row per folder.
 """
 
-import contextlib
 import csv
 import os
 import shutil
+import stat
 import time
+from pathlib import Path
 
-from . import paths
+from . import guard, paths, trash_journal as journal
 from . import state as state_mod
-
-MANIFEST_HEADER = [
-    "timestamp", "reason", "original_path", "trash_path", "detail",
-]
-PURGED = "purged"
+from .trash_journal import HEADER as MANIFEST_HEADER, PURGED
 
 
 def manifest_file() -> str:
-    return os.path.join(paths.trash_dir(), "manifest.csv")
-
-
-def _manifest_append(rows: list[list[str]]) -> None:
-    mf = manifest_file()
-    new = not os.path.isfile(mf)
-    with open(mf, "a", encoding="utf-8-sig", newline="") as fh:
-        w = csv.writer(fh)
-        if new:
-            w.writerow(MANIFEST_HEADER)
-        ts = time.strftime("%Y-%m-%d %H:%M:%S")
-        for row in rows:
-            w.writerow([ts, *row])
+    return str(journal.manifest())
 
 
 def trash_files(files: list[str], reason: str, detail: str = "",
-                base_dir: str | None = None) -> list[str]:
-    """Move files into <trash>/<reason>/<stamp>-<n>/ and append the manifest."""
+                base_dir: str | None = None, *, expected=None) -> list[str]:
+    """Record each move before dispatch, then confirm it before the next."""
     if not files:
         return []
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    dest_root = os.path.join(base_dir or paths.trash_dir(), reason, stamp)
-    os.makedirs(dest_root, exist_ok=True)
-
+    if not reason or reason in (".", "..", PURGED) or Path(reason).name != reason:
+        raise ValueError(f"invalid trash reason: {reason}")
     moved = []
-    used = set()
-    for f in files:
-        if not os.path.isfile(f):
-            continue
-        base = os.path.basename(f)
-        target = os.path.join(dest_root, base)
-        i = 1
-        while target.lower() in used or os.path.exists(target):
-            stem, ext = os.path.splitext(base)
-            target = os.path.join(dest_root, f"{stem}-{i}{ext}")
-            i += 1
-        shutil.move(f, target)
-        used.add(target.lower())
-        moved.append((f, target))
+    with journal.locked():
+        if journal.recover_move():
+            raise OSError("unfinished purge: resume musik trash --empty first")
+        base = Path(base_dir or journal.root()).absolute()
+        folder = base / reason / time.strftime("%Y%m%d-%H%M%S")
+        for f in files:
+            source = Path(f).absolute()
+            if not journal.regular(source):
+                continue
+            for directory in (folder.parent, folder):
+                if directory.is_symlink() or getattr(directory, "is_junction", lambda: False)():
+                    raise OSError(f"redirected quarantine: {directory}")
+            folder.mkdir(parents=True, exist_ok=True)
+            journal.sync_dir(base)
+            journal.sync_dir(folder.parent)
+            target = folder / source.name
+            index = 1
+            while journal.regular(target):
+                target = folder / f"{source.stem}-{index}{source.suffix}"
+                index += 1
+            checksum = journal.digest(source)
+            if expected is not None and checksum != expected[f]["sha256"]:
+                raise OSError(f"file content changed before quarantine: {source}")
+            data = journal.prepare(reason, source, target, detail, sha256=checksum)
+            if expected is not None:
+                try:
+                    if journal.file_version(source) != expected[f]["version"]:
+                        raise OSError(f"file version changed before quarantine: {source}")
+                except OSError:
+                    journal.clear()  # no move was dispatched
+                    raise
+            shutil.move(str(source), str(target))
+            journal.finish_move(data)
+            moved.append(str(target))
+    return moved
 
-    if moved:
-        _manifest_append([[reason, orig, dest, detail] for orig, dest in moved])
 
-    return [dest for _orig, dest in moved]
+def archive_switch(data, path, checksum, reason="duplicate"):
+    """On retry require a receipt from this switch, never just a missing file."""
+    path = Path(path)
+    detail = f"{data['kind']} #{data['item_id']} switch={data['id']}"
+    with journal.locked():
+        if journal.pending(journal.switch_path()) != data or journal.recover_move():
+            raise OSError("unconfirmed replacement journal")
+        if not journal.regular(path):
+            with journal.manifest().open(encoding="utf-8-sig", newline="") as stream:
+                for _, why, source, target, note in csv.reader(stream, strict=True):
+                    if (why == reason and source == str(path)
+                            and note.startswith(detail + " | op=")
+                            and note.endswith(" sha256=" + checksum)
+                            and journal.digest(target) == checksum):
+                        return
+            raise OSError(f"missing replacement receipt: {path}")
+        if journal.digest(path) != checksum:
+            raise ValueError(f"replacement source changed: {path}")
+    moved = trash_files([str(path)], reason, detail)
+    if len(moved) != 1 or journal.regular(path) or journal.digest(moved[0]) != checksum:
+        raise OSError(f"replacement move not confirmed: {path}")
 
 
 def prune_empty_dirs(files: list[str], stop_at: str) -> None:
@@ -128,8 +150,7 @@ def empty_trash(snapshot: str | None = None, dry_run: bool = False) -> int:
 
     - only under the ingest lock — no import may move a file into a
       folder that is being deleted;
-    - only when no beets item points into the trash (`musik guard`
-      skips the DB check for safe zones, this one does not);
+    - only when the verified library has no references into the trash;
     - only with `--snapshot <name>`: a btrfs snapshot must exist before
       a mass intervention. musik cannot look into the root-only snapshot
       dir, so the name is recorded in the manifest, not verified;
@@ -139,23 +160,29 @@ def empty_trash(snapshot: str | None = None, dry_run: bool = False) -> int:
     Returns 0 when done (or nothing to do), 1 when refused because of a
     veto or a failed delete, 2 when a precondition is missing.
     Afterwards run `musik doctor --quick` (batch integrity gate)."""
-    from .guard import _is_under, _norm, db_rows_under
-    from .paths import cfg_dir_default_trash, ingest_lock, library_root, trash_dir
+    from .guard import _is_under, _norm
+    from .paths import cfg_dir_default_trash, ingest_lock, library_root, trash_path
 
-    trash = _norm(trash_dir())
-    root = _norm(library_root())
+    # Inspect the configured folder without creating it on an absent mount.
+    disp = os.path.abspath(trash_path())
+    try:
+        trash = _norm(disp)
+        root = _norm(library_root())
+        homes = (_norm(cfg_dir_default_trash()), root)
+    except (OSError, ValueError) as e:
+        print(f"trash: refusing - cannot resolve library or trash ({e})")
+        return 1
     # A quarantine is a folder INSIDE the library or next to it (the
     # default lives under <home>/Music). Anything else — a mistyped
     # path, a drive root, the home folder — is never emptied, whatever
     # the config says.
-    homes = (_norm(cfg_dir_default_trash()), root)
     if trash in homes or not any(_is_under(trash, h) for h in homes):
         print(f"trash: refusing - {trash} is not a folder inside the library "
               "or its default location (config `musik: trash_dir`)")
         return 1
-    # the path as configured (what the rest of the manifest records) —
-    # the normalized one is for comparisons only
-    disp = os.path.abspath(trash_dir())
+    if not os.path.isdir(disp):
+        print(f"trash: refusing - quarantine directory unavailable: {disp}")
+        return 1
     rows = trash_folders(disp)
     files = sum(r["files"] for r in rows)
     size = sum(r["bytes"] for r in rows)
@@ -170,7 +197,7 @@ def empty_trash(snapshot: str | None = None, dry_run: bool = False) -> int:
         print(f"  kept (no folders): {', '.join(kept)}")
     if dry_run:
         return 0
-    if not rows:
+    if not rows and not os.path.lexists(journal.pending_path()):
         print("trash: nothing to empty")
         return 0
     if not snapshot or not snapshot.strip():
@@ -179,38 +206,134 @@ def empty_trash(snapshot: str | None = None, dry_run: bool = False) -> int:
               "--snapshot; it is written to the manifest.")
         return 2
     snapshot = snapshot.strip()
-    purged: list[dict] = []
-    failed = 0
     try:
         with ingest_lock() as locked:
             if not locked:
-                print("trash: refusing - an ingest or bot action holds the ingest lock; try again later")
+                print("trash: refusing - ingest lock busy")
                 return 2
-            hits = db_rows_under(trash, limit=5)
+            hits = guard.db_rows_under(disp, limit=5)
             if hits:
-                print(f"trash: VETO - {len(hits)} beets item(s) live under {trash}, e.g.")
-                for h in hits:
-                    print("  ", h)
-                print("delete nothing here - restore or fix the DB rows first (musik doctor)")
-                return 1
-            for r in rows:
-                # trash_folders() listed real folders only — a link out of
-                # the trash is not among them, so rmtree never leaves it
-                try:
-                    shutil.rmtree(r["path"])
-                except OSError as e:
-                    print(f"  failed: {r['name']} ({e})")
-                    failed += 1
-                    continue
-                # at once, not after the loop: a crash half-way must not
-                # leave deleted folders without their manifest row
-                _manifest_append([[PURGED, "", r["path"],
-                                   f"{r['files']} files, {r['bytes']} bytes, snapshot {snapshot}"]])
-                purged.append(r)
-    except OSError as e:
-        print(f"trash: refusing - cannot take the ingest lock ({e})")
-        return 2
+                raise guard.GuardError(f"beets still references quarantine: {hits}")
+            with journal.locked():
+                if (_norm(disp) != trash or _norm(library_root()) != root
+                        or journal.root() != Path(disp) or trash_folders(disp) != rows):
+                    raise guard.GuardError("quarantine or library changed")
+                purged = _purge(Path(disp), snapshot)
+    except (guard.GuardError, OSError, ValueError, csv.Error, KeyError, TypeError) as exc:
+        print(f"trash: VETO - {exc}")
+        return 1
     print(f"trash: purged {len(purged)} folder(s), {sum(r['files'] for r in purged)} "
           f"file(s), {_fmt(sum(r['bytes'] for r in purged))} GB "
           f"(snapshot {snapshot}) — now run `musik doctor --quick`")
-    return 1 if failed else 0
+    return 0
+
+
+def _receipts(base):
+    """Read legacy five-column CSV as well as digest-bearing confirmations."""
+    by_folder = {}
+    if not journal.regular(journal.manifest()):
+        raise ValueError("no quarantine manifest")
+    with journal.manifest().open(encoding="utf-8-sig", newline="") as stream:
+        rows = csv.reader(stream, strict=True)
+        if next(rows, None) != MANIFEST_HEADER:
+            raise ValueError("invalid quarantine manifest")
+        for timestamp, reason, source, destination, detail in rows:
+            path = Path(destination)
+            if reason == PURGED:
+                by_folder.pop(path, None)
+                continue
+            folder = base / reason
+            if (not timestamp or not reason or not Path(source).is_absolute()
+                    or folder.parent != base or not path.is_relative_to(folder)
+                    or ".." in path.parts):
+                continue  # other trash_base or unusable receipt
+            records = by_folder.setdefault(folder, {})
+            if path in records:
+                records[path] = None  # ambiguous legacy destination
+            else:
+                checksum = detail.rpartition(" sha256=")[2] if " | op=" in detail else None
+                records[path] = (source, checksum)
+    return by_folder
+
+
+def _inventory(folder):
+    """Do not follow links, junctions or mounts, or swallow walk errors."""
+    info = folder.lstat()
+    if (not stat.S_ISDIR(info.st_mode) or os.path.ismount(folder)
+            or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+        raise ValueError(f"unsafe quarantine directory: {folder}")
+    for path in folder.iterdir():
+        if stat.S_ISDIR(path.lstat().st_mode):
+            yield from _inventory(path)
+        else:
+            yield path, journal.digest(path)
+
+
+def _remove_recorded(folder, files):
+    # No recursive bulk delete: an unplanned arrival must survive.
+    expected = os.path.join(guard._norm(folder.parent), os.path.normcase(folder.name))
+    if guard._norm(folder) != expected:
+        raise ValueError(f"redirected folder: {folder}")
+    for path, checksum in files.items():
+        if guard._norm(path) != os.path.join(expected, os.path.normcase(path.relative_to(folder))):
+            raise ValueError(f"redirected path: {path}")
+        if journal.digest(path) != checksum:
+            raise ValueError(f"changed quarantine file: {path}")
+        path.unlink()
+    for current, _, _ in os.walk(folder, topdown=False):
+        os.rmdir(current)
+    journal.sync_dir(folder.parent)
+
+
+def _purge(base, snapshot):
+    if journal.pending(journal.switch_path()):
+        raise ValueError("resume the interrupted replacement before emptying trash")
+    active = journal.recover_move()
+    if active:
+        folder = Path(active["target"])
+        if folder.parent != base or active["snapshot"] != snapshot:
+            raise ValueError("resume the interrupted purge with its original snapshot")
+        try:
+            folder.lstat()
+        except FileNotFoundError:
+            # Even the final folder may have gone before the CSV write.
+            journal.confirm(active)
+            active = None
+    rows = trash_folders(str(base))
+    if active and not rows:
+        raise ValueError("interrupted folder unavailable")
+    if not rows:
+        return []
+    ledger = _receipts(base)
+    plans = []
+    origins = set()
+    for row in rows:
+        folder = Path(row["path"])
+        files = dict(_inventory(folder))
+        receipts = ledger.get(folder, {})
+        for path, checksum in files.items():
+            entry = receipts.get(path)
+            if not entry or entry[1] not in (None, checksum):
+                raise ValueError(f"missing, ambiguous or changed receipt: {path}")
+            origins.add(entry[0])
+        if active and folder == Path(active["target"]):
+            if any(active["files"].get(str(p)) != h for p, h in files.items()):
+                raise ValueError(f"changed interrupted purge: {folder}")
+            plans.insert(0, (folder, files, row, active))
+        else:
+            plans.append((folder, files, row, None))
+    if active and plans[0][-1] is None:
+        raise ValueError("interrupted folder unavailable")
+    hits = guard.db_rows_under(str(base), limit=5, origins=origins)
+    if hits:
+        raise guard.GuardError(f"beets still references quarantine or missing originals: {hits}")
+    for index, (folder, files, row, data) in enumerate(plans):
+        if index and guard.db_rows_under(str(base), limit=1, origins=origins):
+            raise guard.GuardError("beets references changed during purge")
+        if data is None:
+            detail = f"{row['files']} files, {row['bytes']} bytes, snapshot {snapshot}"
+            data = journal.prepare(PURGED, "", folder, detail, snapshot=snapshot,
+                                   files={str(p): h for p, h in files.items()})
+        _remove_recorded(folder, files)
+        journal.confirm(data)
+    return rows

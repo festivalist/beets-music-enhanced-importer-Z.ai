@@ -221,13 +221,12 @@ except MG.MGJobFailed:
 MG.requests.request = route
 print("8) download_album (body + missing import_id) OK")
 
-# 9) import_status / wait_for_import: complete, PARTIAL SUCCESS (returned,
-#    not raised), error status, timeout
+# 9) Polling reports downloads only. No library claim, even with complete.
 st = MG.import_status("693fde90")
 assert st["complete"] is True and st["completed"] == 14
 result = MG.wait_for_import("693fde90", timeout=10)
 assert result["completed"] == 14 and result["failed"] == 4  # partial: no raise
-print("9a) import_status + wait_for_import partial success OK")
+print("9a) import_status + wait_for_import partial download OK")
 
 
 def error_route(method, url, json=None, timeout=None):
@@ -251,5 +250,35 @@ except MG.MGJobFailed as e:
     assert "not finished" in str(e)
 print("9c) wait_for_import timeout -> MGJobFailed OK")
 MG.requests.request = route
+
+MG.requests.request = lambda *a, **kw: Resp(
+    200, {"status": "completed", "complete": True, "completed": 0,
+          "failed": 10, "total_tracks": 10})
+assert MG.wait_for_import("all-failed")["completed"] == 0
+for terminal in ("failed", "error", "cancelled", "canceled"):
+    MG.requests.request = lambda *a, **kw: Resp(
+        200, {"complete": True, "status": terminal})
+    try:
+        MG.wait_for_import("ended")
+        raise AssertionError("complete must not mask import-level failure")
+    except MG.MGJobFailed:
+        pass
+MG.requests.request = route
+print("9d) settled 0/10 and terminal failures OK")
+
+# Manual album routing must leave the single and upgrade payloads alone.
+track = types.SimpleNamespace(artist="Example Band", title="Song", disc=2, position=1)
+edition = types.SimpleNamespace(release=summary["release_mbid"], artist="Example Band",
+                                title="Album", tracks=[types.SimpleNamespace(disc=1), track])
+MG.download(results[2], token, album_track=(edition, track))
+body = CALLS[-1]["json"]
+assert body["album_release_mbid"] == edition.release
+assert body["album_track_number"] == body["album_track_total"] == 1
+assert body["album_disc_number"] == body["album_disc_total"] == 2
+assert body["convert_audio"] is False
+MG.download(results[2], token)
+assert not any(k.startswith("album_") for k in CALLS[-1]["json"])
+assert not any(c["method"] == "PUT" for c in CALLS)
+print("10) scoped album routing, no global settings changes OK")
 
 print("smoke_musicgrabber: all assertions passed")

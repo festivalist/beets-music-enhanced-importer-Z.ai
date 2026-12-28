@@ -4,8 +4,7 @@
 Run:  python manual_tests/smoke_status_state.py
 Seeds a temp state.json and checks the /status extension: unit counts in
 stable order, review-stau callout, relative last-change age, empty-state
-silence, and the ingest.lock probe (None → "unbekannt" on Windows-Dev
-without fcntl).
+silence, and the ingest.lock probe on both Windows and Linux.
 """
 
 import json
@@ -55,21 +54,15 @@ def main() -> int:
         assert B._ingest_state_lines(os.path.join(tmp, "fehlt")) == ""
         assert B._ingest_state_lines(seed(tmp, {})) == ""
 
-        # 3) Lock-Probe: mit fcntl auf freiem Lock → nicht „läuft gerade“;
-        #    ohne fcntl (Windows-Dev) → None → „unbekannt“-Vermerk
+        # 3) Freies Lock auf beiden Plattformen
         sd = seed(tmp, {
             r"C:\a": unit(r"C:\a", "auto", now - 3600),
             r"C:\c": unit(r"C:\c", "review", now - 7200),
         })
         busy = B._ingest_busy(sd)
         out2 = B._ingest_state_lines(sd)
-        try:
-            import fcntl  # noqa: F401
-            assert busy is False, busy
-            assert "läuft gerade" not in out2, out2
-        except ImportError:
-            assert busy is None, busy
-            assert "unbekannt (Windows-Dev)" in out2, out2
+        assert busy is False, busy
+        assert "läuft gerade" not in out2, out2
 
     print("smoke_status_state: alle Assertionen grün")
     return 0

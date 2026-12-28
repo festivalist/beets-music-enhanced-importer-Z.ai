@@ -1,8 +1,7 @@
 """Remote-download toolchain (`musik fetch`).
 
-Bridges Spotify links to spotDL and YouTube/YT-Music links (or free-text
-searches) to SomeDL, both driven as pinned CLI subprocesses (see
-requirements.txt — spotDL's Python API is unstable, SomeDL documents none).
+Bridges Spotify links to spotDL, YouTube playlists to the ID-based
+yt-dlp worker and other YouTube requests or text searches to SomeDL.
 Downloads land in a staging folder under the library root and are then run
 through the normal scan/import pipeline.
 
@@ -23,6 +22,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 
+from .outcomes import check_rc
 from .paths import bootstrap, incoming_dir, musik_config, reports_dir
 
 VERSION_TIMEOUT = 60
@@ -199,7 +199,7 @@ def _kind_of(url: str) -> str | None:
 class FetchJob:
     job_id: str
     kind: str        # spotify | youtube | search
-    tool: str        # spotdl | somedl
+    tool: str        # spotdl | somedl | yt_playlist
     query: str       # original link / text
     job_dir: str
     log_path: str
@@ -207,6 +207,7 @@ class FetchJob:
     errors: list[str] = field(default_factory=list)
     returncode: int = -1
     timed_out: bool = False
+    added: int = 0  # new beets IDs within this locked job
     outcomes: list[tuple[str, str]] = field(default_factory=list)  # (unit status, label)
     prep_notes: list[str] = field(default_factory=list)  # gap-fill/duplicate notes
     warnings: list[str] = field(default_factory=list)  # bot challenges etc.
@@ -324,6 +325,9 @@ def _tool_argv(job: FetchJob, errors_file: str, threads: int | None = None,
         if cookies:
             argv += ["--cookie-file", cookies]
         return argv
+    if job.tool == "yt_playlist":
+        return [sys.executable, "-u", "-m", "musik.yt_playlist",
+                os.path.abspath(job.job_dir), cookies or "", str(sleep or 0)]
     # youtube link or free-text search -> SomeDL (flat default template)
     argv = [
         *somedl_cmd(), job.query,
@@ -430,7 +434,8 @@ def _run_logged(argv: list[str], log_path: str, job: FetchJob,
         proc = subprocess.Popen(
             argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             text=True, encoding="utf-8", errors="replace", env=env,
-            cwd=os.path.dirname(log_path),
+            cwd=(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+                 if job.tool == "yt_playlist" else os.path.dirname(log_path)),
             start_new_session=(os.name != "nt"),  # own group -> killpg-able
         )
         reader = threading.Thread(
@@ -475,9 +480,10 @@ def _collect(job: FetchJob, errors_file: str) -> None:
             ))
     # SomeDL has no error file; its end-of-run summary carries the count
     # (last occurrence = most recent retry round).
-    if job.tool == "somedl" and os.path.isfile(job.log_path):
+    if job.tool in ("somedl", "yt_playlist") and os.path.isfile(job.log_path):
         with open(job.log_path, encoding="utf-8", errors="replace") as fh:
             text = fh.read()
+        job.errors = [e for e in job.errors if "download(s) failed (details:" not in e]
         failed = re.findall(r"Failed downloads:\s+(\d+)", text)
         if failed and int(failed[-1]) > 0:
             job.errors.append(
@@ -536,12 +542,19 @@ def run_fetch(inputs: list[str], timeout_s: float | None = DOWNLOAD_TIMEOUT,
     os.makedirs(log_dir, exist_ok=True)
 
     jobs: list[FetchJob] = []
+    from .playlists import is_playlist_query
+    from .yt_playlist import MANIFEST
+
     for kind, query in pairs:
         tool = "spotdl" if kind == "spotify" else "somedl"
         if resume_dir is not None:
             job_dir = os.path.normpath(resume_dir)
         else:
             job_dir = _new_job_dir(kind, query)
+        if kind == "youtube" and is_playlist_query(query):
+            # Keep interrupted legacy jobs on their original file layout.
+            if not resume_dir or os.path.isfile(os.path.join(job_dir, MANIFEST)):
+                tool = "yt_playlist"
         write_context(job_dir, kind, query)
         job = FetchJob(
             job_id=os.path.basename(job_dir),
@@ -673,19 +686,8 @@ def _imported_label(u: dict) -> str:
     return artists[0] if artists else os.path.basename(u.get("path", ""))
 
 
-def _norm_title(s: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "", (s or "").lower())
-
-
-def _tag_trackno(path: str) -> int | None:
-    from .scan import tag_of
-
-    v = tag_of(path, "tracknumber") or ""
-    m = re.match(r"(\d+)", v)
-    return int(m.group(1)) if m else None
-
-
-def _insert_gap_tracks(files: list[str], target, lib) -> tuple[list[str], list[str]]:
+def _insert_gap_tracks(files: list[str], target, lib, *,
+                       verified_fields=None) -> tuple[list[str], list[str]]:
     """Insert missing tracks of an album that is already in the library.
 
     Bypasses the import engine (which decides duplicates at album level and
@@ -696,168 +698,158 @@ def _insert_gap_tracks(files: list[str], target, lib) -> tuple[list[str], list[s
     from beets.library import Item
 
     inserted: list[str] = []
-    inserted_tracks: list[int] = []
+    inserted_ids: list[int] = []
     failed: list[str] = []
     for f in files:
-        # read tags while the file still exists in staging
-        tn = _tag_trackno(f)
         item = None
         try:
-            from beets.library import Item
-
             item = Item.from_path(os.fsencode(f))
+            source = item.path
             item.album_id = target.id
             # Align album-level fields with the album row so the paths
             # template resolves into the existing album folder.
             item.albumartist = target.albumartist
             item.album = target.album
             if not item.original_year:
-                item.original_year = target.year
+                item.original_year = target.original_year or target.year
+            if not item.disc:
+                item.disc = 1  # validated single-disc download
+            if not item.disctotal:
+                item.disctotal = target.disctotal
             if not item.year:
                 item.year = target.year
+            if verified_fields:
+                # Story 2.11: only a validated, single MG gap comes with
+                # release metadata. Write while the file is in staging.
+                item.update(verified_fields)
+                item.write()
             # add first (move requires a DB row), move second; a failed
             # move must not leave a phantom row pointing into staging
             item.add(lib)
-            item.move(with_album=False)
-            item.store()
+            item.move(with_album=False)  # stores the new path
+            if item.path == source:
+                raise OSError("gap track did not leave staging")
             inserted.append(f)
-            if tn:
-                inserted_tracks.append(tn)
+            inserted_ids.append(item.id)
         except Exception as e:
             print(f"import: gap insert failed for {f}: {e}")
             if item is not None and item.id is not None:
-                try:
-                    item.remove(delete=False)
-                except Exception:
-                    pass
+                # A DB store can fail *after* the physical move. Retain
+                # the new gap file with its origin before removing its row.
+                if item.path != source:
+                    from .trash import trash_files
+
+                    saved = trash_files([os.fsdecode(item.path)], "album-gap",
+                                        f"failed insert from {f} into album {target.id}")
+                    if not saved:
+                        raise OSError(f"gap recovery failed: {f} -> {item.path!r}") from e
+                item.remove(delete=False, with_album=False)
             failed.append(f)
 
     if inserted:
         bootstrap()
         env = dict(os.environ)
-        for tn in inserted_tracks:
-            for args in (("replaygain",), ("embedart",)):
+        # Without --file, embedart interprets id as an ALBUM id. Both
+        # commands must only touch the inserted item, even on multi-disc.
+        commands = [("replaygain",)]
+        if target.artpath and os.path.isfile(os.fsdecode(target.artpath)):
+            commands.append(("embedart", "-y", "-f", os.fsdecode(target.artpath)))
+        for item_id in inserted_ids:
+            for args in commands:
                 try:
                     subprocess.run(
-                        [sys.executable, "-m", "beets", *args,
-                         f"album_id:{target.id}", f"track:{tn}"],
+                        [sys.executable, "-m", "beets", *args, f"id:{item_id}"],
                         env=env, capture_output=True, timeout=300,
                     )
                 except subprocess.TimeoutExpired:
                     # tracks are imported and stored; only the analysis
                     # backfill is skipped (same contract as enrich_albums)
                     print(f"import: gap backfill {args[0]} timed out for "
-                          f"track {tn} (album_id:{target.id})")
+                          f"item {item_id} (album_id:{target.id})")
     return inserted, failed
 
 
-def prepare_units(root: str) -> list[str]:
-    """Pre-import pass over this job's pending units (state must be saved
-    afterwards by the caller):
-
-    - album already in the library: re-downloaded known tracks are trashed
-      right away and only the MISSING tracks stay in the unit — that is how
-      a re-fetch fills gaps instead of losing the album-level duplicate
-      comparison as a whole. One-track gap fills keep album kind (they
-      belong into the album folder, not Singles\\).
-    - otherwise: a unit that produced a single track (track links, or an
-      album where all but one download failed) imports as a singleton.
-
-    Returns human-readable notes for the job summary.
-    """
+def prepare_units(root: str, *, playlist_dirs=()) -> list[str]:
+    """Plan a whole pending unit before moving any of it. Ambiguous units
+    stay intact for the importer, single-track misses become singletons."""
     from . import state as state_mod
-    from .engine import open_library, setup_beets
-    from .scan import tag_of
+    from .engine import open_library
+    from .gapfill import AlbumIndex
+    from .scan import openable
     from .trash import trash_files
 
     st = state_mod.load()
-    units = state_mod.units(st)
     root_key = state_mod.norm_key(root)
-
-    setup_beets()
-    lib = open_library()
-    lib_albums = list(lib.albums())
-
-    def find_album(artist: str, album: str):
-        best = None
-        for a in lib_albums:
-            if _norm_title(a.album) != _norm_title(album):
-                continue
-            if artist and _norm_title(a.albumartist) == _norm_title(artist):
-                return a
-            best = best or a
-        return best
-
+    playlists = [state_mod.norm_key(d) for d in playlist_dirs]
     notes: list[str] = []
     changed = False
-    for key, u in units.items():
+    index = None
+    for key, u in state_mod.units(st).items():
         k = state_mod.norm_key(key)
-        if not state_mod.path_under(k, root_key):
-            continue
-        if u.get("status") != "pending" or u.get("split_into_singletons"):
-            continue
         files = u.get("files") or []
-        if not files:
+        if (not state_mod.path_under(k, root_key) or not files
+                or u.get("status") != "pending" or u.get("split_into_singletons")
+                or u.get("singleton") or u.get("kind") == "playlist"):
             continue
 
-        artist = tag_of(files[0], "albumartist") or tag_of(files[0], "artist")
-        album = tag_of(files[0], "album")
-        target = find_album(artist, album) if album else None
+        # A playlist can be entirely from one album. Also cover a direct
+        # entry inside MG staging where no parent playlist plan was made.
+        parts = k.casefold().split(os.sep)
+        playlist = (any(state_mod.path_under(k, p) for p in playlists)
+                    or ("musicgrabber", "playlists") in zip(parts, parts[1:])
+                    or "mg-playlist" in (u.get("hints") or []))
+        plan = None
+        if not playlist and not u.get("unreadable_files"):
+            if index is None:
+                lib = open_library()
+                index = AlbumIndex(lib)
+            plan = index.plan(u["path"], files)
+        if plan is None:
+            if len(files) == 1:
+                u["singleton"] = True
+                changed = True
+            continue
 
-        if target is not None:
-            existing: dict[int, str] = {}
-            for it in target.items():
-                existing[int(it.track or 0)] = _norm_title(it.title)
-            titles = {t for t in existing.values() if t}
-            keep, known = [], []
-            for f in files:
-                tn = _tag_trackno(f)
-                title = _norm_title(tag_of(f, "title"))
-                if tn and title and existing.get(tn) == title:
-                    known.append(f)
-                elif title and not tn and title in titles:
-                    known.append(f)
-                else:
-                    keep.append(f)
-            if known:
-                trash_files(
-                    known, "duplicate",
-                    f"re-download of a track already in the library "
-                    f"({artist} - {album})",
-                )
-                u["files"] = [f for f in files if f in set(keep)]
-                u["n_files"] = len(u["files"])
-                changed = True
-            if not u["files"]:
-                u["status"] = "duplicate"
-                u["reason"] = "album already complete in the library"
-                u["guessed"] = {"artist": artist, "album": album}
-                changed = True
-                notes.append(f"• {artist} - {album}: bereits vollständig "
-                             f"vorhanden ({len(known)} Re-Download(s) verworfen)")
-            else:
-                # Fill the gaps straight into the existing album row; only
-                # files the inserter could not handle fall back to the
-                # normal import chain.
-                inserted, failed = _insert_gap_tracks(u["files"], target, lib)
-                u["files"] = failed
-                u["n_files"] = len(failed)
-                changed = True
-                if inserted and not failed:
-                    u["status"] = "auto"
-                    u["reason"] = (f"{len(inserted)} gap track(s) inserted "
-                                   f"into the existing album")
-                    u["guessed"] = {"artist": artist, "album": album}
-                    notes.append(
-                        f"• {artist} - {album}: {len(inserted)} fehlende "
-                        f"Track(s) ins vorhandene Album ergänzt")
-                elif inserted:
-                    notes.append(
-                        f"• {artist} - {album}: {len(inserted)} Track(s) "
-                        f"ergänzt, {len(failed)} über normalen Import")
-        elif u.get("n_files", 0) == 1 and not u.get("singleton"):
-            u["singleton"] = True
-            changed = True
+        target = plan.album
+        artist, album = target.albumartist, target.album
+        label = f"{artist} - {album}"
+        if plan.known:
+            moved = trash_files(plan.known, "duplicate",
+                                f"re-download of a track already in the library ({label})")
+            if len(moved) != len(plan.known):
+                raise OSError(f"incomplete duplicate move for {label}")
+        changed = True
+        u["files"] = []
+        u["n_files"] = 0
+        if not plan.gaps:
+            # Coverage of this download is not proof of a complete edition.
+            state_mod.set_status(u, "duplicate",
+                                 "all downloaded tracks already in the library")
+            u["guessed"] = {"artist": artist, "album": album}
+            notes.append(f"• {label}: {len(plan.known)} Re-Download(s) bereits vorhanden")
+            continue
+
+        inserted, failed = _insert_gap_tracks(plan.gaps, target, lib)
+        # Pre-move failures are still available to the importer. Post-move
+        # failures are in the manifest, never retry a vanished staging path.
+        remaining = [f for f in failed if os.path.isfile(openable(f))]
+        u["files"] = remaining
+        u["n_files"] = len(remaining)
+        if inserted and not failed:
+            state_mod.set_status(u, "auto", f"{len(inserted)} gap track(s) inserted "
+                                 "into the existing album")
+            u["guessed"] = {"artist": artist, "album": album}
+            notes.append(f"• {label}: {len(inserted)} fehlende Track(s) "
+                         "ins vorhandene Album ergänzt")
+        elif len(remaining) < len(failed):
+            reason = (f"{len(failed) - len(remaining)} Einfügung(en) "
+                      "fehlgeschlagen, siehe _trash/manifest.csv")
+            notes.append(f"• {label}: {reason}")
+            if not remaining:
+                state_mod.set_status(u, "error", reason)
+        elif inserted:
+            notes.append(f"• {label}: {len(inserted)} Track(s) ergänzt, "
+                         f"{len(remaining)} über normalen Import")
 
     if changed:
         state_mod.save(st)
@@ -886,20 +878,21 @@ def _import_job(job: FetchJob) -> list[tuple[str, str]]:
     # gap-fill in prepare_units writes to beets too, so this comes first.
     pl_specs = playlists_mod.prepare(job)
     ids_before = playlists_mod.snapshot_ids()
-    scan_mod.cmd_scan(root)
+    check_rc("Scan", scan_mod.cmd_scan(root))
 
     # Gap-aware pre-pass: album already in the library -> only missing
     # tracks stay in the unit; single-track units (no such album) become
     # singletons -> Singles\ path, not a one-track "album" folder.
-    prep_notes = prepare_units(root)
+    playlist = pl_specs or playlists_mod.is_playlist_query(job.query)
+    prep_notes = prepare_units(root, playlist_dirs=[root] if playlist else [])
     job.prep_notes = prep_notes
     for note in prep_notes:
         print(f"import: {note}")
 
     print("import: running import (musicbrainz chain)")
-    engine.cmd_import(only=root)
+    check_rc("Import", engine.cmd_import(only=root))
     print("import: asis fallback for review/unmatched units")
-    asis_mod.cmd_asis(only=root)
+    check_rc("As-is", asis_mod.cmd_asis(only=root, automatic=True))
     # beets already removes emptied source dirs after the move; cleanup
     # only has work left when files remained (corrupt leftovers, .nfo junk).
     if os.path.isdir(root):
@@ -914,7 +907,10 @@ def _import_job(job: FetchJob) -> list[tuple[str, str]]:
         if not state_mod.path_under(k, root_key):
             continue
         outcomes.append((u.get("status", "?"), _imported_label(u)))
-        if u.get("status") in ("auto", "asis") and not u.get("singleton"):
+        # A gap-only import has consumed the whole file list and already
+        # ran per-ID backfills. A name query could touch another edition.
+        if (u.get("status") in ("auto", "asis") and not u.get("singleton")
+                and u.get("files") and not u.get("split_into_singletons")):
             # as-is units carry identity in `guessed`/`candidates` (chosen
             # is null); auto album units in file_results->chosen.
             c = (u.get("chosen")
@@ -941,6 +937,9 @@ def _import_job(job: FetchJob) -> list[tuple[str, str]]:
     for status, label in outcomes:
         print(f"  [{status}] {label}")
     job.outcomes = outcomes
+    after = playlists_mod.snapshot_ids()
+    if ids_before is not None and after is not None:
+        job.added = len(after - ids_before)
     # map playlist entries to their final library paths -> m3u + state
     # (never fails the import; bot/cli upload it after the plex refresh)
     job.playlists = playlists_mod.build(job, pl_specs, ids_before)
@@ -996,8 +995,12 @@ def summarize_job(job: "FetchJob") -> str:
             "asis": "importiert (eigene Tags)",
             "duplicate": "Duplikat — bessere Kopie existierte schon",
         }.get(status, f"Status {status} — liegt weiter in _incoming")
+        if not job.added and status in ("auto", "asis", "review-apply"):
+            note = f"Status {status} — kein beets-Zugang bestätigt"
         lines.append(f"• {label}: {note}")
-    if not job.outcomes and not job.prep_notes:
+    if job.playlists and not job.files:
+        lines.append("Playlist aus dem vorhandenen Bestand erstellt.")
+    elif not job.outcomes and not job.prep_notes:
         lines.append("kein Import (nichts Klassifizierbares heruntergeladen)")
     for pl in job.playlists:
         lines.append(f"🎵 {playlists_mod.summarize(pl)}")

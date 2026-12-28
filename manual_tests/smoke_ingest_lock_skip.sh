@@ -92,7 +92,12 @@ fi
 # 6) Verdrahtung: 60-musik.sh installiert den Wrapper und ruft ihn in der
 #    Unit auf (Installer und Skript dürfen nicht auseinanderlaufen)
 grep -q "install.d/lib/musik-ingest-timer" "$MOD" || fail "installer does not reference the wrapper"
-grep -q "ExecStart=/usr/local/bin/musik-ingest-timer" "$MOD" || fail "ExecStart does not call the wrapper"
+grep -q "ExecStart=/usr/local/bin/musik-ingest-timer --configured " "$MOD" || fail "unit bypasses configured lock"
+out=$(bash "$SCRIPT" --configured sh -c 'exit 75') || fail "configured busy"
+grep -q "Lock belegt" <<<"$out" || fail "no configured skip"
+rc=0
+bash "$SCRIPT" --configured sh -c 'exit 3' || rc=$?
+[ "$rc" = 3 ] || fail "configured failure swallowed"
 grep -q "musik-ingest-timer" "$SCRIPT" >/dev/null || fail "wrapper lost its identity line"
 echo "6) installer wiring (install + ExecStart) OK"
 

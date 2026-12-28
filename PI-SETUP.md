@@ -12,7 +12,7 @@ Die Kette, die hier aufgebaut wird:
 
 ```
 Handy (unterwegs) ──Link──> Telegram-Bot (auf dem Pi)
-   ├─ spotDL (Spotify-Links) / SomeDL (YouTube-Links, Suchtext)
+   ├─ spotDL (Spotify) / yt-dlp (YouTube-Playlists) / SomeDL (übrige YouTube-Links, Suchtext)
    │    └─ Download als .m4a (mit Premium-Cookies: 256 kbps) → _incoming/
    └─ MusicGrabber (Phase 9 — zweite Beschaffungs-Engine: Suche, Watched
         Playlists/Artists, auch lossless) → _incoming/musicgrabber/
@@ -74,6 +74,14 @@ werden nur angezeigt), `--answers <file>` + `--non-interactive` für
 Automatisierung, `--core-only` = altes Nur-Repo-Verhalten,
 `--add-disk` = später ausgebaute Platte nachtragen (eigener Mount oder
 `btrfs device add` in den Musik-Pool). State: `/var/lib/musik-installer/`.
+
+Bei `--dry-run` arbeiten alle Module mit einer temporären Kopie des
+Resume-Stands. Mit `--fresh --dry-run` beginnt die Vorschau leer.
+`--answers` und danach `--library` gelten nur für diesen Probelauf.
+State und Log auf dem System bleiben unverändert. Die Vorschau prüft
+keine Schreibrechte auf der Musikplatte. Beim echten Lauf verwenden
+`disks` und `verify` dafür je eine exklusiv angelegte temporäre Datei
+unter dem Benutzerkonto, das die Musik verwaltet.
 
 ### Manuelle Variante: USB-Platte ohne Installer mounten
 
@@ -169,11 +177,18 @@ du nach Logout oder Passwortwechsel — ansonsten halten Cookies lange.
 **Cookie refreshen (Story 1.2 tooling, 2026-11-14):** YouTube-Sessions
 sterben serverseitig — die Datei sieht dann noch gut aus, während
 Downloads still auf 128 kbps fallen. Der Bot **prüft deshalb alle 6 h
-aktiv** (GET youtube.com/account mit dem Jar) und schreibt dir bei
-Ablauf eine **Telegram-Warnung**; der Import-Monitor (:8283/monitor)
-zeigt den Status im Kopf („🍪 Cookie frisch" / rot „⚠️ Cookie
-ABGELAUFEN"). Ablauf-Signal im Alltag: Playlist-Kettenlieferungen
-kommen in ~128 kbps statt 256 kbps.
+aktiv** (GET youtube.com/account mit dem Jar). Der Bot folgt keiner
+Umleitung. HTTP 200 bestätigt die Anmeldung, eine Umleitung zu
+`accounts.google.com` zeigt den Ablauf an. Der Import-Monitor
+(`:8283/monitor`) zeigt das aktuelle Prüfergebnis. Bei einem Timeout oder
+einer anderen Umleitung steht dort „Cookie unklar“.
+
+Seit Story 5.18 erhält jeder freigegebene Chat genau eine **Telegram-Warnung**
+beim Wechsel von gültig zu abgelaufen. Unklare Antworten ändern den letzten
+bestätigten Zustand für die Warnung nicht. Zeigt die erste Prüfung nach
+einem Bot-Neustart bereits eine abgelaufene Sitzung, erscheint der Hinweis
+nur im Monitor. Nach erneuter erfolgreicher Anmeldung ist die Warnung
+wieder aktiv.
 
 **Refresh-Prozedur (die 5 Schritte oben erneut — ~5 Minuten):**
 1. Im „musik-bot"-Profil (oder Premium-Account-Profil) auf
@@ -330,11 +345,14 @@ Spotify/YouTube, sofort in Plexamp sichtbar. Dazu läuft nach dem Import:
 
 1. spotDL schreibt beim Download eine `.m3u8` (Reihenfolge + Name) in den
    Job-Ordner,
-2. nach dem Import werden die finalen Bibliothekspfade der Tracks ermittelt
-   (beets-DB-Diff) und als `.m3u` nach **`/mnt/music/_playlists/`** geschrieben,
+2. musik vergleicht jeden Eintrag mit Neuzugängen und Bestand in beets.
+   Widersprüchliche Künstler schließen einen Treffer aus. Ohne Künstler
+   genügt nur ein eindeutiger exakter Titel. Gleichstände bleiben offen.
+   Die `.m3u` unter **`/mnt/music/_playlists/`** enthält die zugeordneten
+   Pfade in Quellreihenfolge einschließlich Wiederholungen,
 3. die Datei wird an PMS hochgeladen (`POST /playlists/upload`; der Import
-   matcht per Dateipfad und wiederholt sich, bis der gescannte Scan die
-   Tracks kennt).
+   prüft Anzahl und Reihenfolge der Dateipfade über
+   `GET /playlists/{ratingKey}/items` gegen die exportierte M3U).
 
 Nichts zu tun — es reicht der `plex:`-Block aus 5.5. Feintuning (optional)
 in config.yaml: `playlists: false` (aus), `playlist_attempts`/`playlist_wait`
@@ -343,13 +361,21 @@ noch im Review parken, fehlen in der Playlist zunächst — ein späterer
 `/asis`-Import ergänzt sie und lädt die Playlist neu hoch. Manueller
 Retry: `.venv/bin/python musik.py plex --playlist "Name"` (oder `all`).
 
-**YouTube-Playlists:** SomeDL schreibt keine m3u — Name und Reihenfolge
-kommen stattdessen per yt-dlp (im spotDL-Bundle enthalten; Cookies aus
-Phase 3 werden mitgenutzt, falls vorhanden). Gemischte
-`watch?v=…&list=…`-Links laden jetzt die komplette Playlist
-(`--get-playlist`). Nur wenn yt-dlp die Playlist nicht lesen kann
-(privat/gelöscht), greift die Download-Reihenfolge (Datei-Zeitstempel)
-als Näherung.
+**YouTube-Playlists** einschließlich `watch?v=…&list=…` speichern bei
+neuen Aufträgen Reihenfolge und Video-IDs in `_youtube.json`. Die Daten
+kommen aus YouTube Music, ersatzweise von yt-dlp. yt-dlp lädt die
+Aufnahmen direkt anhand der ID und nutzt die konfigurierten Cookies.
+Bei Wiederaufnahme werden falsche Dateien neu geladen. Vor Import und
+Plex-Upload prüft musik Quelle, Künstler, Titel mit Versionszusatz und
+Dauer (maximal drei Sekunden Abweichung). Nur bei fehlendem Download
+darf auch ein passender Bestandstitel ohne Quell-ID einspringen.
+Alte Aufträge ohne Manifest behalten beim Fortsetzen die SomeDL-Logik.
+Nach dem Update `.venv/bin/python -m pip install -r requirements.txt`
+ausführen und den Bot im Leerlauf neu starten. Downloadfehler
+bleiben in der Queue als Fehler sichtbar. Bei Signaturfehlern trotz Deno
+mit `.venv/bin/python -m pip install -U "yt-dlp[default]" yt-dlp-ejs`
+beide Pakete aktualisieren, mit `.venv/bin/python -m pip check` prüfen
+und den Bot im Leerlauf neu starten.
 
 **5.7b Wichtig — Pfad-Trenner (Vorfall 2026-10-08):** Die `paths:`-
 Templates in config.yaml müssen **Forward-Slashes** haben. Das Setup-
@@ -378,6 +404,12 @@ gleichzeitiger Ingest + Bibliotheks-Scan hat Streams ins Stocken gebracht
    bleibt der Vermerk stehen, damit der Timer-Lauf nicht bei laufender
    Wiedergabe auf dem Ingest-Lock sitzt; wird gewartet, sagt `musik` das
    vorher).
+   Seit 14.12 vergleicht der Plex-Haken die Inhalte der beets-Tabellen
+   für Titel, Alben und Zusatzfelder. Das Anlegen oder Leeren der WAL-Datei
+   allein löst keinen Scan aus. Nach HTTP 503 bleibt der Vermerk bis zum
+   ersten erfolgreichen Refresh (HTTP 200) stehen. Bei der Diagnose deshalb
+   vor dem Timerlauf auch den Vermerk prüfen. Die Ursache des HTTP 503
+   auf dem Server ist davon unabhängig.
 2. **Ingest entdüsen (13.1 + 13.6):** systemd-Drop-ins
    `/etc/systemd/system/musik-{ingest,bot}.service.d/10-resources.conf`
    (`Nice=10`, `IOSchedulingClass=idle`, `IOSchedulingPriority=7`) —
@@ -465,10 +497,10 @@ vermuteten Symptome „Plex-Analyse" und „PMS zu langsam":
    sonst 404).
 2. **Ingest: die Playlist-/Watchlist-Kette läuft einmal pro Lauf**, nicht
    pro Staging-Root (musicgrabber + windows = vorher 2×), der
-   Plex-Refresh ebenfalls. Der Watchlist-Steady-State (13.5) entscheidet
-   am DB-Datei-Token (`mtime`+`size` der `beets-library.db`), ohne die
-   Bibliothek zu laden — jeder beets-Schreibzugriff re-armt den Rebuild
-   (Heil-Pfad unverändert). Gemessen 15.12.: ein Timer-Lauf im Steady
+   Plex-Refresh ebenfalls. Ingest vergleicht die geordneten Quelltracks
+   einschließlich Wiederholungen (2.14). Bei unveränderter Liste mit
+   Lücken entscheidet das DB-Datei-Token (13.5/14.5) über den Neuabgleich.
+   Vollständig zugeordnete Listen benötigen dafür keinen DB-Zugriff. Gemessen 15.12.: ein Timer-Lauf im Steady
    State dauert **55 s / 27 s CPU** (vorher 66–85 min / 32–43 CPU-min,
    back-to-back); nach einem Import oder anderen DB-Schreibzugriff baut
    der nächste Lauf die Watchlists neu (rund 2 min).
@@ -495,15 +527,10 @@ vermuteten Symptome „Plex-Analyse" und „PMS zu langsam":
    ein). Der manuelle Neustart nach einem Pull bleibt die erste Wahl
    (er greift sofort statt erst beim nächsten Job) — der Wächter ist
    die Absicherung für Batch-Nächte, in denen die Queue nie leer wird.
-   **Batch-Zombie-Reparatur (Story 13.4, seit 16.12.):** nur der
-   Bot-Prozess führt Upgrade-Batches aus — startet er, ist jedes
-   `running` in `state/upgrades.json` ein Zombie (sein Thread starb mit
-   dem alten Prozess; Befund 14.12.: systemd-Stop-Timeout tötete den
-   Bot während b011, Retry-Ketten bekamen endlos „running — nicht
-   anstoßbar"). Der Bot flippt solche Batches beim Start nach
-   `ingest-pending` (`upgrades.reconcile_stale`, Journal-Zeile
-   „reconciled zombie batch(es)") — erneutes Anstoßen (Monitor/Monitor-
-   Retry) holt nur Import + Auswertung nach, kein Re-Download. Die
+   **Wiederanlauf (3.7).** Nach einem Neustart prüft der Bot jeden
+   unterbrochenen Batch in `state/upgrades.json`. Nur belegte Zwischenstände
+   lassen sich im Monitor fortsetzen. Ungeklärte und alte unterbrochene
+   Batches ohne Belege erscheinen mit Klärungsbedarf (`parked`). Die
    Unit bekommt dazu `TimeoutStopSec=300` (Default 90 s tötete den
    Bot mitten im Batch) — bestehende Instanz:
    `sudo systemctl edit musik-bot` → `[Service]` +
@@ -587,6 +614,10 @@ Streams (ToDo 14.2).
 
 ## Phase 5b — Bestand vom Windows-PC übernehmen (Migration)
 
+Bei der Prüfung unter Windows kann die Quelle ein Laufwerk oder eine
+UNC-Freigabe wie `\\server\Musik` sein. Das Langpfadpräfix ergänzt
+musik bei Bedarf selbst. Auf dem Pi weiterhin den Linux-Mountpfad verwenden.
+
 > **AUSGEFÜHRT 2026-10-09 (per Agent/SSH, Protokoll im ToDo):** SMB+rsync
 > wurde durch **tar-over-ssh** ersetzt (SMB-Freigabe ist ohne Admin-Rechte
 > nicht skriptbar; tar-Streams laufen über plink, pro Ordner chunked und
@@ -667,6 +698,20 @@ schnell) in die finale Struktur unter `/mnt/music`:
 .venv/bin/python musik.py asis --pending --unit /mnt/music/_incoming/win-lib
 ```
 
+Automatische Wiederholungen von `musik import` bleiben auf die Erstauswahl
+begrenzt. `musik retry` startet eine eigene Auswahl über alle zulässigen
+Netzwerkfehler. Bei As-is ergänzt musik ein fehlendes Originaljahr aus
+dem Jahr des eingehenden Tracks vor der Pfadberechnung. Ältere Alben
+werden dabei nicht nachträglich verschoben.
+
+Bei Quellenfehlern (HTTP 401, 429 oder Timeout) kann ein geprüfter Treffer
+einer anderen Quelle gewinnen. Ohne solchen Treffer bleibt der Status nach
+`retry_rounds` auf `network`. Ingest und Fetch überspringen dann auch bei
+vollständigen Tags den automatischen As-is-Import und die VA-Auswertung.
+Nach Behebung mit `musik retry` erneut suchen oder mit `musik asis --unit PFAD`
+bewusst die eigenen Tags übernehmen. Bei MusicGrabber-Upgrades den Batch
+mit Status `error` prüfen und vor dem Neustart klären, ob der Auftrag noch läuft.
+
 **5. Aufräumen, Gesundcheck, verifizieren:**
 
 ```bash
@@ -692,8 +737,14 @@ sudo systemctl start musik-bot
 - Download-Playlists (m3u), die auf Pi-Tracks zeigen, die hierbei als
   Duplikat ersetzt wurden: einmal `.venv/bin/python musik.py plex
   --playlist all` neu hochladen.
-- `doctor --quick` ohne Limit decode-testet beim ersten Lauf ALLES
-  (Stunden) — für den Anfang `--limit 200` als Spot-Check nutzen.
+- `doctor --quick` prüft nach dem Update einmal alle Dateien neu. Das
+  kann Stunden dauern. Für eine erste Stichprobe genügt `--limit 200`.
+  Der Bericht trennt vollständige FLAC-Tests (`flac -t`) von
+  Fingerprint-Stichproben (`fpcalc`) für andere Formate. Beide Programme
+  müssen im PATH liegen. Fehlt ein Programm oder dauert der Aufruf länger
+  als 120 Sekunden, erscheint die Datei unter „Untested audio files“.
+  Beim nächsten Lauf prüft Doctor sie erneut. Nur bestandene Prüfungen
+  derselben Dateiversion und desselben Verfahrens zählen als Cache-Treffer.
 
 ## Phase 6 — Erst-Test (Checkliste)
 
@@ -726,11 +777,180 @@ Dann der Bot-Live-Test vom Handy: Album-Link an @<dein-bot-name>
 schicken und die Meldungen verfolgen (`⬇️ → 📦 → importiert → 🎧 Plex-Scan`).
 Nach kurzer Zeit muss das Album in **Plexamp** auftauchen.
 
+## Musiktipps
+
+Story 15.1 läuft unabhängig von beets und den Musikdiensten. Das
+[Windows-Setup](README.md#daily-music-tips) benötigt PuTTY,
+den in `musik-tips.ps1` hinterlegten geprüften Hostkey und den SSH-Zugang
+des Pi-Nutzers. Es überträgt nur den Python-Empfänger nach
+`~/musik-tips-dryrun.py`. Nach Änderungen daran das Setup wiederholen.
+Der Pi braucht dafür Python 3.9 oder neuer, keinen zusätzlichen Dienst.
+
+Der Empfänger liest pro Aufruf eine Ausgabe von stdin und schreibt nur in
+`~/.local/state/musik/musiktipps.db`. Windows sendet jede offene Ausgabe
+zweimal und erwartet dasselbe Datum, dieselbe Lauf-ID und Anzahl sowie null
+neue Tipps beim zweiten Mal. Bei Verbindungsfehlern bleibt die Ausgabe
+lokal offen. Zur Kontrolle auf dem Pi ausführen
+
+```sh
+python3 -I musik-tips-dryrun.py receive-status
+```
+
+### Beschaffung und Telegram (15.2)
+
+Der Bot prüft minütlich auf bestätigte Tagesausgaben. Die Beschaffung ist
+standardmäßig aus. Nach erfolgreicher Übergabe den aktuellen Bot-Code
+installieren, bei leerer laufender Queue den Dienst neu starten und als
+Pi-Nutzer das gewünschte erste Ausgabedatum setzen.
+
+```sh
+date +%F > ~/.local/state/musik/tips-enabled
+```
+
+Zum Pausieren die Datei in `tips-disabled` umbenennen. Laufende Aufträge
+enden regulär. Der Bot braucht Zugriff auf den lokalen Docker-Container
+`musicgrabber` mit Standardport und dem Mount `_incoming/musicgrabber`
+auf `/music`. Der Bestandscheck nutzt eine beets-Kopie in `/dev/shm`.
+Der normale Ingest-Timer übernimmt die bereitgestellten Dateien.
+
+Für Bandcamp dienen Veröffentlichungsdaten und Laufzeiten zur Zuordnung.
+Seit 15.4 darf auch ein Tipp ohne Typ über eine bestätigte Albumseite mit
+fortlaufender Trackliste aufgelöst werden. Bei Labelseiten müssen Interpret
+und Veröffentlichung nach Abzug der Katalognummer übereinstimmen.
+Eine Remix-EP mit abgekürzten Titeln braucht genau ein passendes Original
+und durchgehend bestätigte Remix-Credits. Jeder Mix wird einzeln mit
+seinem Namen und maximal drei Sekunden Laufzeitabweichung gesucht.
+Die Übergabe aus Windows und die Schlüssel der Tagesausgabe bleiben gleich.
+Nur beim Bestandscheck dürfen „EP“ beim Album und „(Original Mix)“ beim
+Titel fehlen. Interpret, Titel, Album, Position und Titelzahl müssen
+übereinstimmen, die Laufzeit darf höchstens eine Sekunde abweichen.
+Bei anderen Alben und EPs ist eine eindeutige offizielle MusicBrainz-Ausgabe
+erforderlich. Unsichere Treffer bleiben vorgemerkt. Die Tabellen
+`tip_downloads` und `tip_days` der separaten Datenbank halten Aufträge,
+Tagesergebnis und Telegram-Bestätigung fest. Ein unbestätigter Auftrag
+nach einem Verbindungsabbruch wird nicht blind erneut ausgelöst.
+Bei einem ausdrücklich von MusicGrabber gemeldeten Neustartabbruch
+ohne Zielpfad prüft der Bot Bestand und Identität neu und bestellt
+höchstens einmal nach. Bei einer ausdrücklichen Qualitätsablehnung ohne
+Zieldatei ist ein Versuch über eine andere passende Quelle möglich.
+`tip_interruptions` bewahrt die alte Job-ID.
+Suche und Download laufen pro Aufnahme nacheinander. Bei einem
+Quellenausfall oder fehlendem Treffer prüft der Bot den Tag einmal nach
+(`tip_rechecks`). Ein geändertes Ergebnis aktualisiert die Tagesmeldung.
+Bereits bestätigte Aufnahmen bleiben dabei gesperrt. Die
+Tagesmeldung geht nur bei genau einem privaten Eintrag in `bot_allowlist`
+an diesen Chat. Ausstehende Meldungen werden unabhängig vom Download
+erneut versucht. „Geladen“ bestätigt eine lesbare Datei im Staging.
+
+Für Musiktipps liest der Bot pro Lauf `min_audio_bitrate` aus den
+MusicGrabber-Einstellungen (bei Ausfall 192 kbit/s). MediaFile prüft
+die konkrete Zieldatei aus `final_path` und schätzt bei Opus die Bitrate
+bei Bedarf aus Dateigröße und Spielzeit. Liegt eine messbare verlustbehaftete
+Datei unter dem Minimum oder unter 80 % der beworbenen Bitrate, erscheint
+sie im Tagesbericht mit Titel, Format und Vergleichswert. Bis zu acht
+Details stehen direkt in der Meldung. Alle Vormerkungen bleiben unter
+`tip_upgrades` in der Musiktipp-Datenbank über die MG-Auftrags-ID abrufbar.
+Die Datei bleibt erhalten und zählt als geladen. Nach dem Import prüft
+der reguläre Upgrade-Scan die beets-Einträge mit seiner eigenen Schwelle
+(`musik.upgrades.threshold_kbps`, Standard 200). Es gibt keinen automatischen
+Ersatzdownload.
+
+Bei einem Telegram-Timeout nach dem Boot starten Warteschlange, HTTP-Monitor
+und Musiktipps trotzdem. Der Bot versucht die Verbindung weiter, ohne dass
+systemd ihn neu starten muss. Sobald Telegram erreichbar ist, versendet er
+offene Tagesmeldungen aus der SQLite-Datenbank beim nächsten Prüflauf.
+Ein gültiger Bot-Token ist weiterhin erforderlich.
+
+Der Bot prüft die Musiktipps einmal pro Minute. Fehlen keine Einträge
+für die Nachprüfung, entfällt der Schreibzugriff dafür. Bei einer
+SQLite-Sperre wartet der Abruf bis zu zehn Sekunden im Hintergrund.
+Bleibt die Sperre bestehen (`SQLITE_BUSY`), versucht der Bot den Abruf
+nach fünf Sekunden erneut. Andere Bot-Anfragen laufen währenddessen weiter.
+
+### Wochenprüfung offener Musiktipps (15.7)
+
+Mit aktivem `tips-enabled` startet der Bot montags um 01:00 Uhr
+(`Europe/Berlin`, erster Minutenabruf ab 01:00) die Prüfung der gerade
+abgelaufenen Kalenderwoche. Dafür genügt der laufende Pi-Bot mit den
+System-Zeitzonendaten. Bei einem Neustart im Zeitfenster bis 01:59 Uhr
+holt er den Start nach. Ein begonnener Lauf kann im weiteren Verlauf
+der Woche fortgesetzt werden. Ohne Start in dieser Stunde entfällt
+die Prüfung. Die tägliche Übergabe läuft unabhängig davon weiter.
+
+Der Bot merkt sich die bestätigten Titellisten in `tip_tracklists`.
+`tip_weeks` und `tip_week_days` halten Stichtag und die dazugehörigen
+Tage in der Musiktipp-Datenbank fest. Das Startdatum in `tips-enabled`
+gilt auch für die Wochenprüfung. Pro Tag läuft ein Auftrag in der
+bestehenden Warteschlange mit Import-Sperre und eigener beets-Kopie.
+Der Bot überspringt vorhandene Titel, bestätigte Lieferungen und offene
+oder unklare Bestellungen. Vor der Suche reserviert er die Aufnahme in
+`tip_week_attempts`. Nach einem Abbruch bleibt die Reservierung für
+diese Woche bestehen. Nur eindeutig fehlgeschlagene Bestellungen ohne
+Zielpfad kommen erneut infrage. Nach einer Qualitätsablehnung prüft er
+eine andere Quelle. Eine neue Lieferung aktualisiert die bisherige
+Telegram-Tagesmeldung. Sonst bleibt der Wochenlauf stumm.
+
+### Kuratierte Musiktipp-Playlists in Plexamp (15.3 und 15.9)
+
+Der reguläre Ingest auf dem Pi prüft nach dem Bibliotheksabgleich die
+abgeschlossenen Tagesausgaben. Voraussetzungen sind `tips-enabled`, die
+Plex-Konfiguration mit aktivierten Playlists und der laufende Ingest-Timer.
+„Musiktipps – Elektronik“ und „Musiktipps – Rock & Metal“ führen die
+neuesten Ausgaben zuerst. Bei unklarer oder gemischter Genreangabe
+bleibt der Tipp draußen. Jede Aufnahme erscheint höchstens einmal.
+Die bisherige gemischte Playlist wird als Rock/Metal-Liste weitergeführt.
+
+Einzelstücke werden direkt berücksichtigt. Bei Album oder EP gilt
+höchstens ein Titel. Vorrang hat ein ausdrücklich empfohlener Song
+im Themenüberblick (`pick`). Sonst zählt eine eindeutige Single aus
+beets oder der von Bandcamp als `featured_track_id` ausgewiesene Titel.
+Bei letzterem entfallen Intro, Outro, Interlude, Skit, Vorschau und
+Stücke unter einer Minute. Fehlt der gewählte Titel, wartet die Liste
+auf ihn. Beschaffung und Wochenprüfung berücksichtigen das ganze Album.
+Beim Update auch den separaten Empfänger `~/musik-tips-dryrun.py` aus
+`musik/tips.py` aktualisieren. Die optionale Ergänzung `tip_picks`
+verändert keine bestehende Bestellung.
+
+Die Zuordnung nutzt eine beets-Kopie und die bestätigten Titellisten.
+Erst eine lesbare Bibliotheksdatei mit dem gleichen Dateipfad in Plex
+kommt in die M3U. Der nächste Ingest prüft ausstehende Pfade nach dem
+Plex-Scan erneut. Ohne passende Titel bleibt die letzte Playlist erhalten.
+Der Abgleich startet keine Downloads und keine zusätzlichen Scans.
+
+Im konfigurierten Playlist-Ordner (Standard `/mnt/music/_playlists`)
+behält Rock/Metal den bisherigen Pfad `Meine täglichen Musiktipps.m3u`.
+Die zweite Liste nutzt `Musiktipps – Elektronik.m3u`. Nach
+einem Upload prüft der Pi die Reihenfolge und die einzelnen Plex-Pfade.
+Eine gleichnamige fremde Liste oder M3U wird nicht überschrieben.
+`~/.local/state/musik/tips-plex.json` speichert die Zuordnungen und
+die verwalteten M3U-Pfade. Meldungen stehen im Journal von `musik-ingest`.
+
 ## Phase 7 — Betrieb & Wartung
+
+Die Playlist-Suche nutzt bei unveränderter beets-Datenbank einen gemeinsamen
+Index pro Ingest-Lauf. Vor dem Upload und bei Wiederholungen prüft musik
+die Dateipfade erneut. Fehlt ein Ziel, bleibt die Zustellung offen. Nach
+einem Neustart liest die erste Job-Abfrage einmal alle Playlist-States,
+um auch ältere Sidecars zu finden. Weitere Abfragen laden nur die passenden
+Dateien. Es ist keine zusätzliche Einrichtung erforderlich.
+
+Beim Einzeltrack-Import hält musik Künstler, Titel und beets-IDs im
+Arbeitsspeicher. Nach eigenen oder externen DB-Änderungen baut die nächste
+Suche den Index neu auf. Dateien und Qualität prüft musik bei der Entscheidung
+erneut. Der Index benötigt keine Einrichtung und endet mit der Bibliothek.
+
+Die Tests im Projektordner mit `.venv/bin/python manual_tests/run_smokes.py`
+starten. Der optionale Filter `smoke_runner.py` prüft den Schutz lokaler
+Daten. Jeder Test erhält eine temporäre Quellkopie mit eigenem Home,
+`BEETSDIR`, State und Berichtsordner. Die Tests brauchen keine Live-Dienste.
+Python erlaubt nur Loopback. Shell-Tests und native Programme verwenden
+lokale Testdoubles. Einzelne Testdateien direkt zu starten umgeht den
+Schutz des Runners.
 
 | Aufgabe | Befehl |
 |---|---|
 | Bot-Status | `systemctl status musik-bot` |
+| Neue Alben und EPs prüfen | `musik releases` schreibt `reports/new-releases.md`. Bei „Partial results“ bleibt der letzte vollständige Prüfzeitpunkt erhalten. Mit dem im Bericht angegebenen `--since` erneut starten. |
 | Bot-Log live | `journalctl -u musik-bot -f` (install.sh startet Python mit `-u`; ältere Units ohne `-u` zeigen Fortschritt erst nach Puffer-Flush — Live-Einblick dann über den Fetch-Log: `tail -f ~/musik/reports/fetch/$(ls -t ~/musik/reports/fetch | head -1)`) |
 | Bot neu starten | `sudo systemctl restart musik-bot` |
 | Toolchain aktualisieren (bei YouTube-Ausfällen) | `cd ~/musik && git pull && .venv/bin/python -m pip install -U spotdl somedl && sudo systemctl restart musik-bot` |
@@ -738,7 +958,7 @@ Nach kurzer Zeit muss das Album in **Plexamp** auftauchen.
 | Cookies neu (nach Logout/Passwortwechsel) | Phase 3 wiederholen (nur Schritt 4-5 + scp) |
 | Review-Einheiten auf eigene Tags importieren | Handy: Bot-`/asis` (Knöpfe antippen) · Terminal: `musik.py asis --pending` |
 | Upgrade-Batches lossy→besser nachladen | Monitor `http://192.168.50.43:8283/monitor` → „⬆️ Upgrades": 🔍 Scan, je Batch ⬇️ Nachladen (≤109 Tracks), je Track 🔇 Behalten; Report: `reports/upgrade-report.md` (Story 3.3) |
-| Laufenden Upgrade-Batch unterbrechen/fortsetzen (browser-only) | Monitor → je laufendem Batch ⏸️ **Pause** (Bot-Prozess endet, systemd startet neu — RestartSec 15; der Boot heilt den Batch auf „wartet", Story 13.4/13.8) → ~30 s warten → ▶️ **Fortsetzen** (holt nur Rest-Import + Auswertung nach, kein Re-Download) |
+| Laufenden Upgrade-Batch unterbrechen oder fortsetzen | Im Monitor ⏸️ **Pause** anfordern, auf den gesicherten Stand warten und bei Bedarf ▶️ **Fortsetzen** wählen. Der Bot bleibt online. |
 | Defekte Tags (Vinyl-Rips, Tribute, Junk-Artists) | automatisch: Reparatur aus Ordner-Identität vor jedem As-is (Story 9.9, Default an; aus: `musik: asis_folder_repair: no`) — kein Handeingreifen nötig |
 | Windows-Bestand nachträglich übernehmen | Phase 5b (SMB + scan + `asis --pending --unit …`) |
 | Plex-Scan manuell anstoßen | `.venv/bin/python musik.py plex` (meldet die konkrete Ursache, falls es hakt) |
@@ -748,7 +968,7 @@ Nach kurzer Zeit muss das Album in **Plexamp** auftauchen.
 | Backup (DB + Config + Tokens) | `.venv/bin/python musik.py snapshot` |
 | Snapshot vor Massen-Eingriff (manuell) | `sudo musik-fs-snapshot pre-import` — Read-Only-btrfs-Snapshot in Sekunden, kein Platzverbrauch (CoW); VOR Batch-Imports/Dedupe-Apply/großen Moves Pflicht (Vorfall 7.7) |
 | Snapshot-Liste | `sudo btrfs subvolume list "$(dirname "$(readlink -f /mnt/music)")"` bzw. `sudo ls -la "$(dirname "$(readlink -f /mnt/music)")/.snapshots/"` |
-| Lösch-Veto vor Aufräumarbeiten | `.venv/bin/python musik.py guard <pfad>` — Exit 1 = beets-DB hat Rows unter dem Pfad, NICHTS löschen (Vorfall 7.7-Regel, Story 12.1) |
+| Lösch-Veto vor Aufräumarbeiten | `.venv/bin/python musik.py guard <pfad>` — Nur Exit 0 bestätigt einen Pfad ohne DB-Verweis. Bei jedem anderen Ergebnis nichts löschen oder verschieben (12.1, 12.4). |
 | Monats-Check | `.venv/bin/python musik.py doctor --quick` |
 | Download-Logs | `~/musik/reports/fetch/<job>.log` / `.errors` |
 
@@ -778,9 +998,21 @@ eine zugehörige Plex-Playlist (5.7) wird automatisch ergänzt und neu
 hochgeladen.
 Bei fehlendem Genre/Cover danach: `.venv/bin/python musik.py doctor --fix`.
 
-**Fehlersuche:** einzelne Track-Fehler → erstes Mittel ist immer ein Re-Fetch
-des Albums (Gap-Fill ergänzt nur fehlende Tracks); Massen-Ausfall → Tools
-aktualisieren (Zeile oben); Bot antwortet nicht → `journalctl -u musik-bot -n 50`.
+**Fehlersuche bei einzelnen Track-Fehlern (Story 2.12).** Ein erneuter
+Albumabruf kann freie Positionen ergänzen. Fetch und Ingest prüfen dafür
+die gesamte Lieferung gegen genau eine lesbare Edition. Ohne Release-ID
+in den Tags muss bei eindeutigem Künstler und Album mindestens ein Titel
+auf derselben Disc und Position übereinstimmen. Eine widersprüchliche
+oder unlesbare `.albuminfo` verhindert die direkte Ergänzung. Bei
+Mehrdeutigkeit, VA, Playlists oder defektem Bestand entscheidet der
+normale Import. `duplicate` bestätigt nur die gelieferten Tracks.
+
+Scheitert das Speichern nach dem Verschieben, steht in
+`_trash/manifest.csv` unter `album-gap` der Zielpfad der Quarantäne.
+`detail` enthält den ursprünglichen Staging-Pfad und die Album-ID.
+Vor einem erneuten Versuch die Zuordnung prüfen. Bei einem
+Massenausfall die Tools aktualisieren (Zeile oben). Antwortet der Bot
+nicht, hilft `journalctl -u musik-bot -n 50`.
 
 ### Datenverlust-Wiederherstellung & Batch-Sicherheitsregeln (Story 12.1–12.3)
 
@@ -791,21 +1023,79 @@ Alt-Ordner, deren Name exakt dem kanonischen Artist entsprach):
 1. Vor jedem Batch-Import, Dedupe-Apply oder großflächigem Move:
    `sudo musik-fs-snapshot pre-import` ziehen (Read-Only-btrfs-Snapshot, `< 1 s`,
    root-only unter `<Musik-Dev>/.snapshots/`, für unprivilegierte Prozesse unlöschbar).
-2. Niemals direkt unter `/mnt/music` löschen — außerhalb `_incoming/` und `_trash/`
-   immer erst `.venv/bin/python musik.py guard <pfad>` prüfen (Exit 1 = VETO)
-   bzw. per `musik cleanup` oder Quarantäne-Move arbeiten.
+2. Niemals direkt unter `/mnt/music` löschen. Vor dem Aufräumen auch in
+   `_incoming/` und `_trash/` zuerst `.venv/bin/python musik.py guard <pfad>`
+   ausführen. Nur bei Exit 0 per `musik cleanup` oder Quarantäne-Move weiterarbeiten.
+   Bei einem Veto zuerst Mount, `directory` und `library` in `config.yaml` prüfen.
+   Für `/mnt/music` muss das aufgelöste Ziel auf einem eingehängten Volume liegen.
+   Guard liest die vorhandene beets-DB samt WAL schreibgeschützt. Mindestens eine
+   referenzierte Datei muss im Bibliotheksbaum vorhanden sein. Eine leere DB
+   oder eine Änderung während der Prüfung sperrt die Freigabe.
 3. **Batch-Integritäts-Gate:** nach **jedem einzelnen** Batch `musik.py doctor --quick`
-   oder `musik.py report --verify` fahren; bei der ersten fehlenden Datei sofort
-   stoppen, niemals blind weiterbatchen.
+   oder `musik.py report --verify` fahren. Fehlende Tracks und ungeklärter
+   Zugriff liefern Exit 1, auch nach erfolgreichem Fix. Batch stoppen und erst
+   nach erneutem Prüflauf ohne `--fix` mit Exit 0 fortsetzen.
+   Beide Fix-Befehle prüfen unter `ingest.lock` Mount, DB, ID und Dateipfad
+   erneut. Bei belegtem Lock, Zugriffsfehlern, geänderten Kandidaten oder
+   fehlendem Referenztrack bleibt die DB unverändert. Ab 10 fehlenden Rows
+   oder ab 10 % bei mindestens zwei fehlenden Rows ist die Reparatur gesperrt.
+   Zuerst Mount und Bestand prüfen. Doctor hält den Lock auch beim Backfill.
 
-**Paperkorb leeren (Story 5.7) — nur über den Befehl, nie per Hand mit
+**Quellen aufräumen (12.5).** Mit `musik cleanup --root <quelle> --dry-run`
+den Plan prüfen. Innerhalb der Bibliothek ist nur der konfigurierte
+Eingangsbereich zulässig. Externe Importquellen bleiben möglich. Der
+Quellbaum darf sich mit Papierkorb, Sicherungen und Statusordner nicht
+überschneiden. Ein beets-Verweis im Quellbaum sperrt die gesamte Bereinigung.
+Cleanup und Ingest archivieren bekannte Begleitdateien nur bei datiertem
+Abschluss der Import-Unit (`auto`, `asis`, `review-apply` oder `duplicate`).
+Offene, neu befüllte oder teilweise geladene Alben bleiben liegen, ebenso
+versteckte Arbeitsordner wie `.mg_staging`. Der Ingest hat keinen separaten
+Aufräumlauf mehr. Bei einem Veto zuerst die Ursache prüfen und anschließend
+den Dry-run wiederholen.
+
+**Lesefehler im Staging (6.14).** Bei EIO, fehlenden Rechten oder einem
+unklaren Parserfehler bleibt die ganze Import-Unit mit Status `error`
+und dem betroffenen Pfad im Scan-Stand. Mount und Leserechte prüfen.
+Der nächste Ingest scannt erneut. Manuell geht das mit
+`musik scan --root <Quellordner>`. Vor der Quarantäne prüfen Import und
+As-is den Formatfehler, die Dateiversion und SHA-256 erneut. Geänderte
+oder wieder lesbare Dateien bleiben für den nächsten Scan liegen.
+Ältere Scan-Stände ohne Nachweis erfordern ebenfalls einen neuen Scan.
+
+**Unterbrochene Quarantäne (12.8).** Vor jedem Move hält
+`_trash/.pending.json` Vorgangs-ID, Quelle, Ziel und SHA-256 fest.
+`manifest.csv` behält seine fünf Spalten. Neue Zeilen enthalten die ID
+und bei Moves die Prüfsumme im Detailfeld. Journal, Manifest und
+`.trash.lock` zusammen erhalten. Beim nächsten Schreibzugriff ergänzt
+musik eine fehlende oder angebrochene Bestätigung genau einmal, wenn
+nur die passende Zieldatei vorliegt. Liegt nur die unveränderte Quelle
+vor, kann der ursprüngliche Auftrag erneut laufen. Bei beiden oder
+keiner Kopie sowie abweichender Prüfsumme anhalten und mit dem Snapshot
+abgleichen. `musik trash` und Dry-Run bleiben reine Anzeigen.
+
+**Unterbrochener Trackwechsel (6.11).** Zusätzlich sichert
+`_trash/.switch.json` vor dem DB-Wechsel die beets-ID, Pfade und Prüfsummen.
+Den gleichen Upgrade-Batch erneut starten. Bei `kind=fingerprint` den
+unterbrochenen Lauf mit `musik dedupe --fingerprint --apply` fortsetzen.
+Snapshot-Pflicht vor dem Batch und `musik doctor --quick` danach gelten
+weiter. Musik prüft die gespeicherte Row, aktualisiert Playlistpfade und
+bestätigt bereits ausgeführte Moves anhand von Manifest und SHA-256.
+Bei Widersprüchen stoppen und mit dem Snapshot abgleichen. Journal erhalten,
+Quarantäne erst nach Abschluss leeren.
+
+Nach einer unterbrochenen Leerung denselben Befehl mit demselben
+Snapshot-Namen wiederholen. Die noch vorhandenen Dateien müssen zum
+protokollierten Plan passen. Unbekannte Dateien, mehrdeutige Einträge
+und beets-Verweise auf fehlende Originale sperren die Leerung.
+Alte Manifestzeilen ohne Prüfsumme gelten bei eindeutiger Zuordnung.
+
+**Papierkorb leeren (Story 5.7) — nur über den Befehl, nie per Hand mit
 `rm -rf`:** `musik trash` listet die Ordner der Quarantäne (Dateien,
 Größe, jüngste Änderung). `musik trash --empty --snapshot <Name>` löscht
 sie und ist der einzige Ort in musik, der Bibliotheksdateien endgültig
 entfernt — deshalb mit Geländern: nur unter dem Ingest-Lock (kein Import
 schiebt gleichzeitig hinein), nur wenn kein beets-Item unter `_trash`
-liegt (direkt gegen die DB geprüft — `musik guard` sieht für die
-Sicherheitszonen von der DB-Prüfung ab), nur mit Snapshot-Angabe, nur
+liegt (dieselbe Bestandsprüfung wie bei `musik guard`), nur mit Snapshot-Angabe, nur
 echte Ordner der obersten Ebene; `manifest.csv` bleibt und erhält eine
 `purged`-Zeile je Ordner. Ablauf: (1) `sudo musik-fs-snapshot
 pre-import`, Namen aus der Ausgabe merken; (2) `musik trash` ansehen,
@@ -865,7 +1155,7 @@ allein hält, zeigt die Spalte „Exclusive" von `sudo btrfs filesystem du
 > `/mnt/music/_incoming/musicgrabber` (Staging) — beets/musik bleibt die
 > einzige Instanz, die die echte Bibliothek schreibt. Der MG-eigene
 > Library-Index zeigt deshalb **nicht** auf `/mnt/music`; Duplikat- und
-> Qualitätshoheit liegen bei der musik-Pipeline (`_prepare_units`,
+> Qualitätshoheit liegen bei der musik-Pipeline (`fetch.prepare_units`,
 > Qualitäts-Tiers). Das Docker-Image ist multi-arch (amd64+arm64, Docker-Hub
 > geprüft 2026-10-08) und läuft unverändert auf dem Pi 5.
 
@@ -895,15 +1185,34 @@ sudo chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
 sudo docker compose version       # muss eine v2-Version zeigen
 ```
 
-**9.2 Compose + .env aus dem Repo:**
+**9.2 Compose und Staging**
+
+`bash install.sh --only musicgrabber` gleicht die gewählte Bibliothek mit
+`directory` und den Ingest-Pfaden in `config.yaml` ab. Auch ein Symlink
+auf die Bibliothek ist möglich. Der Installer erwartet ein eingehängtes
+Musik-Dateisystem mit UUID außerhalb des Systemlaufwerks. Er speichert die
+UUID nach erfolgreicher Prüfung und ergänzt den aufgelösten Pfad als
+`MG_STAGING` in `musicgrabber/.env`. Ein vorhandener Eintrag bleibt erhalten.
+
+Beim Fortsetzen prüft der Installer erneut die UUID, die Rechte für
+PUID/PGID, die aufgelöste Compose-Konfiguration und den Mount des laufenden
+Containers. Bei einem Konflikt zuerst den Datenträger und `MG_STAGING`
+prüfen. Zeigt der Container noch auf den alten Ordner, nach Ende laufender
+Downloads in `musicgrabber/` mit `docker compose up -d --force-recreate`
+neu erstellen und den Installer erneut ausführen.
+
+Für die manuelle Einrichtung zuerst den Mount prüfen. In `.env` die Werte
+von `id -u` und `id -g` für PUID und PGID eintragen. Ohne `MG_STAGING` gilt
+`/mnt/music/_incoming/musicgrabber`. Bei einem anderen Root den absoluten
+Staging-Pfad setzen. Den Ordner mit Singles, Albums und Playlists als
+Musiknutzer anlegen. Compose legt fehlende Quellordner nicht mehr an.
+Keinen API-Key in `.env` setzen (siehe Kommentar in der Compose-Datei).
 
 ```bash
-cd ~/musik && git pull
-mkdir -p /mnt/music/_incoming/musicgrabber
-cd musicgrabber
-cp .env.example .env
-python3 -c "import secrets; print(secrets.token_urlsafe(32))"   # API-Key erzeugen
-nano .env                        # MUSICGRABBER_API_KEY=… ; PUID/PGID = `id -u` / `id -g`
+cd ~/musik/musicgrabber
+test -f .env || cp .env.example .env
+nano .env
+docker compose config --format json
 ```
 
 **9.3 Starten:**
@@ -920,6 +1229,12 @@ Web-UI: `http://192.168.50.43:38274` — nur LAN, kein Port-Forwarding (von
 unterwegs läuft alles über Telegram-Bot und Plexamp, nicht über MG).
 
 **9.3b Overlay-UI (Story 9.3–9.5, ADR-0001; Flip 4.4.0 = Story 10.1):**
+
+Nach dem Update den Monitor neu laden. Bei K1–K3 prüft der Bot die
+Kandidaten-ID und die Version der Unit beim Einreihen und vor dem
+Import. Bei einer veralteten Auswahl zeigt der Monitor „bitte neu
+auswählen“. Das gilt auch für alte Spool-Aufträge ohne ID und Version.
+Für ältere `review.csv` die Auswahl im aktuellen Export erneut treffen.
 Das Image ist **gepinnt
 (`g33kphr33k/musicgrabber:4.5.3`; seit 4.4 wohnt die App in
 `/opt/musicgrabber`)**; Updates sind bewusste Tag-Bumps mit
@@ -933,16 +1248,37 @@ dort lebt der **Import-Monitor-Eintrag** (Nav „Monitor"): seit Story 11.7
 ausliefert: `http://192.168.50.43:8283/monitor`** — Laufstatus,
 filterbare Unit-Liste, Review-Queue, `_incoming`-Stau, Bot-Jobs (Poll
 alle 5 s, same-origin) **plus Aktionen**: Review-Units
-direkt entscheiden (K1/K2-Kandidat — mit Track-Anzahl zum
+direkt entscheiden (K1/K2/K3-Kandidat — mit Track-Anzahl zum
 Abgleich mit den eigenen Dateien (Story 9.10) —, As-is, Override,
 Ignorieren),
 Ingest-Lauf anstoßen, Netzwerk-Units zurücksetzen — alles mit
 Bestätigungsdialog, ausgeführt vom Bot unter dem ingest.lock, Fortschritt
 im Bot-Jobs-Block. **Aktionen laufen nie ins Leere (Story 9.6):** Ist der
 ingest.lock durch den Dauerbetrieb des Ingest-Timers belegt, landet die
-Aktion im Spool (`state/action-spool.json`) und der Ingest führt sie
-beim **nächsten Zyklusbeginn** selbst aus — der Job-Record bekommt das
-echte Ergebnis, das Tab zeigt es unter „Meine Aufträge".
+Aktion im Feld `spool` des Auftrags in `state/bot-jobs.json`. Nur der
+Ingest führt sie beim nächsten Zyklusbeginn aus. Auch nach einem
+Bot-Neustart bleibt dieser Auftrag beim Ingest. Ergebnis und Quittung
+werden zusammen gespeichert. Nach einem Abbruch prüft der nächste
+Zyklus die Versuch-ID im Unit-State. Bei unklarem Ausgang meldet der
+Job einen Fehler. Vor erneutem Auslösen erst den Bestand prüfen.
+
+**Umstieg auf 9.13** Bei ruhendem Ingest und Bot aktualisieren, damit
+kein alter Prozess parallel in die bisherigen Dateien schreibt. Der
+erste Zugriff übernimmt `action-spool.json` und gegebenenfalls
+`action-spool.json.draining` anhand der Job-ID und benennt die Dateien
+nach erfolgreicher Speicherung mit dem Zusatz `.migrated` um.
+Diese Dateien nicht wieder als aktive Warteschlange einspielen.
+Einträge ohne Jobnachweis bleiben als Fehler mit dem ursprünglichen
+Auftrag erhalten. Vor erneutem Auslösen den Bestand prüfen.
+
+Bot und Timer sperren `bot-jobs.json` gemeinsam. Alle offenen Aufträge
+bleiben erhalten, dazu die 100 zuletzt abgeschlossenen. Bei Lesefehlern
+meldet die laufende Status-API HTTP 503. Der Monitor kennzeichnet den
+letzten Stand als veraltet. Bei Startfehlern das Bot-Journal prüfen.
+Vor einer Reparatur Bot und Timer anhalten, laufenden Ingest abwarten
+und die Datei sichern. Keine leere Liste einsetzen, sonst gehen offene
+Aufträge verloren.
+
 **Entscheidungen verfallen nicht mehr lautlos (Story 10.10, 2026-11-16):**
 Scheitert die Ausführung nur an einer noch nicht erfüllten Voraussetzung
 (Unit noch unbekannt/pending, oder As-is-Unit noch nicht tag-complete),
@@ -951,6 +1287,16 @@ dann Verfall mit Hinweis im Job) — die Kopfzeile zeigt solange
 „⏳ offene Nutzer-Entscheidungen: N". Importierte/erledigte Units
 verbrauchen die Entscheidung; ein Review-Apply, das deterministisch
 wieder in Review landet, wird nicht erneut versucht.
+**Jobabschluss (5.16, 19.12.2026)**
+Telegram (`/status`) und Monitor zeigen dieselbe Bilanz. Fetch und Ingest
+zählen neue beets-IDs, Review und As-is die Entscheidungen je Unit.
+Bei `unverified` zuerst den Bestand prüfen, etwa bei reinen Dubletten.
+Bei `partial` sind Schritte offen oder nur teilweise gelungen. Bei `error`
+den gemeldeten Fehler beheben und den Auftrag bei Bedarf erneut auslösen.
+Der Spool wiederholt nur vorübergehend blockierte Entscheidungen und behält
+das Ergebnis der übrigen Units. Ein Timeout ohne Download oder ein
+fehlgeschlagener Review-Schreibzugriff gilt als Fehler.
+
 **Ehrliche Apply-Buchhaltung + sichtbare Ablehnungen (Stories
 5.11/5.12/5.13, 2026-12-16):** Ein Review-Apply, dessen Ergebnis wieder
 in einen offenen Status zurückfällt (z. B. „forced id not among
@@ -975,29 +1321,70 @@ kbps) werden zu Batches à ≤ `batch_size` (Default 109) geplant
 `state/upgrades.json` + `reports/upgrade-report.md`). „⬇️ Nachladen"
 läuft GESAMT unter dem ingest.lock (inkl. Downloads — der 15-min-Timer
 kann das Staging nicht zwischendurch leeren) und schaltet pro Datei ein
-**Identitäts-Gate** vor den Import: Dauer ±5 s gegen den Bestands-Track
-plus Audio-Fingerprint-Vergleich (fpcalc/pyacoustid) gegen die ALTE
-Datei — Namensvetter/Karaoke landen als `upgrade-namesake` im `_trash`,
-BEVOR sie importieren können (Befund 18.11.: Sunfly-Karaoke/Hip-Hop-
-Tribute-Kopien waren sonst über die reine Qualitätsbetrachtung als
-„besser" durchgerutscht). Artist/Title-Tags werden aus dem Bestands-Row
-gestempelt (MG-Quellen schreiben teils `Unknown`), dann importiert je
-Datei als Singleton per asis, wo der 2.3/2.8-Dupe-Vergleich rein
-qualitätsbasiert ersetzt/archiviert. Ohne Quelle / nicht besser =
+**Identitäts-Gate** vor den Import. Seit 3.5 müssen Künstler und Titel
+der Suche passen. Nur der neue Dateipfad eines abgeschlossenen MG-Auftrags
+unter `/music/Singles` kommt nach `_incoming/.upgrade-*`. musik prüft
+Batch, Track, Auftrag, Pfad und SHA-256 bei Wiederaufnahme und importiert
+einzeln. Auch bei Quarantänefehlern bleibt die Datei isoliert.
+Bei ungeklärter Lieferung (etwa Timeout) sperrt `state/upgrade-delivery.json`
+weitere Upgrade-Downloads sowie Ingest-Roots, die MG-Singles einschließen
+oder darin liegen. Vor manueller Freigabe des Markers den Auftragsabschluss
+prüfen und ungeprüfte Lieferungen isolieren. Die Freigabe des Markers allein
+entsperrt keinen geparkten Batch. Seit 3.4 müssen DB-Dauer und beide
+Dateilängen innerhalb von fünf Sekunden liegen. Suche, Dateiname und
+ursprüngliche Titel-Tags dürfen der Fassung im Bestand nicht widersprechen
+(z. B. Remix, Edit, Live). pyacoustid vergleicht die Fingerprints beider
+Aufnahmen vor dem Taggen. Mindestwert 0,70. Dazu muss die native
+Chromaprint-Bibliothek verfügbar sein (Basispaket `libchromaprint-tools`
+inklusive Abhängigkeiten). Nach dem Schreiben prüft musik Künstler,
+Albumkünstler, Titel und Album durch erneutes Einlesen. Bei fehlenden
+Nachweisen oder Fehlern geht die Datei mit Begründung nach
+`_trash/upgrade-namesake`. Scheitert die Quarantäne, bricht der Batch ab.
+Seit 3.6 prüft musik vor dem Wechsel die beets-ID, Albumzugehörigkeit,
+Position, Aufnahme-IDs und bisherige Datei. Bei Qualitätsgewinn schreibt
+beets zuerst eine geprüfte Kopie und aktualisiert dann dieselbe Zeile.
+Playlist-Einträge behalten ID und Reihenfolge. Erst nach der Umstellung
+der Pfade folgt die Quarantäne der bisherigen Datei. Alte Pläne ohne
+Zielbindung benötigen einen neuen Scan.
+
+Seit 5.17 bleibt der Wechselbeleg nach dem Abschluss in
+`state/upgrades.json` beim Track erhalten. Die Auswertung prüft beets-ID,
+Aufnahme und Albumposition, Batch, MG-Auftrag, Dateiversion, Prüfsumme
+und den gemessenen Qualitätsgewinn. Bei fehlender Zeile oder ungeklärtem
+Wechsel zeigt der Monitor die betroffenen IDs im geparkten Batch.
+Vor weiteren Eingriffen Bestand und Belege abgleichen. Auch bei einer
+Wiederaufnahme gilt ein alter Wechsel ohne Qualitätsbeleg als ungeklärt.
+Bei `partial`, `paused` oder `ingest-pending` meldet der Bot einen
+unvollständigen Auftrag. Den Batch im Monitor fortsetzen, bei belegter
+Importsperre erst nach Ende des laufenden Schreibvorgangs.
+
+Beim Einzeltrack-Import bleiben Unicode-Zeichen und Versionszusätze wie
+`(Live)` beim Vergleich erhalten. Mehrere Treffer, Albumtracks, widersprüchliche
+Albumtags und ungesicherte Ersetzungen bleiben im Review.
+`musik dedupe` meldet die Abdeckung je Edition
+und Trackposition. Der allgemeine Albumersatz bleibt gesperrt.
+Vor einer Qualitätsauswahl müssen beide Dateien unabhängig lesbar sein.
+Aliase oder ein fehlgeschlagener Dekodiertest mit `flac` oder `ffmpeg`
+verhindern das Aussondern.
+Auch `dedupe --fingerprint --apply` erhält Albumtracks.
+
+Für eine Vorschau `musik dedupe --dry-run` (Alben) oder
+`musik dedupe --fingerprint --dry-run` (Tracks) verwenden. Im temporären
+Verzeichnis muss Platz für eine SQLite-Kopie der beets-DB sein. Der
+Probelauf berücksichtigt bestätigte WAL-Einträge, lässt offene Wechsel
+unberührt und stößt keinen Plex-Scan an. Zusammen mit `--apply` endet
+`--dry-run` vor dem Öffnen der Bibliothek mit Exit 2.
+
+Ohne Quelle / nicht besser =
 dokumentiertes Ergebnis; Reststände im Staging → Status `partial`,
-erneutes Anstoßen holt nur Import + Auswertung nach. **⏸️ Pause /
-▶️ Fortsetzen (Stories 13.4/13.8, 16.12.):** ein Batch im Status
-`running` bietet ⏸️ Pause an — die Aktion `bot_restart` validiert den
-Status gegen `state/upgrades.json` und beendet den Bot-Prozess
-verzögert per 5.9-Primitiv (exit 75 → systemd Restart=on-failure,
-RestartSec=15); NICHT als Queue-Job, denn der serielle Worker würde
-erst nach dem Batch drankommen. Der Boot heilt den Zombie via
-`reconcile_stale()` auf `ingest-pending` (genau die 13.4-Funktion —
-das ist zugleich die Live-Abnahme des Story-13.4-Szenarios, komplett
-ohne Terminal), der Monitor zeigt den Batch dann mit ▶️ Fortsetzen;
-der Tab refresht Batch-Statusse per Signatur-Vergleich auch OHNE
-neuen Upgrade-Scan. Nicht abgeschlossene Batches (queued/running/
-ingest-pending/partial/error) stehen **immer oben**, nur `done` landet
+erneutes Anstoßen prüft verbliebene Dateien vor dem Import erneut. **⏸️ Pause /
+▶️ Fortsetzen (3.7).** Der Monitor meldet zunächst die Pausenanforderung.
+Der Bot beendet den laufenden Arbeitsschritt und speichert den Fortschritt
+pro Track. Erst dann erscheint `paused` mit der Option **Fortsetzen**.
+Nach Abbruch prüft musik Auftrag, Dateipfad, Besitzer und SHA-256 erneut.
+Bei `parked` den Grund im Monitor und die Angaben zum Track in
+`state/upgrades.json` mit dem MusicGrabber-Auftrag abgleichen. Auch ein
+Rescan plant diese IDs nicht erneut ein. Offene Batches stehen **immer oben**, nur `done` landet
 in „Frühere Batches (N abgeschlossen)" — deren Aufklapp-Zustand
 überlebt den 5-s-Poll (Nutzerrückmeldung 16.12.: vorher rutschten
 wartende Batches nach unten und die Sektion schloss sich beim
@@ -1028,6 +1415,10 @@ Installer (70-musicgrabber) prüft Overlay-Datei und
   Singletons (nicht als VA-Album) und legt automatisch die Plex-Playlist an —
   die echte Reihenfolge liefert aber nur MGs eigene M3U; ohne sie gilt
   alphabetische Sortierung als bester Kompromiss.
+  Für lokale Listen genügt als Ingest-Root entweder `_incoming/musicgrabber`
+  oder `_incoming`. Beide finden dieselben Listen unter
+  `musicgrabber/Playlists/<Name>/` auch ohne Watchlist-API. Ein benachbarter
+  `windows/Playlists/`-Ordner bleibt bei der MG-Planung außen vor.
 - **Watched Playlists/Artists anlegen (Story 3.1/3.2):** im Watched-Tab
   bzw. Artists-Tab der MG-UI. Pflichtwerte je Playlist: **„Playlists-
   Ordner benutzen"** (use_playlists_dir — sonst landen die Tracks in
@@ -1039,6 +1430,15 @@ Installer (70-musicgrabber) prüft Overlay-Datei und
   Spec-Quelle — der lokale M3U-Verlust im Cleanup-Junk-Sweep und
   use_playlists_dir-Fehlstellungen schaden also nicht mehr; die
   Playlists-Ordner-Empfehlung bleibt (MGs Dateiordnung bleibt sauber).
+  Seit 2.14 bleibt im Playlist-JSON die letzte Bestätigung (`plex.export`)
+  bei Fehlern erhalten. `plex_pending` kennzeichnet die offene Zustellung.
+  Bei aktivem Upload versucht der nächste Ingest mit erreichbarer Watchlist
+  nach der Scan-Entscheidung denselben M3U-Pfad erneut (standardmäßig
+  bis zu fünf Versuche pro Lauf, zehn Sekunden Abstand). Alte Zustände
+  ohne Exportnachweis durchlaufen die Prüfung einmal neu. Bei Teilübernahme
+  oder abweichender Reihenfolge die Plex-Part-Pfade mit der M3U vergleichen.
+  Fehlende Quelltreffer stehen separat in der Zuordnungsbilanz. Eine
+  leere M3U wird nicht hochgeladen, eine vorhandene Plex-Liste bleibt bestehen.
   **Re-Download fehlender Dateien ist per compose-ENV global AUS**
   (`REDOWNLOAD_MISSING_FILES=false`) — unser Ingest verschiebt jede
   geladene Datei in die Bibliothek; mit MGs Default (an) würde jede
@@ -1060,10 +1460,28 @@ transient — `musik-ingest.timer` (mit `install.sh` installiert, alle 15 min,
 `flock`-gesichert) läuft die Kette scan → import (MusicBrainz) → asis →
 cleanup → Genre/Cover → Plex-Scan über `_incoming/musicgrabber`. Manuell:
 `.venv/bin/python musik.py ingest`. Damit landet MusicGrabber-Ausgabe
-zuverlässig getagggt und nach config.yaml einsortiert in der Bibliothek
-(MG-`Playlists/*.m3u` folgen mit Story 2.2). Hinweis: Der Timer kollidiert
-selten mit einem laufenden Bot-Import (beide schreiben die beets-DB) — dann
-errors einer Seite, der nächste Timer-Lauf holt nach.
+getaggt und nach `config.yaml` einsortiert in der Bibliothek.
+Ist die Schreibsperre belegt,
+überspringt der Timer den Lauf und versucht es zum nächsten Termin erneut.
+
+**Separater Genre- und Cover-Backfill (5.15).** Für neue Läufe im
+Projektverzeichnis `bash manual_tests/backfill_retry.sh` verwenden. Einen
+laufenden Backfill erst auslaufen lassen. Jeder Versuch nutzt dieselbe
+`<state_dir>/ingest.lock` wie Bot und Timer. Die Sperre ist während der
+Wartezeit frei. Kein zusätzliches `flock` um das Skript legen.
+
+`lastgenre` und `fetchart` laufen ohne erzwungenes Überschreiben. Bei
+belegtem Lock oder vorübergehenden Fehlern gelten je Schritt höchstens
+20 Versuche mit 240 Sekunden Abstand (`MUSIK_BACKFILL_ATTEMPTS` und
+`MUSIK_BACKFILL_DELAY`). Dauerhafte Fehler beenden den betroffenen Schritt.
+Das Protokoll liegt in `/tmp/backfill.log` (`MUSIK_BACKFILL_LOG`).
+Für die bisherige optionale Leseprobe ein geprüftes Skript explizit mit
+`MUSIK_BACKFILL_PROBE=/tmp/genre_probe.py bash manual_tests/backfill_retry.sh`
+angeben. Die erste Ausgabezeile und der Exitcode der Probe erscheinen
+im Laufprotokoll auf der Konsole. Nur wenn alle ausgeführten Schritte
+erfolgreich waren, endet der Lauf mit Exit 0. Bei durchgehend belegter
+Sperre lautet der Exitcode 75.
+
 **Seit 2026-10-20 (Enrich-Gate):** Der art/genre-Backfill fasst nur noch
 Alben des jeweiligen Laufs an — Zyklen ohne Importe dauern Sekunden statt
 >1 h (Dauerbetrieb behoben, der Lock ist wieder frei für Bot/Monitor-
@@ -1080,22 +1498,30 @@ Pi) `systemctl is-active musik-ingest.timer` prüfen — bei `inactive`:
 `list-timers`/`NextElapseUSecRealtime` transient `-`/leer — erst nach
 Service-Ende prüfen; gesund = `NextElapseUSecRealtime` auf die nächste
 15-min-Marke gesetzt und `LastTriggerUSec` wandert mit.
-**Seit 2026-12-16 (Story 5.10): „Lock belegt" ist kein `failed` mehr.** Der
-Service läuft über den Wrapper `/usr/local/bin/musik-ingest-timer`
-(aus `install.d/lib/`, installiert vom `install.sh`), der `flock -n -E 75`
-setzt: Exit 75 — das Lock hält gerade ein Bot-Job, der Lauf ist schlicht
-überflüssig — wird zu einer Journal-Zeile
-`ingest: Lock belegt — Bot-Job läuft, Lauf übersprungen (skip statt failed)`
-mit Exit 0, die Unit bleibt clean. Jeder andere Exit-Code (echter
-Ingest-Fehler, flock-Fehler) steht weiter auf `failed`. Hintergrund: am
-16.12.2026 sahen 05:00/05:15/05:30 während Batch b011 wie drei Defekte aus
-und übertönten echte Fehler. Rollout auf einem bestehenden Pi (frische
-Installation macht `install.sh` automatisch):
+**Schreibsperre für Timer, CLI und Bot (5.10/5.14, 17.12.2026).**
+Die Python-CLI nimmt selbst `<state_dir>/ingest.lock` per `flock`, auch
+bei einem abweichenden `musik.state_dir`. Bei Konkurrenz meldet sie
+Exit 75. Der Timer-Wrapper protokolliert dafür „Lock belegt“ und beendet
+den Tick mit Exit 0. Andere Fehler bleiben sichtbar. Kein zusätzliches
+`flock` vor `musik.py` setzen, sonst blockiert der Aufruf sich selbst.
+Bot-Fetch und Resume warten bis zu 120 Sekunden, bevor sie den Auftrag
+als fehlgeschlagen melden. Die Sperre gilt vom ersten Zugriff auf das
+Staging bis zum Abschluss der Verarbeitung. Veraltete Schreibversuche
+auf `state.json` scheitern mit `StateConflict`. Vor dem Wiederholen
+den aktuellen Stand laden.
+
+**Rollout auf einem bestehenden Pi.** Wrapper und Unit zusammen mit dem
+Python-Code aktualisieren. Die bisherige äußere Sperre würde sonst jeden
+Ingest blockieren. Bei freiem Bot (`running: 0`) und inaktivem Ingest-Service
+im Projektverzeichnis ausführen. Die folgenden Befehle setzen den
+Standardpfad `~/musik` voraus. Bei Neuinstallation erledigt das `install.sh`.
 
 ```bash
 sudo install -m 0755 ~/musik/install.d/lib/musik-ingest-timer /usr/local/bin/musik-ingest-timer
-sudo sed -i 's|^ExecStart=/usr/bin/flock -n |ExecStart=/usr/local/bin/musik-ingest-timer |' /etc/systemd/system/musik-ingest.service
+sudo sed -i "s|^ExecStart=.*|ExecStart=/usr/local/bin/musik-ingest-timer --configured $HOME/musik/.venv/bin/python -u musik.py ingest|" /etc/systemd/system/musik-ingest.service
 sudo systemctl daemon-reload
+sudo systemctl restart musik-bot.service
+systemctl is-active musik-ingest.timer
 ```
 
 **beets-DB im WAL-Modus (seit 16.12.):** die Library-DB
@@ -1131,7 +1557,7 @@ mehrere Quellen inkl. Lossless, Qualitäts-Tiers, MusicBrainz-Dauerprüfung.
 Die Auswahl-Regel im Bot bevorzugt Ergebnisse, deren Artist/Channel die
 Artist-Tokens der Anfrage tragen (Rang 1 ist nicht immer das echte Lied —
 beobachtet: ein „Party Mix" über dem offiziellen Video). **Links**
-(Spotify/YouTube) bleiben bewusst auf der spotDL/SomeDL-Kette mit
+(Spotify/YouTube) verwenden die oben beschriebenen Downloadwege mit
 Plex-Playlists. Liefert MG nichts (keine Ergebnisse, Dauer-Mismatch,
 Container down), fällt der Bot automatisch auf die YouTube-Kette zurück
 und meldet den Grund. Nach MG-Erfolg importiert der Bot sofort selbst
@@ -1180,8 +1606,8 @@ dem 1977er Album). Fehlende Jahre werden per EINEM gebündelten RG-Lookup
 (`rgid:a OR rgid:b …`) nachgereicht — die Recording-Suche liefert
 first-release-date kaum. ASCII-Schreibweisen werden automatisch zurück-
 übersetzt („Eisbaer" → „Eisbär"; MBs Lucene-Suche faltet Umlaute nicht).
-✓ markiert Alben, die schon in der Bibliothek sind (Tap = Gap-Fill
-fehlender Tracks).
+✓ markiert Release-Gruppen, die in der beets-DB stehen. Das Album
+kann noch Lücken haben.
 
 Der Button-Tap läuft über MGs native Album-Pipeline (Endpoints gegen
 `127.0.0.1:38274`, alle live gegen 4.3.0 verifiziert):
@@ -1195,16 +1621,46 @@ Der Button-Tap läuft über MGs native Album-Pipeline (Endpoints gegen
 MG lädt Per-Track-Bulk-Import (ISRC-first, bevorzugt Monochrome-FLAC =
 16-bit/44.1-kHz-Lossless, Fallbacks m4a/mp3) ins Staging
 `Albums/<Artist>/<Album>/` (`.albuminfo`-Sidecar mit release_mbid,
-`.lrc`-Lyrics — cleanup räumt beides ab). Danach importiert der Bot sofort
-via `musik ingest` (Gap-Fill/Qualitätsersetzung in vorhandene Alben
-inklusive) und entfernt den Singleton der ursprünglichen Track-Anfrage,
-sobald das Album denselben Song verifiziert enthält. Teilerfolge sind
-normal: nicht lieferbare Tracks (Dauer-Mismatch, strenge Artist-Prüfung)
-werden namentlich gemeldet — nochmal tippen holt Nachzügler per Gap-Fill
-nach. Scheitert das Album komplett, gibt es KEINEN stillen Abstieg auf die
-lossy spotDL-Kette (Nordstern lossless-first); stattdessen Hinweis auf
-einen Spotify-Album-Link. `/status` zeigt bei laufenden Album-Jobs die
-live N/M-Track-Zähler von MG. Config: `musik: musicgrabber:
+`.lrc`-Lyrics — cleanup räumt beides ab).
+
+**Bestandsprüfung seit 16.12.2026 (2.10 und 2.11).** Der Bot behält den Einzeltrack.
+Auch alte Album-Jobs mit `singleton_id` lösen keine Entfernung aus.
+Einzel- und Albumversion können daher nebeneinander liegen. Die Zähler
+in `/status` zeigen während des Downloads den MG-Fortschritt. Die
+Abschlussmeldung zählt die bestätigten Positionen im Bestand.
+
+- Bei neuen Downloads startet der Bot `musik ingest` unter dem Ingest-Lock.
+  Der Ingest übernimmt die Plex-Synchronisierung. Bleibt der Lock 120 s
+  belegt, prüft der nächste Timer-Lauf das Staging.
+- Der Bot holt die Soll-Liste unabhängig vom MG-Job über
+  `musicbrainz.org/ws/2/release/<release_mbid>` und prüft die Release-Group.
+  Bei einem Deezer-Link oder Barcode der Edition gleicht er zusätzlich
+  `api.deezer.com/album/…` ab. Fehlt eine passende vollständige Deezer-Liste,
+  gilt die MusicBrainz-Liste. Je Disc und Position zählen Aufnahme-ID,
+  Release-Track-ID oder ISRC ohne Widerspruch und eine lesbare Datei
+  innerhalb der Bibliothek. Eine Datei zählt höchstens einmal.
+- Die beets-DB entscheidet auch bei 0 neuen Downloads. Vollständig ergibt
+  `done`, 7/14 ergibt `partial`, 0/10 ergibt `error`. Ohne belastbare
+  Referenz, bei mehrdeutiger Edition oder belegtem Lock endet der Job mit
+  `unverified`. Ein Job- oder Ingest-Fehler ergibt `error`. In
+  `state/bot-jobs.json` enthält `album_check` die Release-ID und bei
+  erfolgter Prüfung Soll, Ist, offene Positionen und Nachladeversuche.
+- Bei vorhandener Release-ID entfällt der Albumdownload. Nur für freie
+  Positionen eines bestätigten Teilalbums sucht der Bot einzeln über MG.
+  Künstler und Titel müssen passen. Remix, Edit und Free DL scheiden aus.
+  Die Dauer darf um ±8 s abweichen, bei SoundCloud bis zu 45 s länger sein.
+  Belegte Positionen mit falscher Aufnahme oder defekter Datei bleiben offen.
+- Der Bot prüft die gelieferte Datei im Staging. Er bevorzugt ≥192 kbit/s.
+  Erst wenn für die Lücke keine passende Quelle diese Qualität liefert,
+  darf er ab 64 kbit/s ergänzen. Bei MG-Ablehnung wegen der Bitrate kann
+  das mitinstallierte yt-dlp dieselbe YouTube- oder SoundCloud-Quelle in
+  `_incoming/.album-gap-…` laden. Die globale MG-Einstellung
+  `min_audio_bitrate` bleibt unverändert. Verworfene lokale Kandidaten
+  gehen mit Manifest nach `_trash/album-gap`. Der Bot prüft anschließend
+  erneut die beets-DB. Der Ingest-Lock umfasst auch die Nachbeschaffung,
+  für die Suche gilt ein eigenes Zeitbudget von `album_job_timeout`.
+
+Config: `musik: musicgrabber:
 {album_offer: true, album_job_timeout: 3600}` (Defaults; album_offer
 schaltet die Buttons ganz ab).
 
@@ -1305,7 +1761,13 @@ der Konsolidierung nur noch Quelle — `import-here.bat` würde in die tote
 lokale Kopie schreiben. Auf jedem Windows-Rechner mit Repo-Checkout:
 Ordner auf **`drop-here.bat`** ziehen (kopiert nach
 `\\<pi>\Musik\_incoming\windows\`, Share-Override per `MUSIK_DROP`-
-Umgebungsvariable; Quellen bleiben unangetastet). Der Ingest-Timer
+Umgebungsvariable, Quellen bleiben unangetastet). Vor dem Einsatz muss
+Cleanup auf dem Pi Punktordner ausschließen (Story 12.5). Windows kopiert
+zunächst in einen eigenen `.drop-*`-Ordner unter `windows` und benennt
+ihn erst bei Robocopy-Code 0–7 im selben Verzeichnis um. Bei Abbruch
+bleiben Reste verborgen. Die Quelle behalten und den betroffenen Ordner
+erneut ablegen. Ein neuer Versuch verwendet einen frischen Ordner.
+Der Ingest-Timer
 verarbeitet die Ablage automatisch — dafür muss sie als Root in der
 config.yaml stehen (ohne den Key bleibt alles beim MG-Staging-Default):
 
@@ -1336,6 +1798,72 @@ Randempfehlung: Die vorgefundene Filme-Section zeigte auf den GANZEN
 HDD-Root statt auf `Filme/` — jedes Musik-Write triggerte Film-Scans;
 Location in der UI auf den Filme-Ordner einengen.
 
+## Funktionstests und Monitoring
+
+**Ziel** Eine Anforderung vom Eingang bis zur spielbaren Aufnahme verfolgen.
+Vor dem Test Uhrzeit, Quelle, erwartete Titel und Versionen sowie den aktuellen
+Bestand festhalten. Pro Durchlauf Job-ID, Status, gegebenenfalls MG-Auftrag,
+beets-ID, Dateipfad, gemessene Qualität und Plex-ID zusammenführen. Ein
+erfolgreicher Download allein belegt weder Import noch Wiedergabe.
+
+### Alltagstest über sieben Tage
+
+| Wann und Eingabe | Erwartetes Ergebnis | Was ich prüfen kann |
+|---|---|---|
+| Tag 1 · Je ein Spotify- und YouTube-Link an den musik-Bot, danach denselben Titel erneut | Passende Aufnahme, kein zweiter Bestand, keine falsche Live- oder Remix-Version | Bot-Job, MG-Status, Datei in `_incoming`, beets-ID und Audioformat, Plex-Part |
+| Tag 2 · Vollständiges Album, EP, Single und Chart-Compilation über den üblichen Drop oder MG | Richtiger Künstler, Album, Tracknummern, Jahr, Cover, keine Vermischung bei VA | Ingest-Protokoll, Datei-Tags und Zielpfade gegen beets-Kopie, fehlende Pfade nach dem Batch |
+| Tag 2 · 0-day ohne sicheren Katalogtreffer, darunter Opus mit kompaktem Datum | As-is bei sicheren eigenen Tags, sonst nachvollziehbare Rückfrage. Gültiges Datum als Jahr, Monat, Tag. Unverändertes Originaljahr bei abweichender Erstveröffentlichung | Entscheidung, Tags, DB und Pfad nach Import und Wiederholung. Eine Kopie mit ungültigem Datum und eine mit vierstelligem Jahr gegenprüfen |
+| Tag 3 · Im Monitor einen Kandidaten übernehmen, eine andere Einheit als As-is behandeln und eine zurückstellen | Nur ausgewählte Einheiten ändern sich. Zurückgestelltes bleibt sichtbar, keine zweite Aktion nach Neuladen | `review[].last_action`, `spool.open`, Job-Ergebnis und Vorher-nachher-Vergleich der IDs |
+| Tag 4 · Laufenden Upgrade-Batch beobachten, Pause und Fortsetzen im Testbestand prüfen | Nur dieselbe Aufnahme wird besser. Bei schwächerer Lieferung, falschem Mix oder Ausfall bleibt das Original spielbar | `upgrades.batches`, gemessene Bitrate und Format, Zuordnung zur Quelle, alter und neuer Pfad, Playlist nach Repath |
+| Tag 5 · Spotify- und YouTube-Playlist sowie eine MG-Watchlist mit vertauschten Titeln und einer Lücke | Reihenfolge der verfügbaren Titel stimmt. Quelllücken separat zählen. Erneuter Lauf ohne zweite Liste | Quelle → gespeicherte Zuordnung → M3U → Plex-Part je Position, gleiche Plex-ID. Wiederholte Pfade gesondert untersuchen |
+| Täglich nach dem Themenüberblick · Ausgabe zweimal im Testempfänger einlesen | Zweiter Empfang legt nichts an. Eine Tagesmeldung, keine Doppelbestellung. Höchstens ein belegter Hörtipp je Release, keine Überschneidung zwischen den zwei Listen | Lokale Übergabe, Empfangsbelege, `tip_days`, `tip_downloads`, `tip_upgrades`, beide M3Us und Plex. Bei fehlender Ausgabe den nächsten Abruf prüfen |
+| Montag ab 01 Uhr Berliner Zeit · Vorwoche mit Teilalbum und vorhandenem Titel | Nur fehlende Aufnahmen suchen. Keine erneute Suche nach Neustart, keine Meldung bei leerem Ergebnis | Wochenmarkierung, offene Aufnahmen und MG-Aufträge vergleichen. Bei Bedarf Montag auf Kopien simulieren |
+| Tag 6 · Ausfall von Telegram, Quelle oder Plex und Neustart im isolierten Test | Kein doppelter Download, offener Auftrag bleibt erkennbar, erneute Prüfung nach Rückkehr | Job- und Spool-Status, letzte Bestätigung, ausstehender Scan, HTTP-Fehler und neue Bestätigung |
+| Tag 7 · Plexamp auf dem üblichen Gerät, je eine Single, ein Album und beide Tipp-Listen | Start, Sprung in die Mitte, nächster Titel und Cover stimmen. Ein Upgrade bleibt über die Playlist erreichbar | Serverabruf und Part-Pfad kann ich prüfen. Ton, Bedienung und Offline-Cache erfordern einen echten Client-Test |
+
+Für die täglichen Tests möglichst reguläre Aufträge verwenden. Fehlerszenarien,
+Wiederholungen mit Schreibzugriff und künstliche Datumswerte auf Kopien prüfen.
+Vor Massenänderungen am Bestand gilt die Snapshot-Regel. Bei der ersten
+fehlenden beets-Datei weitere Batches stoppen. Keine Löschungen aus einem Alarm ableiten.
+
+### Wie ich einen Lauf überwache
+
+1. **Vorher und währenddessen** `GET http://<pi>:8283/api/status` im LAN
+   vor dem Auftrag, bei laufender Arbeit alle 60 Sekunden und zum Abschluss lesen.
+   Nur die betroffenen IDs verfolgen. `jobs.running`, `jobs.queued`,
+   `ingest.current`, `ingest.busy`, `backlog.by_root`, `spool.open`
+   und `cookie.logged_in` vergleichen. Der Job-Speicher hält nur die letzten
+   100 Aufträge. Ein offener Review-Fall ist kein Systemfehler.
+2. **Nach dem Import** Auf einer konsistenten SQLite-Kopie Pfade und Tags
+   prüfen. Bei Upgrades und Qualitätswarnungen die konkrete Audiodatei messen.
+   Tagesminimum aus MG und Upgrade-Schwelle getrennt bewerten. Nach einem
+   verschobenen Scan erst die nächste abgeschlossene Plex-Aktualisierung abwarten.
+3. **Nach dem Scan und einmal täglich** Im Projektordner auf dem Pi alle
+   exportierten Listen prüfen. Der folgende Aufruf liest nur. Exit 1 bedeutet
+   eine fehlende oder unbestätigte Liste. Er löst keinen Upload aus.
+
+   ```bash
+   cd ~/musik || exit 1
+   rc=0
+   for m3u in /mnt/music/_playlists/*.m3u; do
+       printf '%s\n' "$m3u"
+       .venv/bin/python musik.py plex --check-playlist "$m3u" || rc=1
+   done
+   exit "$rc"
+   ```
+
+4. **Bei Abweichungen** Sofort melden bei fehlender Datei, falscher Aufnahme
+   oder doppelter Bestellung. Wenn ein laufender Job 15 Minuten ohne erkennbaren
+   Fortschritt bleibt, zuerst Dienst, Quelle, Sperre und Wiedergabe prüfen.
+   Das ist eine Prüfschwelle, kein automatischer Abbruch. Bei einer Playlist
+   mit positiver Titelzahl und leerer Antwort erneut lesen. Vor einem gezielten
+   Upload M3U, beets-Pfade, Plex-Index und bisherige ID abgleichen. Nachher
+   zweimal Anzahl, Reihenfolge und ID prüfen.
+5. **Tagesabschluss** Erfolgreiche, offene und fehlgeschlagene Anforderungen
+   getrennt zählen. Je Abweichung die betroffene ID, die letzte erfolgreiche
+   Stufe und den nächsten Prüfschritt nennen. Die hier beschriebenen Intervalle
+   sind ein Testvorschlag. Sie richten keinen zusätzlichen Dienst ein.
+
 ## Anmerkungen & Grenzen
 
 - **Performance (Pi 5):** Fingerabdruck + Tagging ~25 s/Album zzgl. Download —
@@ -1348,9 +1876,18 @@ Location in der UI auf den Filme-Ordner einengen.
   interaktive „Enter the code:"-OAuth-Prompt hatte im kopflosen Ingest
   einmal 6 h blockiert (Vorkommnis 2026-12-10). `tokenfile:` bleibt
   ungenutzt, solange `user_token` gesetzt ist.
-- **Lokal schützen:** `config.yaml`, `discogs_token.json`,
-  `telegram_token.json`, `cookies.txt` sind bewusst nicht in git — bei
-  Neuinstallation sichern (oder `musik snapshot`, das deckt DB+Config+Tokens
-  in einem ZIP unter `<library>/_backups/`).
+- **Metadaten sichern.** `musik snapshot` legt unter `<library>/_backups/`
+  ein ZIP mit beets-DB und `config.yaml` an. Falls vorhanden, enthält es
+  auch `state.json`, `discogs_token.json` und `beatport_token.json`.
+  Platz für eine DB-Kopie und das ZIP einplanen. Vor der Veröffentlichung
+  prüft musik das Archiv und die wiederhergestellte DB. `musik snapshot --list`
+  prüft erneut und braucht temporär Platz für eine DB-Kopie. Fehlerhafte
+  Archive bleiben erhalten und zählen bei der Rotation nicht mit.
+  ZIP vertraulich behandeln und zusätzlich extern sichern.
+- **Separat sichern.** Bot-Jobs, Playlist-Status, M3U-Dateien,
+  `telegram_token.json`, Cookies und Audiodateien gehören nicht zum ZIP.
+  Vor Massenänderungen bleibt `sudo musik-fs-snapshot pre-import` Pflicht.
+  Für die Wiederherstellungsprobe in einen leeren Ordner entpacken und
+  `PRAGMA integrity_check` auf der entpackten DB ausführen. Erwartet wird `ok`.
 - Alles Entscheidete steht in `state/state.json`, Reporte in `reports/`,
   Download-Logs in `reports/fetch/`.

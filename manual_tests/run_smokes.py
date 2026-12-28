@@ -6,20 +6,13 @@ Story 6.6: ein Einstiegspunkt für CI und für den Pi-Nachlauf — jede
 Smoke-Datei läuft isoliert (eigener Interpreter, utf-8 erzwingen),
 Output erscheint nur bei Fehlern komplett. Exit 1, wenn ein Smoke fails.
 
-Die Suite ist bewusst netzfrei und beets-arm: die Smokes mocken
-Kollaboratoren; ein Rechner ohne Bibliothek/Netz kann sie alle laufen
-lassen (die CI führt sie nach jedem install.sh aus).
-
-Ein lokaler Lauf sieht dabei aus wie CI (15.12.2026): der Runner gibt
-jedem Smoke ein temporäres HOME und blendet die config.yaml des
-Rechners aus (MUSIK_CONFIG_FILE). Früher las ein Smoke nebenbei die
-echte Konfiguration — dann bestand er lokal und scheiterte in CI, und
-im schlimmsten Fall schrieb er in eine echte Bibliothek (ein Smoke legte
-so eine .plexignore im realen Bibliotheks-Root an). Eine config.yaml,
-die ein Smoke braucht, leiht er sich (siehe _smoke_support.py).
+Story 6.13: Each test gets a disposable project and home. Only source
+files and the requested test are copied. Python networking is limited
+to loopback. A smoke needing config.yaml uses _smoke_support.py.
 """
 
 import os
+from pathlib import Path
 import shutil
 import subprocess
 import sys
@@ -38,12 +31,71 @@ def _find_bash() -> str:
         return found
     if os.name == "nt":
         for cand in (
+            os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "PortableGit", "bin", "bash.exe"),
             r"C:\Program Files\Git\bin\bash.exe",
             r"C:\Program Files (x86)\Git\bin\bash.exe",
         ):
             if os.path.isfile(cand):
                 return cand
     return found or "bash"
+
+
+# Include local edits and new modules, even outside Git (e.g. a Pi archive).
+# Never copy an entire project directory, venv, state or credential file.
+SOURCES = (
+    "musik.py", "musik/*.py", "musik/monitor.html", "install.sh",
+    "install.d/*.sh", "install.d/lib/*.sh", "install.d/lib/*.py",
+    "install.d/lib/musik-ingest-timer", "install.d/lib/musik-fs-snapshot",
+    "musicgrabber/.env.example", "musicgrabber/docker-compose.yml",
+    "drop-here.bat", "import-here.bat", "manual_tests/_smoke_*.py",
+    "manual_tests/run_smokes.py", "manual_tests/backfill_retry.sh",
+    "manual_tests/monitor_jobs.cjs",
+)
+
+
+def _sources(root):
+    for pattern in SOURCES:
+        for path in root.glob(pattern):
+            if path.is_file() and path.resolve() == path:
+                yield path.relative_to(root)
+
+
+def _run_one(root, sources, name, private, tools):
+    project = private / "src"
+    home = private / "home"
+    home.mkdir()
+    for relative in (*sources, Path("manual_tests") / name):
+        source = root / relative
+        if source.resolve() != source:
+            raise ValueError(f"linked smoke input: {relative}")
+        dest = project / relative
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, dest)
+
+    # Don't inherit PYTHONPATH, service credentials, proxies or shell startup
+    # scripts. Keep the venv interpreter, not the checkout's package imports.
+    guard = private / "guard"
+    guard.mkdir()
+    shutil.copyfile(project / "manual_tests/_smoke_network.py", guard / "sitecustomize.py")
+    env = {key: os.environ[key] for key in (
+        "PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC", "SYSTEMDRIVE",
+        "LANG", "LC_ALL", "USER", "USERNAME", "PROCESSOR_ARCHITECTURE",
+    ) if key in os.environ}
+    env.update(HOME=str(home), USERPROFILE=str(home), APPDATA=str(home),
+               LOCALAPPDATA=str(home), TMP=str(home), TEMP=str(home), TMPDIR=home.as_posix(),
+               PYTHONIOENCODING="utf-8", PYTHONUTF8="1", PYTHONNOUSERSITE="1",
+               PYTHONDONTWRITEBYTECODE="1", PYTHONPATH=str(guard),
+               BEETSDIR=str(project), MUSIK_CONFIG_FILE=str(project / "config.yaml"),
+               TEST_PY=Path(sys.executable).as_posix(), NO_PROXY="*")
+    bash = _find_bash()
+    if os.name == "nt" and os.path.isabs(bash):
+        env["PATH"] = os.path.dirname(bash) + os.pathsep + env["PATH"]
+    if tools.is_dir():
+        env["PATH"] = str(tools) + os.pathsep + env["PATH"]
+    interpreter = bash if name.endswith(".sh") else sys.executable
+    return subprocess.run([interpreter, str(project / "manual_tests" / name)],
+                          cwd=project, env=env, stdin=subprocess.DEVNULL,
+                          capture_output=True, text=True, encoding="utf-8", errors="replace")
 
 
 def main(argv: list[str]) -> int:
@@ -57,42 +109,32 @@ def main(argv: list[str]) -> int:
         print("no smoke files matched:", filters or "(all)")
         return 2
 
-    env = dict(os.environ)
-    env["PYTHONIOENCODING"] = "utf-8"
-    env["PYTHONUTF8"] = "1"
-    # CI conditions: no config.yaml of this machine, a temporary HOME —
-    # every default (library, trash, state) lands in the temp dir
-    home = tempfile.mkdtemp(prefix="musik-smokes-")
-    env.update(HOME=home, USERPROFILE=home,
-               MUSIK_CONFIG_FILE=os.path.join(home, "config.yaml"))
-
+    root = Path(ROOT).resolve()
+    sources = list(_sources(root))
     failed: list[str] = []
     timings: list[tuple[str, float]] = []
-    try:
-        for name in smokes:
-            start = time.monotonic()
-            if name.endswith(".sh"):
-                cmd = [_find_bash(), os.path.join(HERE, name)]
-            else:
-                cmd = [sys.executable, os.path.join(HERE, name)]
-            proc = subprocess.run(
-                cmd,
-                cwd=ROOT, env=env, capture_output=True, text=True,
-                encoding="utf-8", errors="replace",
-            )
-            dur = time.monotonic() - start
-            timings.append((name, dur))
-            if proc.returncode != 0:
-                failed.append(name)
-                print(f"FAIL  {name}  ({dur:.1f}s)")
-                out = (proc.stdout or "") + (proc.stderr or "")
-                tail = out.strip().splitlines()[-30:]
-                for line in tail:
-                    print("      " + line)
-            else:
-                print(f"pass  {name}  ({dur:.1f}s)")
-    finally:
-        shutil.rmtree(home, ignore_errors=True)
+    tools = root / "bin"
+    suite = tempfile.gettempdir()
+    for name in smokes:
+        start = time.monotonic()
+        # smoke_quality deliberately creates paths beyond MAX_PATH.
+        # Use extended paths for cleanup only, keeping Git Bash compatible.
+        parent = suite
+        if os.name == "nt" and not suite.startswith("\\\\"):
+            parent = "\\\\?\\" + suite
+        with tempfile.TemporaryDirectory(prefix="musik-", dir=parent) as private:
+            proc = _run_one(root, sources, name, Path(suite) / Path(private).name, tools)
+        dur = time.monotonic() - start
+        timings.append((name, dur))
+        if proc.returncode != 0:
+            failed.append(name)
+            print(f"FAIL  {name}  ({dur:.1f}s)")
+            out = (proc.stdout or "") + (proc.stderr or "")
+            tail = out.strip().splitlines()[-30:]
+            for line in tail:
+                print("      " + line)
+        else:
+            print(f"pass  {name}  ({dur:.1f}s)")
 
     print("-" * 60)
     print(f"{len(smokes) - len(failed)}/{len(smokes)} smoke file(s) passed"

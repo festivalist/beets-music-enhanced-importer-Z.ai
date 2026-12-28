@@ -104,6 +104,9 @@ def cmd_review(only: str | None = None) -> int:
 
     done = aborted = 0
     for idx, unit in enumerate(selected, 1):
+        unit = state_mod.get_unit(st, unit["path"])
+        if not unit:
+            continue
         if unit.get("status") != "review":
             continue  # may have been decided as a side effect
         remaining = len(selected) - idx + 1
@@ -149,12 +152,12 @@ def cmd_review(only: str | None = None) -> int:
                 asis.cmd_asis(only=unit["path"])
                 # cmd_asis loads state from disk (fresh dicts); sync the
                 # decision back into our in-memory copy.
-                st2 = state_mod.load()
-                fresh = state_mod.get_unit(st2, unit["path"])
-                if fresh and fresh.get("status") == "asis":
-                    unit.update(fresh)
-                    state_mod.put_unit(st, unit)
-                    state_mod.save(st)
+                st = state_mod.load()
+                unit = state_mod.get_unit(st, unit["path"])
+                if not unit:
+                    print("  unit no longer present in state")
+                    break
+                if unit.get("status") == "asis":
                     done += 1
                     break
                 print("  as-is import did not complete — pick again or S to leave it")

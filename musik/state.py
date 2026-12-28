@@ -4,12 +4,17 @@ state.json is the crash-safe source of truth for resumable runs. It is
 written atomically after every unit.
 """
 
+from contextvars import ContextVar
 import json
 import os
 import tempfile
 import time
 
 from . import paths
+
+# Written with the status itself so a restarted spool can identify its
+# own committed changes even if the worker died before updating the job.
+spool_attempt = ContextVar("spool_attempt", default=None)
 
 STATUSES = (
     "pending",       # scanned, not yet attempted
@@ -46,22 +51,52 @@ def state_file() -> str:
     return os.path.join(paths.state_dir(), "state.json")
 
 
+class StateConflict(RuntimeError):
+    """Another writer owns the state or has superseded this snapshot."""
+
+
+class _Snapshot(dict):
+    # Keep the revision out of JSON. Every successful save replaces the file.
+    revision = None
+
+
+def _revision(info):
+    return info.st_dev, info.st_ino, info.st_mtime_ns, info.st_size
+
+
 def load() -> dict:
-    f = state_file()
-    if os.path.isfile(f):
-        with open(f, encoding="utf-8") as fh:
-            return json.load(fh)
-    return {"meta": {"created": time.time()}, "units": {}}
+    try:
+        with open(state_file(), encoding="utf-8") as fh:
+            snapshot = _Snapshot(json.load(fh))
+            snapshot.revision = _revision(os.fstat(fh.fileno()))
+            return snapshot
+    except FileNotFoundError:
+        return _Snapshot(meta={"created": time.time()}, units={})
 
 
 def save(state: dict) -> None:
-    d = paths.state_dir()
-    os.makedirs(d, exist_ok=True)
+    with paths.ingest_lock() as locked:
+        if not locked:
+            raise StateConflict("ingest.lock busy")
+        filename = state_file()
+        try:
+            current = _revision(os.stat(filename))
+        except FileNotFoundError:
+            current = None
+        if current != getattr(state, "revision", None):
+            raise StateConflict("state.json changed or unversioned, reload before saving")
+        _write(state, filename)
+        if isinstance(state, _Snapshot):
+            state.revision = _revision(os.stat(filename))
+
+
+def _write(state, filename):
+    d = os.path.dirname(filename)
     fd, tmp = tempfile.mkstemp(dir=d, suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump(state, fh, indent=1, ensure_ascii=False)
-        os.replace(tmp, state_file())
+        os.replace(tmp, filename)
     except BaseException:
         if os.path.exists(tmp):
             os.remove(tmp)
@@ -87,6 +122,10 @@ def set_status(unit: dict, status: str, reason: str = "") -> None:
             "source of truth (Story 6.3)"
         )
     unit["status"] = status
+    if attempt := spool_attempt.get():
+        unit["spool_attempt"] = attempt
+    else:
+        unit.pop("spool_attempt", None)
     unit["reason"] = reason
     unit["updated"] = time.time()
 

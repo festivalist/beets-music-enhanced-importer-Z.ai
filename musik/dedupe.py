@@ -1,30 +1,88 @@
 """Library-level duplicate cleanup (`musik dedupe`).
 
-Groups albums/items already in the beets DB by identity keys and keeps
-the best-quality copy of each group; losers are moved to _trash.
+Reports album coverage. Fingerprint cleanup protects album members.
 """
 
 import os
 from collections import defaultdict
+from pathlib import Path
 
 from . import quality
 from . import trash as trash_mod
+from . import trash_journal as journal
 
 
-def _album_score(album) -> tuple:
-    paths = [os.fsdecode(i.path) for i in album.items()]
-    return quality.score_files(paths)
+def covers_album(winner, held):
+    """Prove one distinct readable file per slot of the same pressing."""
+    from .gapfill import tokens
+    from .scan import readable_file
+
+    seen = set()
+
+    def positions(rows):
+        result = {}
+        for item in rows:
+            slot = (item.disc or 1, item.track)
+            path = os.fsdecode(item.path)
+            if (not item.mb_albumid or not item.mb_trackid or item.track <= 0
+                    or item.disc < 0
+                    or slot in result or not readable_file(path)):
+                return None
+            stat = os.stat(path)
+            identity = stat.st_dev, stat.st_ino
+            if identity in seen or stat.st_nlink != 1:
+                return None
+            seen.add(identity)
+            result[slot] = item
+        if result:
+            discs = {d for d, _ in result}
+            if sorted(discs) != list(range(1, len(discs) + 1)):
+                return None
+            for disc in discs:
+                numbers = sorted(n for d, n in result if d == disc)
+                if numbers != list(range(1, len(numbers) + 1)):
+                    return None
+                if any((row.tracktotal and row.tracktotal != len(numbers))
+                       or (row.disctotal and row.disctotal != len(discs))
+                       for (d, _), row in result.items() if d == disc):
+                    return None
+        return result
+
+    try:
+        new, old = positions(winner), positions(held)
+    except OSError:
+        return False
+    if not new or not old or new.keys() != old.keys():
+        return False
+    if len({i.mb_albumid for i in [*new.values(), *old.values()]}) != 1:
+        return False
+    for slot, item in old.items():
+        other = new[slot]
+        if (item.mb_trackid != other.mb_trackid or item.albumtype != other.albumtype
+                or item.mb_releasetrackid != other.mb_releasetrackid
+                or not item.length or not other.length or abs(item.length - other.length) > 5
+                or any(not tokens(item[k]) or tokens(item[k]) != tokens(other[k])
+                       for k in ("artist", "title", "album"))
+                or quality.better([os.fsdecode(item.path)], [os.fsdecode(other.path)]) is not False):
+            return False
+    return True
 
 
 def cmd_dedupe(dry_run: bool = False,
                fingerprint: bool = False, apply: bool = False) -> int:
-    from .engine import open_library
+    if dry_run and apply:
+        raise ValueError("--dry-run and --apply are mutually exclusive")
+    from contextlib import nullcontext
+    from .engine import library_snapshot, open_library
 
-    lib = open_library()
+    library = library_snapshot() if dry_run else nullcontext(open_library())
+    with library as lib:
+        if fingerprint:
+            return _dedupe_fingerprint(lib, apply=apply)
+        return _report_albums(lib)
 
-    if fingerprint:
-        return _dedupe_fingerprint(lib, apply=apply)
 
+def _report_albums(lib):
     groups: dict[tuple, list] = defaultdict(list)
     for album in lib.albums():
         key = (
@@ -34,39 +92,43 @@ def cmd_dedupe(dry_run: bool = False,
         )
         groups[key].append(album)
 
-    trashed = 0
+    # A track switch does not establish how to merge two album IDs.
     for key, albums in sorted(groups.items()):
         if len(albums) < 2:
             continue
-        albums.sort(key=_album_score, reverse=True)
-        winner, losers = albums[0], albums[1:]
-        print(
-            f"duplicate group: {winner.albumartist} - {winner.album}: "
-            f"keeping {quality.describe(_album_score(winner))}"
-        )
-        for loser in losers:
-            paths = [os.fsdecode(i.path) for i in loser.items()]
-            print(
-                f"  loser ({quality.describe(_album_score(loser))}): {paths[:1]}..."
-                f" ({len(paths)} files)"
-            )
-            if dry_run:
-                continue
-            detail = f"lost dedupe against {os.fsdecode(winner.items()[0].path) if list(winner.items()) else '?'}"
-            trashed_files = trash_mod.trash_files(
-                [p for p in paths if os.path.isfile(p)], "duplicate", detail
-            )
-            for item in loser.items():
-                item.remove(with_album=False)
-            loser.remove(with_items=False)
-            trash_mod.prune_empty_dirs(trashed_files, os.fsdecode(lib.directory))
-            trashed += len(trashed_files)
-
-    print(
-        f"dedupe {'(dry run) ' if dry_run else ''}done: {trashed} file(s) "
-        f"{'would go' if dry_run else 'moved'} to _trash"
-    )
+        tracks = [list(album.items()) for album in albums]
+        covered = any(all(i == j or covers_album(new, old)
+                          for j, old in enumerate(tracks))
+                      for i, new in enumerate(tracks))
+        why = "album replacement deferred" if covered else "coverage not proven"
+        print(f"duplicate group {key}: retained ({why})")
     return 0
+
+
+def _finish_fingerprint(lib, op, owners):
+    from . import playlists
+    from .gapfill import LibraryFiles
+
+    if op["kind"] != "fingerprint":
+        raise ValueError(f"Zuerst Upgrade-Batch {op.get('batch')} fortsetzen")
+    winner = lib.get_item(op["item_id"])
+    loser = lib.get_item(op["loser_id"])
+    new, old = Path(op["new"]), Path(op["old"])
+    if (not winner or new == old or old.resolve() != old or new.resolve() != new
+            or owners[new] != [winner.id] or owners[old] != ([loser.id] if loser else [])
+            or not LibraryFiles(lib).identity(winner)
+            or Path(os.fsdecode(winner.path)) != new
+            or journal.digest(new) != op["new_hash"]
+            or (loser and (loser.album_id or Path(os.fsdecode(loser.path)) != old))
+            or (not loser and journal.regular(old))):
+        raise ValueError("Fingerprint-Wechsel nicht mehr eindeutig")
+    playlists.redirect_item(winner.id, str(old), str(new), previous_id=op["loser_id"])
+    trash_mod.archive_switch(op, old, op["old_hash"])
+    if loser:
+        loser.remove(with_album=False)
+        if lib.get_item(loser.id) is not None:
+            raise OSError("Fingerprint-Dublette weiterhin in beets")
+    journal.end_switch(op)
 
 
 def _dedupe_fingerprint(lib, apply: bool = False) -> int:
@@ -85,6 +147,15 @@ def _dedupe_fingerprint(lib, apply: bool = False) -> int:
     reported as suspicious and never auto-trashed.
     """
     import hashlib
+    from .gapfill import LibraryFiles
+
+    owners = defaultdict(list)
+    if apply:
+        files = LibraryFiles(lib)
+        for item in lib.items():
+            owners[Path(os.fsdecode(item.path)).resolve()].append(item.id)
+        if op := journal.pending(journal.switch_path()):
+            _finish_fingerprint(lib, op, owners)
 
     groups: dict[str, list] = defaultdict(list)
     no_fp = 0
@@ -136,29 +207,39 @@ def _dedupe_fingerprint(lib, apply: bool = False) -> int:
                     bool(i.albumartist),
                     bool(i.album))
 
-        members.sort(key=lambda i: (quality.score(os.fsdecode(i.path)),
-                                    meta_rank(i)), reverse=True)
+        scores = quality.verified_scores([os.fsdecode(i.path) for i in members], decode=False)
+        if not scores:
+            print(f"fingerprint group {key[:16]}…: unreadable or aliased, retained")
+            continue
+        ranks = {i.id: score for i, score in zip(members, scores)}
+        members.sort(key=lambda i: (ranks[i.id], meta_rank(i)), reverse=True)
         winner, losers = members[0], members[1:]
         print(f"fingerprint group {key[:16]}…: "
               f"keep {winner.artist} - {winner.title} "
-              f"({quality.describe(quality.score(os.fsdecode(winner.path)))})")
+              f"({quality.describe(ranks[winner.id])})")
         for i in members:
-            mark = "  keep " if i is winner else "  LOSE "
+            mark = "  keep " if i is winner or i.album_id else "  LOSE "
             print(f"{mark} [{i.albumartist} / {i.album}] "
                   f"{i.artist} - {i.title} "
-                  f"({quality.describe(quality.score(os.fsdecode(i.path)))}) "
+                  f"({quality.describe(ranks[i.id])}) "
                   f"{os.fsdecode(i.path)}")
         if not apply:
             continue
         for loser in losers:
-            path = os.fsdecode(loser.path)
-            if os.path.isfile(path):
-                detail = (f"lost fingerprint dedupe against "
-                          f"{os.fsdecode(winner.path)}")
-                trashed_files = trash_mod.trash_files([path], "duplicate", detail)
-                trash_mod.prune_empty_dirs(trashed_files, os.fsdecode(lib.directory))
-                trashed += len(trashed_files)
-            loser.remove(with_album=False)
+            if loser.album_id:
+                print(f"  retained album member #{loser.id}")
+                continue
+            old, new = os.fsdecode(loser.path), os.fsdecode(winner.path)
+            if (not files.identity(loser) or not files.identity(winner)
+                    or owners[Path(old)] != [loser.id] or owners[Path(new)] != [winner.id]
+                    or quality.better([old], [new]) is not False):
+                print(f"  retained unverified pair #{loser.id}/#{winner.id}")
+                continue
+            op = journal.begin_switch(
+                "fingerprint", item_id=winner.id, loser_id=loser.id,
+                old=old, new=new, old_hash=journal.digest(old), new_hash=journal.digest(new))
+            _finish_fingerprint(lib, op, owners)
+            trashed += 1
 
     print(
         f"fingerprint dedupe: {reported} cross-album group(s), "

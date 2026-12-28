@@ -212,11 +212,24 @@ as_user() { # USER cmd… → als bestimmter Nutzer ausführen (Schreibproben)
     elif command -v sudo >/dev/null 2>&1; then
         sudo -u "$u" "$@"
     elif [[ $EUID -eq 0 ]]; then
-        su -s /bin/bash "$u" -c "$*"
+        local command
+        printf -v command '%q ' "$@"
+        su -s /bin/bash "$u" -c "$command"
     else
         err "kann Befehl nicht als Nutzer '$u' ausführen (kein sudo, nicht root)." >&2
         return 1
     fi
+}
+
+write_probe() { # Pfad → nur eine selbst angelegte Datei als RUN_USER entfernen
+    if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
+        printf '    [dry-run] Schreibprobe als %s in %s\n' "$RUN_USER" "$1"
+        return 0
+    fi
+    as_user "$RUN_USER" bash -c '
+        probe=$(mktemp -- "$1/.musik-installer-probe.XXXXXXXX") || exit 1
+        rm -- "$probe"
+    ' bash "$1"
 }
 
 have() { command -v "$1" >/dev/null 2>&1; }   # have ffmpeg → 0=ja

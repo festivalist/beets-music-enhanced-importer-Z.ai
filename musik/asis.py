@@ -16,6 +16,7 @@ from collections import Counter
 
 import mutagen
 
+from .outcomes import Result, check_rc
 from .scan import (
     artist_present,
     from_fetch,
@@ -267,11 +268,11 @@ def repair_from_folder(unit: dict, dry_run: bool = False) -> tuple[bool, str]:
     return True, f"Tags repariert aus Ordner-Identität: {label}"
 
 
-def import_units(paths: list[str], progress=None) -> tuple[list[str], bool]:
+def import_units(paths: list[str], progress=None) -> Result:
     """Mehrere Units as-is importieren — gemeinsamer Kern der Telegram-
     /asis-Aktion und der Monitor-Aktion (Story 9.6). Pro Unit cmd_asis +
     Statusverifikation, danach Plex-Refresh und Playlist-Rebuild.
-    Liefert (meldungszeilen, fehlgeschlagen?); Aufrufer koordiniert den
+    Liefert die Bilanz pro Auftrag, Aufrufer koordiniert den
     ingest.lock."""
     from . import plex as plex_mod
     from . import playlists as playlists_mod
@@ -281,26 +282,38 @@ def import_units(paths: list[str], progress=None) -> tuple[list[str], bool]:
         if progress:
             progress(m)
 
-    lines: list[str] = []
+    result = Result()
+    lines = result.messages
     for p in paths:
         label = os.path.basename(p) or p
         say(f"📦 as-is-Import läuft:\n{label}")
         try:
-            cmd_asis(only=p, include_pending=True)
+            before = (state_mod.get_unit(state_mod.load(), p) or {}).get("status")
+            check_rc("As-is", cmd_asis(only=p, include_pending=True))
         except Exception as e:
             import traceback
             traceback.print_exc()
+            result.failed += 1
             lines.append(f"❌ {label}: {type(e).__name__}: {str(e)[:200]}")
             continue
         fresh_st = state_mod.load()
         fresh = state_mod.get_unit(fresh_st, p)
         status = (fresh or {}).get("status")
-        if status == "asis":
+        if status == "asis" and before != "asis":
+            result.applied += 1
             if fresh is not None:
                 state_mod.record_action(fresh, "asis", "importiert")
                 state_mod.save(fresh_st)
             lines.append(f"✅ {os.path.basename(p) or p} — importiert")
+        elif status in ("duplicate", "asis", "auto", "ignored", "review-apply"):
+            result.unchanged += 1
+            lines.append(f"{label} — kein Zugang [{status}]")
         else:
+            if status == "error":
+                result.failed += 1
+            else:
+                result.deferred += 1
+                result.retry.append(p)
             why = ((fresh or {}).get("reason") or "")[:120]
             # Story 5.12: die abgelehnte Entscheidung bleibt mit Grund
             # an der Unit hängen — sonst klickt der Nutzer im Kreis.
@@ -309,6 +322,8 @@ def import_units(paths: list[str], progress=None) -> tuple[list[str], bool]:
                 state_mod.save(fresh_st)
             lines.append(f"⚠️ {os.path.basename(p) or p} — Status jetzt "
                          f"„{status}“ {('('+why+')') if why else ''}")
+    if not result.applied:
+        return result
     ok, note = plex_mod.refresh_library()
     if ok:
         lines.append(f"🎧 {note}")
@@ -317,7 +332,7 @@ def import_units(paths: list[str], progress=None) -> tuple[list[str], bool]:
     # tracks that just arrived fill their playlist entries -> re-upload
     for msg in playlists_mod.upload(playlists_mod.rebuild(paths)):
         lines.append(msg)
-    return lines, any(l.startswith("❌") for l in lines)
+    return result
 
 
 def _folder_repair_enabled() -> bool:
@@ -327,12 +342,12 @@ def _folder_repair_enabled() -> bool:
 
 
 def cmd_asis(only: str | None = None, dry_run: bool = False,
-             include_pending: bool = False) -> int:
+             include_pending: bool = False, *, automatic: bool = False) -> int:
     from . import state as state_mod
     from . import trash as trash_mod
-    from .engine import (fill_empty_original_years, open_library,
-                         restrict_sources, setup_beets)
+    from .engine import open_library, restrict_sources, setup_beets
     from .session import MusikSession, va_gate_unit
+    from .scan import verify_exclusions
 
     # as-is imports perform no lookups — never load metadata source
     # plugins (a broken beatport4 token must not be able to kill an
@@ -341,12 +356,13 @@ def cmd_asis(only: str | None = None, dry_run: bool = False,
     setup_beets()
     st = state_mod.load()
     want = state_mod.norm_key(only) if only else None
-    statuses = ("review", "unmatched", "network")
+    statuses = ("review", "unmatched")
+    if not automatic:
+        statuses += ("network",)
     if include_pending:
         statuses += ("pending",)
 
     from beets import config as beets_config
-    from beets.importer.session import ImportSession
 
     lib = open_library()
 
@@ -355,10 +371,17 @@ def cmd_asis(only: str | None = None, dry_run: bool = False,
     for u in state_mod.units(st).values():
         if u.get("status") not in statuses:
             continue
+        if u.get("source") == "upgrade":
+            # Legacy 3.5 units may only resume via the ID-bound batch.
+            continue
         if want:
             upath = state_mod.norm_key(u["path"])
             if not state_mod.path_under(upath, want):
                 continue
+        if not verify_exclusions(u):
+            if not dry_run:
+                state_mod.save(st)
+            continue
         # stale entries (files already imported by a earlier partial run
         # of this unit) must not block the remaining files
         present = [f for f in (u.get("files") or []) if os.path.isfile(openable(f))]
@@ -413,13 +436,6 @@ def cmd_asis(only: str | None = None, dry_run: bool = False,
     if not selected:
         return 0
 
-    # As-is items have no MB original_year; the album templates use it.
-    # Swap in $year for this session, restore afterwards.
-    paths_view = beets_config["paths"]
-    saved_paths = {k: paths_view[k].as_str() for k in ("default", "comp", "singleton")}
-    for k in saved_paths:
-        paths_view[k] = saved_paths[k].replace("$original_year", "$year")
-
     class AsisSession(MusikSession):
         """Non-autotag session: beets' import_asis stage files everything
         with its current tags; our duplicate handling still applies."""
@@ -428,6 +444,7 @@ def cmd_asis(only: str | None = None, dry_run: bool = False,
             super().set_config(config)
             self.config["autotag"] = False
 
+    saved_autotag = beets_config["import"]["autotag"].get(bool)
     done = 0
     try:
         for i, unit in enumerate(selected, 1):
@@ -438,7 +455,12 @@ def cmd_asis(only: str | None = None, dry_run: bool = False,
             singletons = bool(unit.get("singleton") or unit.get("split_into_singletons"))
             session = AsisSession(lib, None, [unit["import_path"]], singletons)
             try:
+                # Indexed lookup under the writer lock, scoped to this session.
+                with lib.transaction() as tx:
+                    last_id = tx.query("SELECT COALESCE(MAX(id), 0) FROM items")[0][0]
                 session.run()
+                with lib.transaction() as tx:
+                    added = tx.query("SELECT id FROM items WHERE id > ? LIMIT 1", (last_id,))
             except KeyboardInterrupt:
                 state_mod.save(st)
                 print("\ninterrupted — state saved")
@@ -451,38 +473,47 @@ def cmd_asis(only: str | None = None, dry_run: bool = False,
                 state_mod.save(st)
                 print(f"[{i}/{len(selected)}] ERROR   {label}: {exc}")
                 continue
-            finally:
-                # set_config flipped the shared import view; restore it so
-                # later regular imports keep autotagging.
-                beets_config["import"]["autotag"] = True
 
             if session.duplicate_losers:
-                trash_mod.trash_files(
-                    [f for f in session.duplicate_losers if os.path.isfile(f)],
-                    "duplicate", f"lost duplicate comparison (asis {unit['path']})",
-                )
-                trash_mod.prune_empty_dirs(session.duplicate_losers, unit["import_path"])
+                session.archive_duplicates(unit, f"lost duplicate comparison (asis {unit['path']})")
+
+            if session.deferred_duplicate:
+                state_mod.set_status(unit, "review", session.deferred_duplicate)
+                state_mod.save(st)
+                print(f"[{i}/{len(selected)}] review   {label}: {session.deferred_duplicate}")
+                continue
 
             from . import engine as _engine
 
             _engine.trash_unreadable(unit, "asis")
+            if unit.get("read_errors"):
+                state_mod.save(st)
+                print(f"[{i}/{len(selected)}] ERROR   {label}: {unit['reason']}")
+                continue
+
+            if not added:
+                duplicate = bool(session.duplicate_losers)
+                status = "duplicate" if duplicate else "error"
+                reason = "Nur Dubletten" if duplicate else "Kein beets-Zugang nach As-is"
+                state_mod.set_status(unit, status, reason)
+                state_mod.record_action(unit, "asis", "unverändert" if duplicate else "fehlgeschlagen", reason)
+                state_mod.save(st)
+                print(f"[{i}/{len(selected)}] {status}   {label}: {reason}")
+                continue
 
             unit["decision_kind"] = _engine.release_kind(unit)
             unit["decision_type"] = "own-tags"
             rnote = repaired.get(unit["path"])
             state_mod.set_status(
                 unit, "asis",
-                "imported as-is (user-invoked, tags complete)"
+                ("imported as-is (automatic, tags complete)" if automatic else
+                 "imported as-is (user-invoked, tags complete)")
                 + (f"; {rnote}" if rnote else ""))
             state_mod.save(st)
             done += 1
             print(f"[{i}/{len(selected)}] asis     {label}")
     finally:
-        for k, v in saved_paths.items():
-            paths_view[k] = v
+        beets_config["import"]["autotag"] = saved_autotag
 
-    fixed = fill_empty_original_years(lib)
-    if fixed:
-        print(f"filled empty original_year on {fixed} album(s)/item(s)")
     print(f"asis: {done} unit(s) imported with their own tags")
     return 0

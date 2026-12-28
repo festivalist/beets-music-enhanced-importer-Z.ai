@@ -36,6 +36,11 @@ workflow*. So musik:
   recommended (get one: https://www.discogs.com/settings/developers → *Generate
   new token*, scope `database`)
 
+Windows accepts local drive paths and UNC shares such as
+`\\server\Music`. For paths longer than 240 UTF-16 code units, musik
+uses the extended Windows path format provided by beets. Enter the
+ordinary path in your configuration.
+
 ## Install (one click)
 
 1. Download/clone this repo and extract it anywhere (e.g. `C:\Tools\musik`).
@@ -67,7 +72,10 @@ one-shot installer (EPIC 8, 2026-10-12) — OS detection, data disks
 (btrfs/ext4 with typed-confirmation guards, `--add-disk` for disks added
 later), optional OpenMediaVault (Debian only; Ubuntu gets the equivalent
 fstab + Samba path), Docker + Compose, native Plex, the musik tool and
-MusicGrabber, with resume state and `--dry-run`. It survives interruptions:
+MusicGrabber, with resume state and `--dry-run`. A dry run uses a temporary
+copy of the saved answers and log output stays temporary. Add `--fresh` to
+start the preview with no saved answers. Neither mode probes write access
+on the music volume. A real installation survives interruptions:
 every module is idempotent, a re-run continues where it stopped, and the
 final module prints a report card of what works and which manual steps
 (claim, cookies, allowlist) remain. Full walkthrough incl. YouTube-Premium
@@ -89,8 +97,8 @@ musik.bat fetch --import "Rick Astley - Never Gonna Give You Up"    :: free-text
 musik.bat fetch --self-test                                        :: tool check
 ```
 
-Routing: **Spotify** links go through *spotDL*, **YouTube/YT-Music** links
-and free-text searches through *SomeDL* (both pinned in
+**Spotify** links use *spotDL*. YouTube playlists use *yt-dlp* directly.
+Other YouTube links and free-text searches use *SomeDL* (versions in
 `requirements.txt`). Downloads land as `.m4a` in `<library>\_incoming\`,
 one folder per link; albums import as MusicBrainz-matched albums,
 playlists split into `Singles\`, one-track links become singletons.
@@ -103,7 +111,10 @@ spotDL/SomeDL chain: self-hosted [MusicGrabber](https://gitlab.com/zarguell/musi
 (multi-source search incl. lossless, watched playlists, MusicBrainz artist
 follow). It writes **only** into the staging area
 `<library>/_incoming/musicgrabber` — beets/musik stays the only writer of
-the real library. Deployment and configuration live on the Pi:
+the real library. The Linux installer records the resolved staging path
+as `MG_STAGING` in `musicgrabber/.env`. It checks the mounted volume,
+permissions and the container's actual `/music` directory on every resume.
+Deployment and configuration live on the Pi:
 **PI-SETUP.md Phase 9** (`musicgrabber/docker-compose.yml` in this repo).
 `musik ingest` (systemd timer, every 15 min) runs the staged output through
 the normal chain — per staging root: scan → MusicBrainz import → asis →
@@ -112,10 +123,8 @@ when the beets DB changed or a scan is still pending, Story 5.6) →
 playlist upload. The Telegram bot routes **free-text searches** through
 MusicGrabber first (config `musik: musicgrabber:`; multi-source quality
 pick with an artist-token guard against cover/namesake rank-1 results) and
-falls back to the spotDL/SomeDL chain when MG cannot deliver; Spotify/
-YouTube links keep the old chain including Plex playlists. The
-spotDL/SomeDL chain remains the default for links until routing is
-switched (ToDo EPIC 5).
+falls back to the download tools above when MG cannot deliver. Spotify
+and YouTube links continue to support Plex playlists.
 
 **Albums via free text (Story 2.5, 2026-10-09):** after a free-text track
 import the bot offers the containing albums/EPs as buttons — MusicBrainz
@@ -123,15 +132,34 @@ candidates (album/EP release groups only; compilations, live albums,
 soundtracks and singles filtered), up to **5**, canonical first (relevance,
 reissue weight, year ascending — the original album before later one-offs)
 with the **newest** release always included; missing years are backfilled
-through one batched release-group lookup. ✓ marks albums already in the
-library (that tap gap-fills missing tracks). One tap queues the whole release through MG's album
-pipeline (per-track bulk import, preferentially lossless via Monochrome,
-into staging `Albums/<Artist>/<Album>/`) and imports it through `musik
-ingest`; the track-request singleton is removed once the album verifiably
-holds the same song. Unavailable tracks are reported per name (partial
-success), a failed album download never silently downgrades to the lossy
-chain — send a Spotify album link for that instead. Offers expire silently
-when ignored; taps on stale offers (bot restart) get an alert.
+through one batched release-group lookup. ✓ marks release groups listed in
+beets. One tap queues the release through MG's album pipeline (per-track
+downloads, preferentially lossless via Monochrome, into staging
+`Albums/<Artist>/<Album>/`). Offers expire on restart and stale taps get
+an alert.
+
+**Album results (Stories 2.10–2.11, 2026-12-16).** The bot keeps the
+requested single. It checks the exact MusicBrainz release against beets
+under the ingest lock, after ingesting any new downloads. The reference
+comes from the release's track list, with Deezer data when the edition
+and track positions agree. Each disc and position needs the matching
+recording and a readable library file. MG's counters describe downloads
+only. For example, 14 downloads can yield 7/14 in the library.
+
+| Final status in `/status` and the Import Monitor | Meaning |
+|---|---|
+| ✅ `done` | All positions verified, including any previous imports. |
+| ⚠️ `partial` | Some positions verified. The bot lists missing or unconfirmed tracks. |
+| ⚠️ `unverified` | No reliable reference, ambiguous edition or busy lock. The timer can still ingest staged files. |
+| ❌ `error` | No verified tracks for a known edition, or the job or ingest failed. |
+
+Another request for the same edition skips the bulk download. For a
+partially verified album the bot searches once per empty position and
+rechecks beets. It prefers at least 192 kbit/s. A measured 64–191 kbit/s
+copy is eligible only when no suitable higher-quality source delivered
+that recording. This exception leaves MG's global settings and other
+jobs unchanged. Occupied but conflicting or unreadable positions stay
+unconfirmed for separate repair.
 
 ### The Telegram bot (`musik bot`)
 
@@ -159,18 +187,26 @@ when ignored; taps on stale offers (bot restart) get an alert.
    retry | ingest | review | upgrade_scan | upgrade_batch |
    upgrade_decide}` jobs into the same serial queue the
    Telegram bot uses (`review` carries `decisions` in the review.csv
-   vocabulary: accept/accept2/override/unmatched/ignore). The exception
-   is `bot_restart` (Story 13.8, the 13.4-acceptance "Pause" button):
-   it validates that the given batch is `running` and then kills the
-   bot process itself (delayed 5.9-style exit so the HTTP answer still
-   lands) — systemd restarts the unit and `reconcile_stale()` heals the
-   zombie batch on boot; it deliberately does NOT queue a job, because
-   the serial worker would only run it AFTER the running batch. Write-actions
-   are never lost: when the ingest lock is occupied (the timer chain
-   runs quasi-continuously), the action is **spooled**
-   (`state/action-spool.json`) and the **ingest executes it at the
-   start of its next cycle**, writing the real outcome back into the
-   job record. Config
+   vocabulary of `accept`, `accept2`, `accept3`, `override`, `unmatched` and
+   `ignore`). For K1–K3, send the displayed candidate's `id` as `candidate_id`
+   and the displayed unit's `unit_version`. HTTP 409 means the selection
+   needs to be made again. The worker checks both values again before
+   importing. For CSV review, keep the exported `candN_id` and `unit_version`
+   columns unchanged. Use a fresh export for older files. The exception
+   is `bot_restart`, the compatibility name for the Pause button.
+   It signals the active batch directly. The worker confirms the pause
+   after saving progress. The bot and monitor stay online. Write-actions
+   that cannot acquire the ingest lock are deferred in the job's `spool`
+   field in `state/bot-jobs.json`. Only ingest processes these jobs, even
+   after a bot restart. It records the result and releases the job in one
+   write. After an interruption it checks the saved attempt ID. If the
+   outcome is unclear, the job reports an error for manual inspection
+   and the action is not repeated automatically.
+   The status API keeps all active jobs and the 100 most recently
+   completed jobs. “Meine Aufträge” shows all active
+   jobs submitted in this tab and up to eight other entries. A missing ID
+   is marked expired only if this tab saw it finish. Otherwise it is
+   marked unknown. An unreadable job store returns HTTP 503. Config
    override: `musik: bot_http: {enabled, host, port}`. The **Monitor
    tab** in the MusicGrabber UI (`musicgrabber/overlay/`, EPIC 9)
    renders the snapshot AND drives the actions: per review unit the
@@ -185,6 +221,11 @@ This bot is **independent** of the ZCode desktop Telegram relay — it runs
 as its own service with its own token.
 
 ### Plex / Plexamp refresh + playlists (optional)
+
+Run `musik plex --check-playlist "D:\Music\_playlists\Mix.m3u"` to compare
+the current export with Plex without scanning or uploading. Exit 0 confirms
+the paths and order. Exit 1 means delivery could not be verified. For the
+end-to-end test plan see [PI-SETUP.md](PI-SETUP.md#funktionstests-und-monitoring).
 
 Add to `config.yaml` (under `musik:`):
 
@@ -206,19 +247,39 @@ After each successful import the bot triggers a section scan; the
 link (not album/track) additionally produces a Plex playlist with the
 original order and name: spotDL writes an m3u8 sidecar into the job dir
 (`--m3u`), after the import the tracks' final library paths are matched
-(beets DB id-diff; tolerant of "Remastered" retags), and the resulting
+against the entire beets library. New arrivals and existing tracks compete
+on equal terms. Conflicting artists rule out a match. Without an artist,
+only a unique exact title qualifies. Tied positions stay open, and repeated
+tracks keep their original positions. The resulting
 `.m3u` in `<library>/_playlists/` is uploaded to PMS (`POST
 /playlists/upload` — the same endpoint python-plexapi uses). The upload
-retries while the scan catches up and then reports the track count in
-the bot chat. Tracks still parked in review are left out; a later `/asis`
+makes up to `playlist_attempts` attempts per run while the scan catches up.
+Success requires the exported M3U count and the ordered file paths in
+Plex to agree, including repeats. The match summary separately lists
+source tracks still missing from the export.
+
+For MusicGrabber watchlists, ingest compares the ordered source tracks
+even when the length is unchanged. After a failed or partial upload,
+the next ingest with the watchlist available retries the same M3U path
+without re-matching an unchanged library. Older upload records without
+a verified export are checked by re-uploading once. An empty export
+does not delete an existing Plex playlist.
+
+Tracks still parked in review are left out; a later `/asis`
 import fills them in and re-uploads automatically. Manual retry:
 `musik plex --playlist "Name"` (or `--playlist all`).
 
-YouTube playlist links get their true name and order from yt-dlp
-(bundled with spotDL; cookies from `musik: fetch: cookies_file` are used
-when present) — `watch?v=…&list=…` links download the whole playlist
-(`--get-playlist`). Only when yt-dlp cannot read the playlist (private/
-deleted) does the order fall back to download time (mtime). Spotify
+YouTube playlists, including `watch?v=…&list=…` links, use YouTube Music
+metadata with a yt-dlp fallback. Each new job stores the order and video
+IDs in `_youtube.json`. The worker fetches each ID directly, checks the
+duration within three seconds and keeps version labels such as “Extended”.
+On retry it reuses verified files and fetches mismatches again. The bot
+checks the tags and source before Plex upload. For missing downloads only,
+an unlabelled library copy can qualify if artist, title, version and duration
+agree. A failed download still shows
+as an error in the queue. For signature errors with Deno installed, update
+both packages with `.venv\Scripts\python.exe -m pip install -U "yt-dlp[default]" yt-dlp-ejs`.
+Spotify
 playlists without an m3u8 sidecar (e.g. an interrupted job) resolve
 their true name via Spotify's public oEmbed endpoint instead of showing
 the job-id slug (`spotify-37i9d…`); playlists still carrying such a
@@ -269,6 +330,13 @@ instead of spawning a second one.
   password change (expired cookies simply fall back to anonymous
   downloads with a warning in the log).
 
+  Every six hours the bot checks the YouTube account page without
+  following redirects. HTTP 200 confirms a valid session. A redirect to
+  `accounts.google.com` indicates an expired session. Telegram sends one
+  warning per chat when a previously valid session expires. Timeouts and
+  unrelated redirects leave the last confirmed state unchanged for alerts.
+  The monitor shows the latest check, including an inconclusive result.
+
   Keeping the risk to the account low — what's already built in:
   authenticated runs use at most 2 download threads, SomeDL paces its
   requests (`--sleep`), failed-track retries wait 60 s+, and a detected
@@ -286,13 +354,13 @@ instead of spawning a second one.
   Automated downloading is against YouTube's ToS — at personal volumes
   the realistic worst case is session invalidation, but the residual
   risk stays yours to accept.
-- **Big playlists**: SomeDL sleeps between requests; expect a playlist of
+- **Big playlists**: authenticated downloads are paced. Expect a playlist of
   hundreds of tracks to take a while. Every job is capped at 60 minutes.
 - **Logs**: `reports\fetch\<job>.log` (full downloader output),
   `.errors` (failed tracks), state of the queue in `state\bot-jobs.json`.
-- **Duplicates**: if a better copy (e.g. FLAC) is already in the library,
-  the download loses the quality comparison and is archived to
-  `_trash\duplicate\` — the bot message says so.
+- **Duplicates**: a lower-quality singleton duplicate can go to
+  `_trash\duplicate\`. Conflicts with album members and unverified
+  replacements stay in review.
 
 
 ## Usage
@@ -303,20 +371,21 @@ prefix, so a whole drive path or a single album folder both work.
 
 **Drag & drop:** the quickest way is to drag a folder of new music onto
 **`import-here.bat`** (in the tool folder) — several folders at once work
-too and are processed one after another. It runs the full cycle and pauses
-at the end — scan → import → interactive review → cleanup → report. For
+too and are processed one after another. Each folder runs through scan,
+import, interactive review, cleanup and `report --verify`. Any failing
+command stops the batch with exit code 1. Keep the sources and check the
+last command's output before retrying. A failed import skips cleanup. For
 hard-doubt albums it stops and asks per unit with the usual beets-style
 options: accept a candidate, search again, apply a MusicBrainz ID,
 import as-is anyway, skip, ignore forever, or abort the rest. Every imported
 album prints a **track-by-track protocol** (`[direct]` = exact MusicBrainz
 match, `[enhanced]` = matched via the forgiving rules, `[unmapped]` =
 leftover file archived to the trash) plus an album summary line like
-`14 file(s): 12 direct MusicBrainz match(es), 2 enhanced-acceptance`. After
-the run, the **cleanup step** archives the leftover packaging (.nfo/.sfv/.m3u)
-of imported albums to `_trash\source-cleanup\` and deletes folders left
-empty — including the dropped root folder once nothing at all remains in it
-(folders whose albums still wait in review keep their audio and are never
-touched). Finally a **session summary** totals the whole action, broken
+`14 file(s): 12 direct MusicBrainz match(es), 2 enhanced-acceptance`.
+The **cleanup step** archives known packaging such as .nfo, .sfv and .m3u
+from completed imports to `_trash\source-cleanup\`. It removes emptied
+source folders up to and including the dropped folder. Finally a
+**session summary** totals the whole action, broken
 down by release kind and how each was decided:
 
 ```
@@ -332,12 +401,19 @@ write into a dead local copy. Instead drag folders onto **`drop-here.bat`**
 (on any Windows machine that has this repo checked out): it COPIES each
 folder to the dropzone `\\<pi>\Musik\_incoming\windows\` (override the
 share with a `MUSIK_DROP` environment variable), sources stay untouched.
+Use a Pi with the hidden-folder cleanup protection from story 12.5.
+Each copy starts in a private `.drop-*` folder. Robocopy codes 0–7 allow
+a rename into view. Failed copies stay hidden and a retry starts fresh.
+Other folders still run. Exit code 1 means at least one folder failed.
 The Pi's ingest timer (every 15 min) imports the dropzone like any other
 staging root and empties it — same chain, same auto-accept rules, same
 duplicate quality comparison, Plex refresh included. The dropzone is a
 configured ingest root (`musik: ingest: roots` in the Pi's config.yaml;
 default without that key: MusicGrabber staging only, behavior unchanged).
 Manual ingest of any folder on the Pi: `musik.py ingest --root <folder>`.
+For local MusicGrabber playlists, select either `_incoming/musicgrabber`
+or its parent `_incoming`. Both find `musicgrabber/Playlists/<Name>/`
+without the watchlist API. An M3U file preserves the track order.
 Same-named drops never merge (a `-2` suffix keeps them separate album
 folders), leftovers that need review stay in the dropzone until decided.
 
@@ -345,6 +421,13 @@ folders), leftovers that need review stay in the dropzone until decided.
 use a track-count heuristic — 1 track = single, 2–6 = EP, more = album;
 one-file live sets count as `mix`.) The same table is written to
 `reports\session-report.md`, including the names of anything still undecided.
+
+Automatic retries stay within the initial import selection, including
+`--unit`, `--exclude`, `--status` and `--limit`. Use `musik.bat retry` to
+retry all eligible network failures. Add `--include-unmatched` to include
+unsuccessful searches. For as-is imports, musik fills missing
+`original_year` from the incoming track's `year` before beets chooses
+its destination. Existing library entries keep their tags and paths.
 
 Command line equivalent:
 
@@ -372,7 +455,7 @@ musik.bat asis --unit "D:\Incoming\2026-09-02"
                                           :: explicit: file review units whose own tags are
                                           ::    complete using those tags (no MB match needed)
 musik.bat report --verify                 :: reports + library sanity checks
-musik.bat dedupe --dry-run                :: duplicate cleanup preview (quality-based)
+musik.bat dedupe --dry-run                :: album duplicate coverage report
 ```
 
 Typical per-batch workflow for a folder of new music:
@@ -390,19 +473,97 @@ musik.bat report --verify
 Finished albums land in your library root as `<Artist>\<year - Album>\<disc-><track> <title>`,
 with `Singles\` and `Compilations\` branches — all configurable in `config.yaml`.
 
+## Daily music tips
+
+A local Codex schedule reads the completed daily overview. Only the music
+recommendations enter `state/musiktipps.db`. The PC must be awake with Codex
+running. Schedule the local project after the overview and again later for
+retries. On this PC the checks run at 08:20, 10:20 and 19:20 Berlin time.
+The source task is unchanged. The schedule belongs to this device.
+
+Run `.venv\Scripts\python.exe musik\tips.py status` for issue dates, counts,
+pending deliveries, missing issues and recent checks (UTC). For each completed
+source run, pass one UTF-8 JSON object to `musik/tips.py --scheduled collect -`
+on stdin or substitute its Base64 encoding for `-`. Use the source day as
+`date` (YYYY-MM-DD), its UUID as `run_id` and a nonempty `tips` list.
+Each tip has `artist`, `title`, `kind` (track, album, ep or unknown), `genre`
+and a direct HTTP(S) `source`. Include the optional `pick` only for an
+explicit listening recommendation or single named in the issue. For a
+recommended title track, use the song title without the EP suffix.
+An identical replay can add a missing pick without reordering music.
+A conflicting replay fails without changing
+the first version. Use `--scheduled missing YYYY-MM-DD` for unavailable or
+incomplete issues and retry from the original output. Windows only forwards
+metadata. With the optional Pi worker enabled, a confirmed issue triggers
+MusicGrabber and a private Telegram summary. Replaying a completed day
+does not submit its recordings again.
+If Telegram is unreachable at startup, the bot processes queued jobs and
+confirmed issues while it retries the connection. Pending daily summaries
+remain in SQLite until Telegram acknowledges them.
+For each completed tip, MediaFile checks the exact MusicGrabber output
+even when the offer only says OPUS. The daily summary flags lossy files
+below the configured minimum or below 80% of the advertised bitrate.
+The bot records these upgrade suggestions without replacing or deleting audio.
+Keep `kind=unknown` when the overview omits the format. The Pi checks the
+linked Bandcamp release and can resolve a numbered album or EP even when
+the label adds a catalogue number or remix credits. The original tip stays
+unchanged. Unverified recordings remain pending.
+For existing library tracks, short store tags without “EP” or “(Original
+Mix)” also qualify if artist, release, track position, track count and
+duration agree. Download candidates still need the specified mix.
+
+With the Pi worker enabled, Monday at 01:00 Berlin time starts one extra
+pass over the previous Monday through Sunday. Only missing recordings
+qualify, including gaps in partially acquired releases. Windows can be
+asleep. The Pi keeps the verified track lists and reuses the daily queue.
+No new delivery means no weekly Telegram notification.
+
+The Pi ingest maintains **Musiktipps – Elektronik** and **Musiktipps –
+Rock & Metal**, newest issues first. Each recording belongs to at most
+one list. Albums and EPs still download in full. At most one track per
+release is selected from the issue's pick, a confirmed single or a
+featured Bandcamp track. Ambiguous genres and unsupported selections
+stay out. Only readable beets items with matching Plex paths qualify.
+Update the standalone Pi receiver with `musik-tips.ps1 -Setup` when
+upgrading from a version that predates the optional `pick` field.
+
+For Pi delivery see [PI-SETUP.md](PI-SETUP.md#musiktipps).
+From the project directory, set up PuTTY once in an interactive Windows shell.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\musik-tips.ps1 -Setup
+```
+
+This uploads the receiver, checks that it starts and saves the login with
+Windows DPAPI in `%LOCALAPPDATA%\musik\tips-pi.xml` for the current Windows
+user and machine. PuTTY receives the password as a process argument during
+connections. Use only on a trusted PC. Setup also sends pending issues.
+Subsequent checks use `.venv\Scripts\python.exe musik\tips.py sync` when
+configured. Removing the saved credential disables future deliveries.
+
 ## Library care & discovery
 
-Once the importing is done, these commands keep the library healthy and
-help it grow. Everything is **report-only by default** — writing happens
-only with `--fix` / `--apply`.
+**Verified metadata backups.** `musik.bat snapshot` creates a uniquely named
+ZIP in `<library>\_backups`. Before publication, musik reads the ZIP back,
+opens the restored beets database and checks SQLite integrity. Allow room
+for one temporary database copy plus the ZIP. `snapshot --list` verifies
+archives using temporary space. Invalid archives stay on disk and do not
+count toward the retention limit.
+
+The ZIP contains `beets-library.db` (including committed WAL changes) and
+`config.yaml`, plus `state.json`, `discogs_token.json` and `beatport_token.json`
+when present. Protect the ZIP like a password and keep an off-device copy.
+Back up audio, bot jobs, playlist state and M3U files, Telegram credentials
+and cookies separately. To check a restore, unpack into an empty directory
+and run `PRAGMA integrity_check` on the extracted database. Expect `ok`.
 
 ```bat
 musik.bat snapshot                          :: zip up DB+config+state+tokens
                                             ::    into <library>\_backups (rotating,
                                             ::    last 10 by default); --list shows them
-musik.bat guard "<path>"                    :: veto check before deleting a folder:
-                                            ::    exit 1 if beets DB rows live under
-                                            ::    <path> (safe zones: _incoming/_trash)
+musik.bat guard "<path>"                    :: veto check before deleting a folder
+                                            ::    exit 1 for protected paths, DB references
+                                            ::    or an unverifiable library
 musik.bat trash                              :: quarantine (_trash): its folders, sizes,
                                             ::    newest change — deletes nothing
 musik.bat trash --empty --snapshot <name>   :: empty the quarantine for good: only under
@@ -413,8 +574,11 @@ musik.bat doctor                            :: health check: dead DB rows, orpha
                                             ::    long paths, Plex sections enclosing the library,
                                             ::    .plexignore patterns for _incoming/_trash/_backups
                                             ::    -> reports\doctor-report.md
-musik.bat doctor --quick                    :: skip files already decode-tested
-musik.bat doctor --limit 100                :: decode-test only ~100 files (spot check)
+musik.bat doctor --quick                    :: reuse verified checks for unchanged files
+                                            ::    FLAC full decode, other formats fpcalc sample
+                                            ::    missing tools and timeouts appear as untested
+                                            ::    old cache entries require a fresh check
+musik.bat doctor --limit 100                :: check audio for only ~100 files (spot check)
 musik.bat doctor --fix                      :: remove dead rows, backfill art/genre,
                                             ::    complete .plexignore
 musik.bat stats                             :: totals, formats, decades, top artists,
@@ -423,12 +587,10 @@ musik.bat similar                           :: artists you don't have yet, based
                                             ::    ListenBrainz similarity of your MB IDs
                                             ::    -> similar-artists.md (--refresh re-queries)
 musik.bat releases                          :: new album/EP release groups of your library
-                                            ::    artists since the last run -> new-releases.md
+                                            ::    artists since the last complete check -> new-releases.md
 musik.bat retag                             :: re-check as-is albums against the sources
                                             ::    (report only) -> retag-report.md
-musik.bat dedupe --fingerprint              :: same recording under different metadata
-                                            ::    (AcoustID), report only; --apply trashes
-                                            ::    the lower-quality copy
+musik.bat dedupe --fingerprint --dry-run    :: report duplicate recordings from a DB copy
 musik.bat upgrades                          :: lossy tracks below the quality threshold
                                             ::    -> upgrade-report.md + batch plan; the
                                             ::    re-download runs in the Import-Monitor
@@ -437,6 +599,45 @@ musik.bat upgrades                          :: lossy tracks below the quality th
 
 Notes:
 
+- **Concurrent writers** share `<state_dir>\ingest.lock`. Set the same
+  absolute `musik.state_dir` for every process using this library. The CLI
+  returns 75 immediately when the lock is busy. Retry after the active job
+  finishes. This includes `scan` and `doctor --quick`, which save state.
+  Bot downloads and resumes wait up to 120 seconds before reporting a busy
+  writer. Windows uses a byte-range lock and Linux uses flock. A stale
+  `state.json` save raises `StateConflict` and leaves the newer file intact.
+- **Bot job results** appear in Telegram, `/status` and the monitor. Fetch
+  and ingest count newly added beets IDs. Review and as-is count decisions
+  per unit. `partial` means work remains or only part succeeded. Check the
+  indicated source, staging folder or review queue. `unverified` means no
+  change was confirmed, including duplicate-only imports. Check the library
+  before resending. A queued action is still waiting for the ingest timer.
+- **Before cleanup**, run `musik.bat guard "<path>"` even for `_incoming`
+  and `_trash`. Only exit 0 means the check found no references. On a
+  veto, leave the files in place. Check the drive, `directory` and
+  `library` in `config.yaml`. Guard and `trash --empty` open the existing
+  beets database read-only, including committed WAL changes. They require
+  at least one indexed file on disk under the library root before clearing
+  a path. An empty or unverifiable database blocks cleanup.
+- **Interrupted quarantine operations** leave `_trash\.pending.json`.
+  Keep it with `manifest.csv` and `.trash.lock`. The next quarantine write
+  checks the original and destination. It completes a missing or partial
+  CSV record once if the destination alone matches the saved SHA-256.
+  If only the unchanged source remains, retry the original operation.
+  If both copies exist, neither exists or the checksum differs, stop and
+  compare the journal with the files and snapshot before intervening.
+  Resume an interrupted purge only with the same `--snapshot` name.
+  Purge requires one matching receipt per file and no beets references
+  to missing originals. Older five-column manifests remain readable.
+- **Cleanup sources** can be external folders such as `D:\Incoming`
+  or paths within the configured incoming directory. The library root,
+  other library folders, links, hidden staging directories, backups and
+  paths overlapping the trash are protected. Preview with
+  `musik.bat cleanup --root "<folder>" --dry-run`. Cleanup needs a dated
+  completion in the import state (`auto`, `asis`, `review-apply` or
+  `duplicate`). Audio, partial downloads, unknown files or newer content
+  keep the unit in place. A beets reference anywhere under the requested
+  source vetoes the entire cleanup. Ingest uses the same checks.
 - **Plexamp/Plex**: the library folder is meant to be used directly as a
   Plex/Plexamp music source. The layout (`Artist\year - Album\`, embedded
   artwork, ReplayGain tags) is Plex-friendly. With `musik: plex:` set in
@@ -444,7 +645,9 @@ Notes:
   library (imports as well as removals — the Import-Monitor's review
   apply included) asks Plex to rescan at its end, and a scan it could
   not request (playback active, server down) is retried by the next run
-  (Story 5.6); no manual "scan library" needed. `musik` also keeps a
+  (Story 5.6). An empty ingest ignores SQLite WAL creation and checkpoints.
+  After HTTP 503 the next idle run retries once. A successful request
+  clears the pending marker (Story 14.12). `musik` also keeps a
   `.plexignore` in the library root so Plex does not index the staging,
   quarantine and tool-backup folders that live there (Story 5.4) — the
   first `musik ingest` writes it, `musik doctor` reports missing
@@ -453,9 +656,20 @@ Notes:
   automatically to future imports and was backfilled once over the whole
   library; VLC and Plexamp both pick the tags up. `embedart` embeds the
   fetched cover into every file at import time.
+- For a separate genre and cover backfill on the Pi, use
+  `bash manual_tests/backfill_retry.sh`. Each attempt holds the configured
+  `ingest.lock` only while beets runs. The summary reports both exit codes.
+  See PI-SETUP.md for retries and the optional read-only probe.
 - FLAC integrity is checked by actually decoding every file against its
   internal MD5 — the first full `doctor` run takes a while, `--quick`
   (mtime/size cache) is what the monthly routine uses.
+- **Release checks**. `musik.bat releases` writes `reports\new-releases.md`.
+  If a MusicBrainz request fails, the partial report lists the results
+  already received and the number of fully checked artists. Exit code 1
+  leaves the last successful check unchanged. Run the command again
+  to recover missed releases. For an exact start date, use the
+  `--since YYYY-MM-DD` shown in the report. A narrower date range
+  leaves the regular check window open.
 - **Track-Upgrades (Story 3.3)**: `musik upgrades` scans the library for
   lossy tracks below `musik: upgrades: threshold_kbps` (default 200) and
   writes `reports/upgrade-report.md` plus a batch plan
@@ -464,22 +678,46 @@ Notes:
   Monitor's "⬆️ Upgrades" section: "Nachladen" runs the whole batch
   (downloads included) under the ingest lock — the 15-min timer cannot
   sweep staging mid-batch (18.11. lesson). A `running` batch offers
-  **⏸️ Pause** (Story 13.8): the bot restarts mid-batch from the
-  browser (13.4 acceptance — the healed batch then shows **▶️
-  Fortsetzen** and resumes without re-downloading fetched tracks;
-  the monitor refreshes batch statuses via a signature check, since a
-  heal happens without a rescan). Each downloaded file passes
-  an **identity gate** before it may import: duration within ±5 s of the
-  held track and an audio-fingerprint comparison (fpcalc/pyacoustid)
-  against the OLD file — karaoke/tribute/namesake hits are trashed as
-  `upgrade-namesake` before importing. Artist/title tags are stamped
-  from the held library row (MG sources sometimes write `Unknown`
-  artists), then each file imports as a per-track singleton via as-is,
-  where the usual 2.3/2.8 duplicate comparison decides on quality alone:
-  the better copy stays, the loser moves to `_trash`. Files that cannot
-  reach a source are documented results (`no-source` / `kept`); leftovers
+  **⏸️ Pause**. Wait for **▶️ Fortsetzen** before resuming. The worker
+  finishes the current step and saves progress per track. After a restart
+  it checks the saved receipts. A batch marked `parked` needs investigation
+  before any further downloads, including older interrupted batches without
+  reliable checkpoints. Open batches reserve their track IDs across rescans.
+  Upgrades require a matching artist and
+  title and a completed MusicGrabber job naming a new file under
+  `/music/Singles`. musik moves it into a private `_incoming/.upgrade-*`
+  directory and checks the batch, track, job, path and SHA-256 on reuse.
+  Only individually verified files enter the import. Failed quarantine
+  leaves the file isolated. If delivery is uncertain, including a timeout,
+  `state/upgrade-delivery.json` blocks new upgrades and ingestion of roots
+  overlapping MusicGrabber Singles. Confirm the job has stopped and isolate
+  any unverified output before clearing the marker manually (Story 3.7).
+  Each new or resumed file must pass
+  the **identity check** before tagging. The library duration and both
+  files must agree within five seconds. Conflicting version labels
+  (remix, edit, live) block replacement even with a high fingerprint match.
+  pyacoustid must compare both recordings and score at least 0.70.
+  Windows needs a loadable `chromaprint.dll` or `libchromaprint.dll`
+  for comparison. The bundled `fpcalc.exe` alone cannot compare pairs.
+  Missing evidence or a failed tag write or readback sends the download
+  to `_trash/upgrade-namesake`. The manifest records the reason.
+  After verifying the tags, musik checks the planned beets ID, album,
+  position, recording identifiers and original audio again. A better
+  copy is written and verified before updating the same item. Playlist
+  entries retain their IDs and order, including repeated positions.
+  The old track goes to quarantine after the update. Plans made before
+  Story 3.6 lack this binding and need a new scan. Files that cannot
+  be improved stay in place (`kept`). A successful
+  search without usable results yields `no-source`. Search errors are retryable.
+  A download timeout parks the batch for investigation. Leftovers
   in staging mark the batch `partial` and re-triggering resumes without
-  re-downloading. A "Behalten" click removes a track from the batches
+  re-downloading. A busy writer leaves the batch in `ingest-pending`.
+  Both states and a safe pause show as `partial` in the bot. Resume from
+  the monitor. Only a verified change to the planned beets ID counts as
+  replaced. A missing row or an unverifiable switch parks the batch.
+  Check the listed track IDs and their delivery records in
+  `state/upgrades.json` before taking further action.
+  A "Behalten" click removes a track from the batches
   (decisions survive rescans). Dated scope basis: SCOPE.md 2026-11-18.
 
 ## How decisions are made
@@ -541,9 +779,13 @@ unit wins:
    middle-band candidates (distance 0.25–0.35, where MusicBrainz might
    still know the release), untagged files.
 
-A lookup that *failed* (rate limit, network) never reaches tiers 3/4 as a
-"no match" — failed units are deferred and retried automatically within
-the run. The folder-name year (e.g. `0701. Slint - Spiderland (1991)`)
+If a metadata source reports a failure (including HTTP 401, 429 or a
+timeout), a verified match from another source can still win. Otherwise
+the unit stays `network` after the configured `retry_rounds`. Fetch and
+ingest skip automatic as-is and VA processing for these units. Use
+`musik retry` after recovery or explicitly choose `musik asis --unit PATH`
+to accept complete tags. A successful empty lookup still allows tier 3.
+The folder-name year (e.g. `0701. Slint - Spiderland (1991)`)
 vetoes candidates that look like a *different recording* (live/broadcast/
 demo-style tokens) or drop part of the album title.
 
@@ -555,23 +797,68 @@ review/unmatched/network units whose source files have vanished entirely
 a `unit` identity column ("Artist - Album (N Tracks)") and the short
 `blocker` reason right behind it.
 
-**Duplicate boundaries:** beets' own duplicate detection compares album
+**Album re-downloads (Story 2.12).** Before moving any files, `fetch`
+and `ingest` check the whole download against one readable beets album.
+The artist and album must agree throughout. A tagged MusicBrainz release
+ID must select exactly one edition. Without it, the artist and album
+must be unique in beets and at least one track must match at the same
+disc and position. Conflicting metadata, missing files, ambiguous
+numbering, compilations and playlists leave the files for normal import.
+
+Only confirmed repeats go to `_trash\duplicate\`. Free positions can be
+added to the existing album. A `duplicate` result covers the downloaded
+tracks only. The bot checks album completeness separately. If a database
+write fails after a move, look in `_trash\manifest.csv` for `album-gap`.
+The entry links the staging path and album ID to the quarantined file.
+
+Singleton lookups reuse an in-memory index of artist, title and beets IDs
+while the library is unchanged. After a database write, the next lookup
+rebuilds it. Matching rows and audio quality are checked again for each
+decision. No additional database or setup is required.
+
+**Duplicate boundaries.** beets' own duplicate detection compares album
 identity and misses same-song tracks held under different albums and
-singletons with differing album tags. musik adds two layers: singletons
-and gap-fill tracks are compared against the library by normalized
-artist+title within a 15 s duration grace — the quality loser goes to
-`_trash\duplicate\`, the winner stays (Story 2.3); the same check runs
-for asis-imported singletons (upgrades through the asis path replace a
-held weaker copy instead of pairing with it, Story 2.8); full releases
-are covered by the redundancy guard (tier 4 above). Cross-album
-duplicates of *genuinely different recordings* remain a manual
-`dedupe --fingerprint` case — no tag-level signal can catch those.
+singletons with differing album tags. For singletons, including asis
+imports, musik compares artist and title within a 15 s duration grace.
+It normalizes Unicode (NFC), case and whitespace while preserving punctuation
+and version labels such as `(Live)`. Both names must contain a letter or
+number. Conflicting recording IDs rule out a match. Multiple matches,
+album members, conflicting album tags and proposed replacements stay
+in review. Album coverage requires matching edition, disc and track
+positions, recording IDs and per-track quality. Album groups remain
+report-only. Fingerprint cleanup retains album members. Before discarding
+a copy, musik requires separate readable files and checks the audio with
+`flac` or `ffmpeg`. Missing tools, unreadable files and path aliases
+prevent automatic selection.
+
+**Previewing duplicates.** Use `musik.bat dedupe --dry-run` for albums or
+`musik.bat dedupe --fingerprint --dry-run` for tracks. Both read a temporary
+SQLite snapshot including committed WAL data. Allow enough temporary space
+for a database copy. A preview skips Plex sync and leaves pending switches
+untouched. Combining `--dry-run` with `--apply` exits with code 2 before
+opening the library. Only `dedupe --fingerprint --apply` archives duplicates.
+
+**Interrupted track switches.** Keep `_trash/.switch.json` together with
+`.pending.json` and `manifest.csv`. Retry the same upgrade batch or,
+for an interrupted fingerprint cleanup, repeat `musik.bat dedupe
+--fingerprint --apply` under the usual snapshot and integrity rules.
+The journal binds beets IDs, paths and SHA-256 checksums before a change.
+Recovery checks the saved row, redirects playlist entries and requires
+receipts for files already in quarantine. A conflict stops recovery.
+Keep both copies and compare the journal with the snapshot before proceeding.
+
 Because replacements retire the old library file, the ingest cycle also
 re-resolves playlist m3u entries whose target file vanished and
 re-uploads the affected playlists (same file path → Plex replaces,
 Story 2.8).
 
 ### 0-day material and the asis command
+
+As-is imports split valid compact dates such as `20240229` into year,
+month and day before building paths. Release and original dates are handled
+independently. Conflicts with existing month/day values remain untouched.
+With tag writing enabled, the importer updates the affected date tags on
+the destination file. Existing library entries are outside this operation.
 
 Brand-new scene/WEB releases are often **not in MusicBrainz or Discogs yet**,
 even though their own tags are good. Those are handled automatically by
@@ -632,13 +919,25 @@ Rules baked in (no manual work needed):
   e.g. `--sources musicbrainz,beatport4`. Discogs is excluded from
   singleton passes automatically when you pass sources without it — its
   release-level matches would write album data into singles.
-- **Corrupt gate** (scan): files mutagen cannot parse are excluded from
-  units and archived to `_trash\corrupt` after their unit's import.
+- **Audio read errors** (scan): I/O errors, denied access and unexpected
+  parser failures defer the entire unit with status `error`. The next scan
+  retries it automatically. After restoring access, run `musik.bat scan
+  --root <source>` to retry immediately. For a suspected format defect,
+  scan records the parser finding, file identity, size, timestamps and
+  SHA-256. Import and as-is check the file again before quarantine.
+  Only an unchanged, confirmed defect can enter `_trash\corrupt`. A file
+  that changed or became readable stays in place for a fresh scan.
 - **`beatport4` token** (preflight): an expired access token is refreshed
   automatically from the stored refresh token before the import starts
   (`tools\beatport_refresh.py` does the same standalone).
-- **`report --verify --fix`**: removes library DB rows whose files are
-  gone (phantom rows from playlist-referenced files).
+- **`report --verify` and `doctor --quick`** return exit code 1 for missing
+  tracks or inconclusive access, even if `--fix` repaired the rows. Stop the
+  batch and rerun the check without `--fix` before continuing. Both commands
+  recheck the library, IDs and paths before removing confirmed missing rows.
+  An unavailable mount, a busy ingest lock, a changed candidate or a read
+  error blocks repair. At least one existing track must confirm the library.
+  Automatic removal stops at 10 missing rows or at 10% with at least two
+  missing rows. Repairs also reserve the SQLite writer.
 - **`tools\va_asis_prepare.py`**: last step for stubborn VA-album reviews —
   completes tags (albumartist=Various Artists, per-CD album tag variants)
   so `asis --pending` can file them.
@@ -692,6 +991,22 @@ All thresholds live in `config.yaml` under `musik:`:
 Beets-level knobs (`match:`, `paths:`, `fetchart:` …) are documented in the
 [beets docs](https://beets.readthedocs.io/); the generated config already
 contains a tuned starting point.
+
+## Smoke tests
+
+From the repository root, run `.venv\Scripts\python.exe manual_tests/run_smokes.py`.
+Append `smoke_runner.py` for the checkout isolation test. On Windows, install
+Git Bash for the shell tests. Run tests through the runner so each gets a
+temporary copy of the current source, its own home, configuration, beets
+database and state. Local edits are included. Keep service calls mocked.
+The Python network guard permits loopback for local HTTP tests. Native
+programs and shell commands still need test doubles.
+
+Playlist matching shares a candidate index across an ingest run. It checks
+audio files when a row could win or tie and checks destinations again before
+upload. A missing target leaves delivery pending. Job lookups keep only a
+filename index in memory. The first lookup after restart reads existing
+states once to discover older sidecars with unrelated filenames.
 
 ## Troubleshooting
 

@@ -8,6 +8,7 @@ decisions but never touches the database or files.
 
 import os
 import time
+from contextlib import closing, contextmanager
 
 from . import state as state_mod
 from . import trash as trash_mod
@@ -34,40 +35,118 @@ def setup_beets() -> None:
 
     netrec.install()
     beets_plugins.load_plugins()
+    # Non-autotag sessions bypass import_task_choice. For regular imports
+    # wait for the decision so matching still sees the unmodified source.
+    years = beets_plugins.BeetsPlugin("musik_asis_year")
+    years.register_listener("import_task_created", fill_empty_original_years)
+    years.register_listener("import_task_choice", fill_empty_original_years)
+    years.register_listener("import_task_files", write_import_dates)
     _BEETS_READY = True
 
 
-def open_library():
+def library_paths() -> tuple[str, str]:
+    """Effective DB and music directory, without opening or migrating the DB."""
+    from beets import config as beets_config
+
+    return (beets_config["library"].as_filename(),
+            beets_config["directory"].as_filename())
+
+
+def open_library(*, db_path=None):
     """Open the beets library DB + directory — the ONE library factory
     (Story 6.3: zuvor 14 baugleiche Konstruktionen in 10 Modulen). Callers
     that must not pay the plugin load can call setup_beets() themselves;
     open_library is idempotent in that regard."""
     setup_beets()
-    from beets import config as beets_config
     from beets.library import Library
 
-    return Library(
-        beets_config["library"].as_filename(),
-        beets_config["directory"].as_filename(),
-    )
+    configured, directory = library_paths()
+    return Library(db_path or configured, directory)
 
 
-def fill_empty_original_years(lib) -> int:
-    """As-is imports have no MB data: derive original_year from year so
-    the `$original_year` path templates work. Only fills empty fields.
-    (Story 6.3: eine Quelle statt baugleicher Loops in engine und asis.)"""
-    fixed = 0
-    for album in lib.albums():
-        if not album.original_year and album.year:
-            album.original_year = album.year
-            album.store()
-            fixed += 1
-    for item in lib.items():
-        if not item.original_year and item.year:
+@contextmanager
+def library_snapshot(*, temp_dir=None):
+    """Keep beets startup migrations off the original DB, including WAL data."""
+    import sqlite3
+    import tempfile
+    from pathlib import Path
+
+    setup_beets()
+    database, _ = library_paths()
+    uri = Path(database).absolute().as_uri() + "?mode=ro"
+    with tempfile.TemporaryDirectory(prefix="musik-dry-", dir=temp_dir) as folder:
+        copy = os.path.join(folder, "library.db")
+        with closing(sqlite3.connect(uri, uri=True)) as src, closing(sqlite3.connect(copy)) as dst:
+            src.backup(dst)
+        lib = open_library(db_path=copy)
+        try:
+            yield lib
+        finally:
+            lib._close()
+
+
+def compact_date(year, month=0, day=0):
+    """Split YYYYMMDD only when the calendar and any existing fields agree."""
+    from datetime import date
+
+    if not year or not 10000000 <= year <= 99999999:
+        return None
+    try:
+        value = date(year // 10000, year // 100 % 100, year % 100)
+    except ValueError:
+        return None
+    if (month and month != value.month) or (day and day != value.day):
+        return None
+    return value
+
+
+def write_import_dates(session, task) -> None:
+    """As-is bypasses beets' tag writer. Only edit changed dates after filing."""
+    from mediafile import MediaFile
+
+    if not getattr(task, "_musik_dates", None) or not session.config["write"].get(bool):
+        return
+    imported = {id(it) for it in task.imported_items()}
+    for item, changes in task._musik_dates:
+        if id(item) not in imported or not item.id:
+            continue
+        if os.path.islink(item.path) or os.stat(item.path).st_nlink > 1:
+            continue
+        audio = MediaFile(os.fsdecode(item.path))
+        for field, value in changes.items():
+            setattr(audio, field, value)
+        audio.save()
+        item.mtime = item.current_mtime()
+        item.store()
+
+
+def fill_empty_original_years(session, task) -> None:
+    """Set the fallback only on incoming as-is items, before beets adds
+    their rows and computes destinations. Never scan or move held items."""
+    from beets.importer.actions import Action
+
+    if not isinstance(session, MusikSession):
+        return
+    if session.config["autotag"] and task.choice_flag != Action.ASIS:
+        return
+    for item in task.items:
+        if item.id:
+            continue
+        changes = {}
+        for prefix in ("", "original_"):
+            value = compact_date(item[prefix + "year"], item[prefix + "month"],
+                                 item[prefix + "day"])
+            if value:
+                item[prefix + "year"] = value.year
+                item[prefix + "month"] = value.month
+                item[prefix + "day"] = value.day
+                changes[prefix + "date"] = value
+        if changes:
+            if not hasattr(task, "_musik_dates"):
+                task._musik_dates = []
+            task._musik_dates.append((item, changes))
+        if not item.original_year and item.year and 0 < item.year <= 9999:
             item.original_year = item.year
-            item.store()
-            fixed += 1
-    return fixed
 
 
 def first_mbid(value: str) -> str:
@@ -184,13 +263,22 @@ def build_decider(unit: dict | None = None, forced: dict | None = None,
 
 
 def trash_unreadable(unit: dict, context: str) -> int:
-    """Archive corrupt files the scan excluded from this unit."""
-    bad = [f for f in (unit.get("unreadable_files") or []) if os.path.isfile(f)]
-    if not bad:
+    """Only archive confirmed, unchanged defects from the scan."""
+    from .scan import defer_read, verify_exclusions
+
+    bad = unit.get("unreadable_files") or []
+    if not bad or not verify_exclusions(unit):
         return 0
-    trash_mod.trash_files(
-        bad, "corrupt", f"unreadable audio file ({context}: {unit['path']})"
-    )
+    try:
+        moved = trash_mod.trash_files(
+            bad, "corrupt", f"audio format error ({context}: {unit['path']})",
+            expected=unit["corrupt_evidence"],
+        )
+        if len(moved) != len(bad):
+            raise OSError("incomplete quarantine")
+    except OSError as exc:
+        defer_read(unit, unit["path"], str(exc))
+        return 0
     trash_mod.prune_empty_dirs(bad, unit["import_path"])
     return len(bad)
 
@@ -226,6 +314,10 @@ def run_unit_dry(unit: dict, decider: Decider) -> dict:
 
 def run_unit_real(lib, unit: dict, decider: Decider) -> dict:
     """Full pipeline for one unit: decide, apply, move, write, fetch art."""
+    from .scan import verify_exclusions
+
+    if not verify_exclusions(unit):
+        return {"status": "error", "reason": unit["reason"], "results": []}
     setup_beets()
     singletons = bool(unit.get("singleton") or unit.get("split_into_singletons"))
     session = MusikSession(lib, decider, [unit["import_path"]], singletons)
@@ -237,12 +329,17 @@ def run_unit_real(lib, unit: dict, decider: Decider) -> dict:
     # Corrupt files the scan excluded never import; archive them now so
     # their folder can empty out and cleanup can remove it.
     trash_unreadable(unit, "import")
+    if unit.get("read_errors"):
+        return {"status": "error", "reason": unit["reason"], "results": session.results}
 
     # New files that lost a duplicate comparison go to _trash.
     if session.duplicate_losers:
         detail = f"lost duplicate comparison ({unit['path']})"
-        trash_mod.trash_files(session.duplicate_losers, "duplicate", detail)
-        trash_mod.prune_empty_dirs(session.duplicate_losers, unit["import_path"])
+        session.archive_duplicates(unit, detail)
+
+    if session.deferred_duplicate:
+        return {"status": "review", "reason": session.deferred_duplicate,
+                "results": session.results}
 
     # Unmapped local tracks (extra files vs the matched release) are
     # archived so the library stays complete and auditable.
@@ -363,53 +460,13 @@ def merge_result(unit: dict, outcome: dict) -> None:
             for r in outcome.get("results", [])
         ]
     else:
-        r = outcome.get("results", [{}])[0]
+        if not outcome.get("results") or unit.get("read_errors"):
+            return  # preserve the unit-level error instead of a partial result
+        r = outcome["results"][0]
         unit["chosen"] = r.get("chosen")
         unit["candidates"] = r.get("candidates")
         unit["guessed"] = r.get("guessed")
         unit["reason"] = r.get("reason", "")
-
-
-def _rehome_after_asis(lib) -> None:
-    """Tier-3 asis items have no MusicBrainz original_year; the album
-    path template uses it. Fill empty original_year fields from year and
-    move affected items to their now-correct destinations."""
-    from beets.util import MoveOperation
-
-    fixed = fill_empty_original_years(lib)
-    if not fixed:
-        return
-
-    touched: list[str] = []
-    moved = 0
-    for album in lib.albums():
-        items = list(album.items())
-        stale = [
-            it for it in items
-            if os.path.normcase(it.path) != os.path.normcase(it.destination())
-        ]
-        if not stale:
-            continue
-        old_dirs = {os.path.dirname(os.fsdecode(it.path)) for it in items}
-        for it in items:
-            it.move(MoveOperation.MOVE)
-            moved += 1
-        album.store()
-        art = album.artpath
-        if art and os.path.isfile(os.fsdecode(art)):
-            art_str = os.fsdecode(art)
-            new_dir = os.path.dirname(os.fsdecode(items[0].path))
-            if os.path.dirname(art_str) != new_dir:
-                target = os.path.join(new_dir, os.path.basename(art_str))
-                try:
-                    os.replace(art_str, target)
-                    album.artpath = os.fsencode(target)
-                    album.store()
-                except OSError:
-                    pass
-        touched.extend(old_dirs)
-    trash_mod.prune_empty_dirs(touched, os.fsdecode(lib.directory))
-    print(f"asis re-home: filled original_year on {fixed} entr(ies), moved {moved} item(s)")
 
 
 def _select(state: dict, statuses: list[str] | None, limit: int | None,
@@ -418,6 +475,8 @@ def _select(state: dict, statuses: list[str] | None, limit: int | None,
     sel = []
     want = state_mod.norm_key(only) if only else None
     for u in state_mod.units(state).values():
+        if u.get("read_errors") or u.get("source") == "upgrade":
+            continue  # only the owning batch may submit this file for as-is
         upath = state_mod.norm_key(u["path"])
         if want:
             ipath = state_mod.norm_key(u.get("import_path") or u["path"])
@@ -565,10 +624,8 @@ def cmd_import(dry_run: bool = False, statuses: list[str] | None = None,
     # Retry rounds for units whose lookups failed (rate limit / network).
     if not dry_run and rounds > 0:
         for attempt in range(1, rounds + 1):
-            pending = [
-                u for u in state_mod.units(st).values()
-                if u.get("status") == "network"
-            ]
+            # Keep the original limit, root, exclusions and status selection.
+            pending = [u for u in selected if u.get("status") == "network"]
             if not pending:
                 break
             print(f"retry round {attempt}/{rounds}: {len(pending)} network-deferred units, cooling down {cooldown:.0f}s")
@@ -592,8 +649,6 @@ def cmd_import(dry_run: bool = False, statuses: list[str] | None = None,
     if dry_run:
         report_mod.write_dryrun_report(st)
     else:
-        if any(u.get("status") == "asis" for u in state_mod.units(st).values()):
-            _rehome_after_asis(lib)
         review_mod.write_review_csv(st)
         review_mod.write_unidentified_csv(st)
         report_mod.write_import_report(st)

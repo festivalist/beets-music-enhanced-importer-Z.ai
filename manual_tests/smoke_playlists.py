@@ -130,7 +130,15 @@ P.m3u_dir = lambda: m3u_dir
 # isolate build() from the REAL library (on the Pi it matches
 # 'Smells Like Teen Spirit' to the live Nirvana item, leaving
 # case 5's rebuild nothing to fill)
-P._items_since = lambda ids: items
+def local_file(item):
+    item["path"] = os.path.join(tmp, item["path"].replace("\\", "_").replace(":", ""))
+    with open(item["path"], "ab"):
+        pass
+
+
+for item in items:
+    local_file(item)
+P._library_items = lambda: items
 spec = {"name": "Best of 2026", "entries": [dict(e1), dict(e2), dict(e4)]}
 states = P.build(FakeJob(), [spec], ids_before=set())  # empty diff = all new
 assert len(states) == 1
@@ -149,7 +157,7 @@ print(P.summarize(pl))
 items.append({"id": 9, "path": "C:\\Music\\S\\1991 - Nevermind\\01 Smells Like Teen Spirit.m4a",
               "title": "Smells Like Teen Spirit", "artist": "Nirvana",
               "albumartist": "Nirvana"})
-P._items_since = lambda ids: items
+local_file(items[-1])
 touched = P.rebuild([job_dir])
 assert len(touched) == 1, touched
 assert all(t.get("dest") for t in touched[0]["tracks"]), touched[0]["tracks"]
@@ -210,6 +218,31 @@ class FakeYTJob:
 
 
 os.makedirs(FakeYTJob.job_dir, exist_ok=True)  # no sidecar inside
+from unittest.mock import patch
+
+empty = FakeYTJob()
+empty.files = []
+source = {"title": "Library", "entries": [
+    {"title": "One", "channel": "Band", "id": "a"},
+    {"title": "Two", "channel": "Band", "id": "b"}]}
+with patch.object(P, "_music_info", return_value=source):
+    entries = P.prepare(empty)[0]["entries"]
+assert [e["title"] for e in entries] == ["One", "Two"]
+P._match_entries(entries, [
+    {"artist": "Other", "title": "One", "id": 1, "path": "wrong"},
+    {"artist": "Band", "title": "Two", "id": 2, "path": "right"}])
+assert [e.get("dest") for e in entries] == [None, "right"]
+mixed = P._order_from_info(source, ["Two.m4a"], {})[1]
+assert [e["file"] for e in mixed] == ["youtube:a", "Two.m4a"]
+log = os.path.join(tmp, "somedl.log")
+with open(log, "w", encoding="utf-8") as fh:
+    fh.write("  Downloaded successfully:  2/2 New Artist - One\nVersion\n")
+files = ["New Artist - One Version.m4a"]
+positions = P._download_positions(log, files, 2)
+assert positions == {2: files[0]}
+assert not P._download_positions(log, files, 3)
+mixed = P._order_from_info(source, files, {}, positions)[1]
+assert [e["file"] for e in mixed] == ["youtube:a", files[0]]
 # real _tag_entries is safe on missing files (tag_of swallows errors)
 P._youtube_order = lambda job: ("Echte Reihenfolge", [
     {"file": "f2.m4a", "artist": "A", "title": "T2"},

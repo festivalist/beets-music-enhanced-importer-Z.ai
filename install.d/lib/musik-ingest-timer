@@ -6,12 +6,8 @@
 # Skip sah aus wie ein Defekt und übertönte echte Fehler (16.12.2026:
 # 05:00/05:15/05:30 während Batch b011).
 #
-# flock -n -E 75: belegtes Lock → Exit 75 (EX_TEMPFAIL) → eine Journal-Zeile
-# + Exit 0, die Unit bleibt clean/active. Jeder andere Exit-Code (echter
-# Ingest-Fehler, flock-Fehler wie fehlendes Lock-Verzeichnis) bleibt
-# unverändert stehen → „failed". Randfall, bewusst akzeptiert: würde der
-# Ingest selbst mit genau 75 enden, sähe das wie ein Skip aus — musik.py
-# nutzt 75 nirgends als Exit-Code.
+# Story 5.14: Python besitzt das konfigurierte Lock. Nur der Timer
+# übersetzt Exit 75 in einen erfolgreichen Skip.
 #
 # MUSIK_FLOCK override für den Smoke (Git Bash hat kein flock; gleiche
 # Masche wie MUSIK_BTRFS in install.d/lib/musik-fs-snapshot).
@@ -26,10 +22,15 @@ fi
 lock="$1"
 shift
 
-"$FLOCK_BIN" -n -E 75 "$lock" "$@"
+case "$lock" in
+    --configured|*/state/ingest.lock)
+        # Also accept the old installed unit's positional path on rollout.
+        "$@" ;;
+    *) "$FLOCK_BIN" -n -E 75 "$lock" "$@" ;;
+esac
 rc=$?
 if [ "$rc" -eq 75 ]; then
-    echo "ingest: Lock belegt — Bot-Job läuft, Lauf übersprungen (skip statt failed)"
+    echo "ingest: Lock belegt — Lauf übersprungen (skip statt failed)"
     exit 0
 fi
 exit "$rc"

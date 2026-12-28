@@ -4,6 +4,66 @@
 
 ## 1. Purpose
 
+*Scope change 2026-12-21 (15.9). Replace the mixed tips playlist with
+separate electronic and rock/metal selections. Keep at most one supported
+listening pick per album or EP and avoid overlap. Continue acquiring full
+releases. The handoff can include an explicit song recommendation from
+the original issue without changing the order or identity of tips.*
+
+*Scope change 2026-12-21 (15.3). The Pi ingest maintains one cumulative
+Plexamp playlist for completed daily issues. Include confirmed recordings
+from the existing library and later imports, newest issue first. Verify
+Plex file paths and order, retry missing matches on later ingests and keep
+the acquisition queue independent of playlist delivery.*
+
+*Scope change 2026-12-21 (14.12). Base automatic Plex refreshes on
+committed beets content and pending requests. Use SQLite data_version
+to reuse the content digest within a command, including nested ingest.
+Keep playlist cache invalidation independent.*
+
+*Scope change 2026-12-21 (15.7). At 01:00 Monday in Europe/Berlin,
+recheck only missing recordings from the previous calendar week through
+the existing Pi worker. Keep one persistent attempt per recording per
+week and protect confirmed, running and ambiguous orders. Update the
+daily Telegram message only when a new delivery is confirmed.*
+
+*Scope change 2026-12-21 (15.4). Resolve unknown-format recommendations
+from confirmed Bandcamp album pages. Verify label credits, numbered tracks
+and individual mixes before dispatch through the existing Pi worker.
+Keep the submitted issue immutable and leave ambiguous releases pending.
+Allow abbreviated original-mix tags only for existing library editions
+with matching track position, count and duration.*
+
+*Scope change 2026-12-20 (15.2). An opt-in Pi bot worker consumes confirmed
+daily music tips through the existing queue, checks a beets snapshot,
+requests verified missing recordings from MusicGrabber in staging and
+sends a private Telegram summary. The regular ingest service owns imports.
+The daily Plexamp playlist remains a separate story.*
+
+*Scope change 2026-12-20 (15.1). Test automatic handoff of the music
+section of the daily overview to a separate SQLite store on the Pi.
+Keep undelivered issues on Windows and check repeated delivery. Only
+recommendation metadata enters the dry run. Acquisition, Telegram and
+Plexamp depend on successful verification and remain disabled here.*
+
+*Scope change 2026-12-20 (14.11). Reuse playlist candidate indexes within
+an ingest run and index state filenames by job. Check live paths for matching
+and delivery. Keep Plex confirmations and playlist contents in their JSON files.*
+
+*Scope change 2026-12-20 (14.10). Reuse singleton candidate IDs for one
+unchanged beets library snapshot. Keep the 6.10 identity rules and evaluate
+file quality on each decision.*
+
+*Scope change 2026-12-20 (6.13). The smoke runner tests current source
+in a fresh temporary project per test. Local data and credentials stay
+outside the copy. Service interactions use fixtures or loopback.*
+
+*Scope change 2026-12-18 (5.19). A release check advances the saved
+timestamp only after all artists and pages in the regular window have
+been covered and the report has been written. Partial reports preserve
+the previous window. HTTP 429 and server errors allow two retries with
+backoff. A Retry-After beyond 60 seconds defers the remaining work.*
+
 Build a tool that automatically tags and reorganizes a large personal music library
 (~1000+ albums) against **MusicBrainz**, with **Discogs** as fallback, and brings every
 file into the folder layout, naming, and metadata format defined in `config.yaml` —
@@ -32,6 +92,15 @@ narrow Plex integration — the bot triggers a library-section refresh via the
 Plex HTTP API after each import (config `musik: plex:`). Still out of scope:
 ripping, transcoding the existing library, and everything else Plexamp-side.*
 
+*Scope change 2026-12-18 (3.7). Pause upgrade batches cooperatively at
+durable track boundaries. Record the request before dispatch, retain the
+delivery fence until a verified file receipt is durable, and park uncertain
+or legacy interruptions for investigation. A rescan preserves ownership.*
+
+*Scope change 2026-12-18 (5.15). Standalone genre and cover backfills
+use the configured writer lock per attempt. Release it before waiting,
+report each step separately and propagate any final failure.*
+
 *Scope change 2026-09-21 (Plex playlists): downloaded **playlist** links
 (Spotify `…/playlist/…`, YouTube `…list=…`) additionally become a real
 server-side Plex playlist — m3u from the download sidecar + final library
@@ -39,6 +108,10 @@ paths, uploaded via `POST /playlists/upload` (same endpoint python-plexapi
 uses), so the playlist shows up in Plexamp with original name/order. Still
 out of scope: creating or managing playlists inside Plex/Plexamp itself,
 smart playlists, playlist export.*
+
+*Scope change 2026-12-18 (2.13). Match each playlist position against the
+full library. Reject conflicting artist credits and leave tied matches open.
+One recording may appear at several positions in the same export.*
 
 *Scope change 2026-10-08 (acquisition diversification / MusicGrabber): the
 acquisition stage gets a **second engine** alongside the pinned
@@ -197,11 +270,24 @@ of parking in review.*
 
 ### 4.6 Unmatched files
 
+- *Scope change 2026-12-18 (4.7).* Automatic retries only revisit network
+  failures from the initial selection. An explicit `retry` starts a fresh
+  selection. For as-is imports, derive a missing original year on the
+  incoming items before insertion. No library-wide year repair or move follows.
+- *Scope change 2026-12-18 (4.8).* A source failure without a verified match
+  defers the unit even when its own tags are complete. Only explicit as-is
+  may bypass this after the bounded retries. An upgrade search failure
+  leaves the item open. Reserve `no-source` for completed searches.
 - Audio files that cannot be confidently identified after all attempts **stay in place, untouched**, and are recorded in `unidentified.csv` with reasons — ready for a later `retry` pass (e.g. after metadata improves or files are renamed).
 
 ### 4.7 Duplicates & displaced files
 
 - Detect duplicates; keep the better-quality copy; move the loser to `_trash\<reason>\` (e.g. `better-bitrate`) with a `manifest.csv` entry, per the `musik:` config section.
+- **Album offers (2026-12-16, Story 2.10).** The bot keeps the requested
+  single. Download counts and matching names cannot establish replacement.
+  Any future retirement requires a single tied to the request and a
+  verified, readable copy of the same recording at equal or better quality
+  in the album. Only a logged quarantine move under the ingest lock is allowed.
 
 ### 4.8 Reporting & source-folder lifecycle
 
@@ -216,6 +302,10 @@ All commands are report-only by default; anything that writes is gated behind
 `--fix` / `--apply` / an explicit command.
 
 - **`musik snapshot`** — rotating backups (see §4.1).
+  *Scope change 2026-12-18 (12.9).* Only publish a uniquely named ZIP
+  after a successful database restore and integrity check. Rotation counts
+  verified archives only. The ZIP covers metadata. Audio, jobs and playlists
+  require separate backups.
 - **`musik doctor`** — library health check: dead DB rows, orphan audio files vs
   still-unimported files in `unsorted\`, FLAC bitrot via decode test (`bin\flac.exe`;
   non-FLAC via `fpcalc`, fingerprint-holding items trusted between changes),
@@ -231,13 +321,42 @@ All commands are report-only by default; anything that writes is gated behind
 - **`musik retag`** — re-checks as-is albums against the sources; v1 is
   report-only (`reports/retag-report.md`). The apply step stays in §8.
 - **Track-level duplicates** — `musik dedupe --fingerprint` groups items by
-  AcoustID/fingerprint prefix (same recording under different metadata);
-  report-only until `--apply`. `dedupe --dry-run` still covers album-level.
+  full fingerprint or, if absent, by AcoustID and duration bucket.
+  Only `dedupe --fingerprint --apply` archives eligible singletons.
 - **Loudness** — `replaygain` plugin (ffmpeg backend, bundled `bin\ffmpeg.exe`)
   tags RG track/album gain at import and via one-off backfill; VLC and Plexamp
   consume the tags.
 - **Embedded art** — `embedart` writes the fetched `cover.*` into the files
   (phones/car/players that ignore folder art); one-off backfill done 2026-09-17.
+- **Album-Gap-Fallback (added 2026-12-16, Nutzer-Entscheidung):** bei der
+  Vervollständigung eines TEILWEISE importierten Albums gilt die
+  Qualitätslinie (min_audio_bitrate 192) nicht starr — gibt es für einen
+  fehlenden Track keine Quelle ≥192 kbps, wird eine Quelle ≥64 kbps
+  akzeptiert und organisiert, denn eine Lücke im Album ist schlechter als
+  eine schlechte Kopie (Upgrade-Pfad bleibt offen: sobald eine bessere
+  Quelle auftaucht, ersetzt der 3.3-Mechanismus sie). Gilt NUR für
+  Album-Gap-Füllung, nicht für den allgemeinen Single-Erstimport.
+  **Konkretisierung 2026-12-16 (Story 2.11).** Der Album-Job prüft die
+  gewählte MusicBrainz-Edition anhand einer unabhängigen Soll-Liste
+  (Deezer mit Editionsbindung, MusicBrainz als Rückfall). Nur lesbare
+  beets-Treffer für Disc, Position und Aufnahme zählen. Bei mindestens
+  einem bestätigten Track dürfen freie Positionen unter Ingest-Lock
+  einzeln ergänzt werden. Entscheidend ist die gemessene Bitrate.
+  Die Ausnahme gilt pro Lücke. Die globale MG-Grenze bleibt aktiv.
+  Bei Bitraten-Ablehnung darf yt-dlp dieselbe geprüfte YouTube- oder
+  SoundCloud-Quelle ins Staging laden. Der erneute Bestandsabgleich
+  entscheidet über den Abschluss. Keine automatische Bestandsreparatur,
+  keine Ablösung der Single und keine Änderung der Playlist-Regeln.
+  **Konkretisierung 2026-12-17 (Story 2.12).** Vor dem regulären Import
+  darf eine Lieferung nur als Ganzes einer eindeutigen Edition zugeordnet
+  werden. Ohne Release-ID braucht es bei eindeutigem Künstler und Album
+  mindestens einen übereinstimmenden Track auf derselben Disc und
+  Position. Nur lesbare Bestandsdateien zählen. Widersprüche, gemischte
+  Quellen und Playlists schließen auch das vorzeitige Aussortieren
+  einzelner Tracks aus.
+  Die Prüfung des Downloads erlaubt keine Aussage über die Vollständigkeit
+  des Albums. Die Bitratenregel für die gezielte Nachbeschaffung bleibt
+  auf den Album-Job begrenzt.
 
 ## 5. Acceptance criteria
 
@@ -351,7 +470,130 @@ Junk-Einträge aus der Plex-Bibliothek entfernt (Dateien unberührt)
 — Zahlen s. ToDo 14.8. Einzelfall mit Freigabe, keine Regel: `musik`
 schreibt weiterhin nie in die Plex-Konfiguration (14.7).*
 
+*Scope change 2026-12-19 (Story 9.12). Eine Kandidatenwahl aus Monitor
+oder CSV gilt für die angezeigte ID am gewählten Rang und den angezeigten
+Stand der Unit. Das gilt auch beim Nachholen aus dem Spool. K3 hat die
+eigene Entscheidung `accept3`. Bei Abweichungen ist eine neue Auswahl nötig.*
+
+*Scope change 2026-12-19 (Story 9.13). Zurückgestellte Aktionen gehören
+dem Ingest. Sie bleiben bis zur Quittung am Job gespeichert. Ein
+unterbrochener Versuch wird über seine ID mit dem gespeicherten
+Unit-Status abgeglichen. Bei unklarem Ergebnis unterbleibt die
+automatische Wiederholung, um doppelte Importe zu vermeiden.*
+
+*Scope change 2026-12-19 (Story 9.14). Nur abgeschlossene Jobs zählen
+zur Grenze von 100 Einträgen. Bot und Timer verwerfen veraltete
+Schreibversuche. Der Monitor zeigt alle offenen Aufträge der Sitzung
+und meldet eine abgelaufene Historie nur nach beobachtetem Abschluss.*
+
+*Scope change 2026-12-19 (Story 12.7). Doctor speichert erfolgreiche
+Audioprüfungen mit Dateiversion und Verfahren. Der Bericht weist
+Fingerprint-Stichproben, vollständige FLAC-Tests, Cache-Treffer und
+fehlende Prüfabdeckung getrennt aus. Alte Einträge verfallen.*
+
+*Scope change 2026-12-19 (Story 2.15). Die lokale Playlist-Planung
+ermittelt das MusicGrabber-Staging aus dem gewählten Verzeichnis oder
+dessen direktem Unterordner `musicgrabber`. Damit funktioniert auch der
+Standardpfad ohne Watchlist-API.*
+
+*Scope change 2026-12-18 (Story 8.9). Die Generalprobe des Linux-Installers
+isoliert Antworten, Modulfortschritt und Log für den gesamten Lauf.
+Schreibproben auf dem Ziel erfolgen ausschließlich beim echten Lauf
+mit einer eigenen temporären Datei.*
+
+*Scope change 2026-12-19 (Story 8.10). Der Installer leitet den Bind-Mount
+für MusicGrabber aus der aufgelösten Bibliothek ab. Auch bei einem zuvor
+erfolgreichen Modul prüft er beim Resume erneut die Dateisystem-UUID,
+die Zugriffsrechte und die Identität des eingebundenen Staging-Ordners.*
+
+*Scope change 2026-12-17 (Story 2.14 — Watchlist-Zustellung):
+Ingest verfolgt die geordnete Quelle und die letzte bestätigte M3U
+getrennt. Plex muss die exportierten Pfade in Reihenfolge bestätigen.
+Offene Zustellungen aktiver Watchlists werden pro Lauf begrenzt am
+bisherigen M3U-Pfad wiederholt. Keine automatische Löschung leerer
+Playlists und keine zusätzlichen Bibliotheks-Scans.*
+
+*Scope change 2026-12-17 (Story 12.5, §4.8). Cleanup und Ingest verwenden
+dieselbe Prüfung für Quellreste. Innerhalb der Bibliothek ist nur der
+Eingangsbereich zulässig. Für externe und interne Quellen müssen ein
+abgeschlossener Import im Unit-State und eine erfolgreiche DB-Prüfung
+vorliegen. Unbekannte oder aktive Inhalte bleiben erhalten. Die separaten
+Ingest-Durchläufe für Begleitdateien und leere Ordner entfallen.*
+
+*Scope change 2026-12-17 (Story 12.6). Doctor und Report verwenden dieselbe
+Dateiprüfung als Batch-Gate. Unklare Zugriffe sperren die Reparatur.
+Fehlende Rows dürfen nur nach erneuter Prüfung unter Schreibsperre gemeinsam
+ausgebucht werden. Der Exit-Status meldet den Befund vor der Reparatur.*
+
+*Scope change 2026-12-17 (Story 12.8). Die Quarantäne protokolliert vor
+jedem Move die Dateizuordnung und vor jeder Ordnerleerung die betroffenen
+Dateien samt Snapshot. Sie bestätigt den Abschluss im bestehenden CSV.
+Ungeklärte Vorgänge und DB-Verweise auf fehlende Quellen sperren die
+Leerung. Der Wechsel der beets-Einträge bei Upgrades bleibt Teil von 6.11.*
+
+*Scope change 2026-12-17 (Story 5.14). CLI, Timer und Bot koordinieren
+Bibliothek und Unit-State über dieselbe Schreibsperre im konfigurierten
+State-Verzeichnis. Die laufende Aktion darf sie im selben Thread erneut
+verwenden. Der Timer überspringt belegte Termine. Veraltete State-Stände
+dürfen neuere Entscheidungen nicht überschreiben.*
+
+*Scope change 2026-12-17 (Story 3.4). Automatische Track-Upgrades
+benötigen auch bei Wiederaufnahme eine lesbare Referenz, passende Dauer,
+widerspruchsfreie Versionsangaben und einen erfolgreichen Vergleich
+beider Audio-Fingerprints. Erst dann darf musik die Bestands-Tags
+schreiben. Der Import setzt einen bestätigten Tag-Rücklesetest voraus.*
+
+*Scope change 2026-12-17 (Story 3.5). Ein Upgrade darf ausschließlich
+die neue Datei seines abgeschlossenen MusicGrabber-Auftrags übernehmen.
+musik reserviert sie außerhalb des normalen Ingests und prüft beim
+Wiederöffnen Besitzer, Pfad und Inhalt. Solange eine Lieferung ungeklärt
+ist, bleibt der betroffene Singles-Eingang für den Ingest gesperrt.*
+
+*Scope change 2026-12-17 (Story 3.6). Ein Track-Upgrade erhält die
+beets-ID, Albumzugehörigkeit und Playlistpositionen. Die bisherige Datei
+bleibt bis zur bestätigten Umstellung verfügbar. Für einen Albumersatz
+muss jede Position derselben Edition durch eine mindestens gleichwertige
+Aufnahme belegt sein. Bis zum gesicherten Wechsel aus 6.11 bleiben
+allgemeine Ersetzungen zurückgestellt.*
+
 *Scope change 2026-12-17 (Story 4.6). Die automatische Albumentscheidung
 prüft den Künstler gegen dieselbe Tag-Auswertung wie die beets-Suche.
 Eine passende Ordnerangabe darf einen Künstlerkonflikt nicht überstimmen.
 Die gesonderte Prüfung für Kompilationen bleibt bestehen.*
+
+*Scope change 2026-12-18 (Story 8.11). Windows veröffentlicht jede
+Kopie per Umbenennung innerhalb der Dropzone. Bis dahin schützen die
+Punktordner-Filter von Scan und Cleanup die Übergabe. Beim lokalen Import
+stoppt ein fehlgeschlagener Schritt die Verarbeitung der gesamten Auswahl.*
+
+*Scope change 2026-12-18 (Story 6.11). Eine automatische Qualitätswahl
+setzt getrennte, dekodierbare Dateien voraus. ID-gebundene Track-Upgrades
+und Fingerprint-Bereinigungen protokollieren den Wechsel über DB,
+Playlistpfade und Quarantäne hinweg. Ohne eindeutige Zuordnung bleibt
+der Ersatz zurückgestellt. Der allgemeine Albumersatz bleibt gesperrt.*
+
+*Scope change 2026-12-18 (Story 6.12). Für beide Dedupe-Modi schließen
+sich `--dry-run` und `--apply` aus. Die explizite Vorschau liest eine
+temporäre SQLite-Kopie, damit auch beets-Migrationen die Originaldatenbank
+unverändert lassen. Sie startet weder Wiederherstellung noch Plex-Sync.*
+
+*Scope change 2026-12-18 (Story 6.14). Bei ungeklärtem Dateizugriff
+wartet die gesamte Import-Unit auf den nächsten Scan. Die automatische
+Quarantäne als `corrupt` setzt einen reproduzierbaren Formatbefund für
+dieselbe Dateiversion mit unveränderter SHA-256 voraus. Das gilt auch
+für As-is.*
+
+## 2026-12-22 – YouTube-Playlists aus dem Bestand
+
+Der Bot darf fehlende Downloads über exakte Künstler- und Titeltreffer
+in beets ergänzen. Auch bei null Downloads kann so eine Playlist entstehen.
+Der Downloadstatus bleibt vom Erfolg der Playlist getrennt.
+
+## 2026-12-22 – Quellaufnahme bei YouTube-Playlists (2.19)
+
+Neue YouTube-Playlist-Aufträge laden die verlinkte Aufnahme direkt über
+yt-dlp in den Eingang. Die Quell-ID bleibt in der M4A-Datei erhalten.
+Katalogtreffer dürfen die Version nicht ändern. Bei fehlendem Download
+bleibt die Bestandsergänzung möglich, wenn Künstler und Titel einschließlich
+Versionszusatz stimmen, die Dauer höchstens drei Sekunden abweicht und
+keine widersprechende Quell-ID vorliegt. beets verwaltet die Bibliothek.

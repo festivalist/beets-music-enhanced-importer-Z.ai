@@ -102,9 +102,7 @@ else
         || finish fail "Self-Test fehlgeschlagen — Ursache beheben, dann --resume"
 fi
 
-# The ingest unit flocks state/ingest.lock; the app creates state/ only
-# lazily on its first state write — on a fresh box the timer failed with
-# EX_NOINPUT until then (live case EPIC 7 migration, 2026-10-10).
+# Default state directory. Python creates a configured alternative on demand.
 run mkdir -p "$PROJECT_DIR/state"
 
 # --- systemd service for the bot + ingest timer ----------------------------------
@@ -149,11 +147,8 @@ EOF
         echo "    note: no telegram_token.json yet — service will idle-error until created."
 
     step "Installing ingest timer (musik-ingest: MusicGrabber staging -> beets -> Plex)"
-    # flock -n: skip if a previous run still holds the lock (long imports);
-    # the bot does not take this lock — a rare collision errors one side,
-    # the timer simply retries 15 minutes later. The wrapper (Story 5.10)
-    # turns that designed skip from a red „failed" into one journal line
-    # with exit 0; every real failure keeps failing the unit.
+    # The CLI resolves musik.state_dir and locks once. Only the timer
+    # translates writer contention (75) into a successful skipped tick.
     SCRIPT_SRC="$INSTALLER_PROJECT_DIR/install.d/lib/musik-ingest-timer"
     [[ -f "$SCRIPT_SRC" ]] || finish fail "install.d/lib/musik-ingest-timer fehlt im Repo"
     sudocmd install -m 0755 "$SCRIPT_SRC" /usr/local/bin/musik-ingest-timer
@@ -166,7 +161,7 @@ After=network-online.target
 Type=oneshot
 User=$RUN_USER
 WorkingDirectory=$PROJECT_DIR
-ExecStart=/usr/local/bin/musik-ingest-timer $PROJECT_DIR/state/ingest.lock $PROJECT_DIR/.venv/bin/python -u musik.py ingest
+ExecStart=/usr/local/bin/musik-ingest-timer --configured $PROJECT_DIR/.venv/bin/python -u musik.py ingest
 EOF
     sudocmd tee /etc/systemd/system/musik-ingest.timer >/dev/null <<EOF
 [Unit]

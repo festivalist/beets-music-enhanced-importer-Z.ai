@@ -11,10 +11,11 @@ the snapshot/monitor paths never hit the network; the bot re-checks on
 a timer and notifies the allowlist chats on the fresh→stale edge.
 """
 
-import json
 import os
 import time
 import urllib.request
+from urllib.error import HTTPError
+from urllib.parse import urlsplit
 
 # Revalidate at most this often (the bot's timer honours this).
 CHECK_INTERVAL = 6 * 3600
@@ -51,9 +52,14 @@ def classify(status_code: int, location: str | None) -> str:
     """200 → fresh; a redirect to Google's login → stale; else unknown."""
     if status_code == 200:
         return "fresh"
-    if 300 <= status_code < 400 and location and \
-            "accounts.google.com" in location:
-        return "stale"
+    if status_code in (301, 302, 303, 307, 308) and location:
+        try:
+            target = urlsplit(location)
+            if (target.scheme in ("", "https") and target.hostname == "accounts.google.com"
+                    and target.username is None and target.port in (None, 443)):
+                return "stale"
+        except ValueError:
+            pass  # malformed Location
     return "unknown"
 
 
@@ -90,7 +96,8 @@ def check(path: str | None, fetcher=None) -> dict:
         })
     except Exception as exc:
         result["state"] = "unknown"
-        result["detail"] = f"Prüfung nicht möglich: {str(exc)[:80]}"
+        # Transport errors can echo the Cookie header into the monitor.
+        result["detail"] = f"Prüfung nicht möglich ({type(exc).__name__})"
         _last.update(result)
         return result
     verdict = classify(code, location)
@@ -119,8 +126,14 @@ def _http_get(url: str, headers: dict) -> tuple[int, str | None]:
     """Real opener: GET without following redirects; returns (code, location)."""
     req = urllib.request.Request(url, headers=headers)
     opener = urllib.request.build_opener(_NoRedirect)
-    with opener.open(req, timeout=15) as r:
-        return r.status, r.headers.get("Location")
+    try:
+        response = opener.open(req, timeout=15)
+    except HTTPError as exc:
+        # urllib raises for redirects rejected by _NoRedirect. The exception
+        # itself owns the original response, including its Location header.
+        response = exc
+    with response:
+        return response.code, response.headers.get("Location")
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):

@@ -32,8 +32,7 @@ def fake_tag(f: str, field: str) -> str:
 
 
 scan_mod.tag_of = fake_tag
-scan_mod.readable_file = lambda p: os.path.isfile(p) and \
-    os.path.normcase(p) not in CORRUPT
+scan_mod._format_error = lambda p: "unrecognized" if os.path.normcase(p) in CORRUPT else ""
 
 
 def build(rel: str, files: list[tuple[str, dict[str, str]]] = (),

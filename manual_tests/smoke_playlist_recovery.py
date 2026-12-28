@@ -154,8 +154,7 @@ for it in lib_items:
         os.makedirs(os.path.dirname(it["path"]), exist_ok=True)
         with open(it["path"], "w") as fh:
             fh.write("x")
-P._items_since = lambda ids: [it for it in lib_items
-                              if os.path.isfile(it["path"])]
+P._library_items = lambda: lib_items
 stale = [it for it in P._items_since(None) if "fetch-x" in it["path"]]
 assert stale == [], stale
 print("3a) stale rows with dead paths filtered OK")
@@ -248,9 +247,10 @@ live_staging = os.path.join(incoming, "fetch-20261118-150000-spotify-live")
 os.makedirs(live_staging)
 gone_staging = os.path.join(incoming, "fetch-20261118-160000-spotify-gone")
 pending_pl = {"job_id": os.path.basename(gone_staging), "name": "Klare Kante",
-              "tracks": [{"file": "a", "title": "Eins", "dest": "x"}]}
+              "tracks": [{"file": "a", "title": "Eins", "dest": lib_items[0]["path"]}]}
 uploaded_pl = dict(pending_pl, job_id="uploaded-job")
 uploaded_pl["plex"] = {"uploaded": 123.0, "message": "ok"}
+pending_pl.update(m3u=m3u_v1, plex_pending=True, plex={"uploaded": 122.0})
 P._save_state(pending_pl)
 P._save_state(uploaded_pl)
 
@@ -313,7 +313,10 @@ def fake_run_fetch(inputs, resume_dir=None, **kw):
     fj = F.FetchJob(job_id=os.path.basename(resume_dir), kind="spotify",
                     tool="spotdl", query=inputs[0], job_dir=resume_dir,
                     log_path=os.path.join(tmp, "fake.log"))
+    fj.files, fj.returncode, fj.added = ["track"], 0, 1
     fj.outcomes = [("auto", "A - Eins")]
+    fj.files = ["Eins.m4a"]
+    fj.returncode = 0
     return [fj]
 
 
@@ -321,7 +324,8 @@ F.run_fetch = fake_run_fetch
 
 
 def fake_import(fjob):
-    fjob.playlists = []
+    fjob.added = 1
+    fjob.playlists = [{"matched": 1, "name": "Test", "tracks": [{"dest": "a"}]}]
     return []
 
 
@@ -330,7 +334,22 @@ F._import_job = fake_import
 sent: list[str] = []
 B.plex_mod.refresh_library = lambda: (True, "Plex aktualisiert")
 msgs = B._deliver_fetch(fake_run_fetch(["q"], resume_dir=live_staging), sent.append)
-assert len(msgs) == 1 and msgs[0].startswith("q"), msgs
+assert msgs.applied == 1 and msgs.messages[0].startswith("q"), msgs
+from unittest.mock import patch
+
+failed_job = F.FetchJob("empty", "youtube", "somedl",
+                        "https://youtube.com/playlist?list=PLx", live_staging, "",
+                        timed_out=True, returncode=-9)
+with patch.object(P, "prepare", return_value=[{}]), \
+        patch.object(P, "build", return_value=[{"matched": 1, "name": "Bestand",
+                                               "tracks": [{"dest": "a"}]}]), \
+        patch.object(P, "upload", return_value=["geliefert"]) as upload, \
+        patch.object(J, "update_job") as update, patch.object(F, "_import_job") as imp:
+    B._finish_fetch({"id": "empty"}, sent.append, [failed_job])
+    assert update.call_args.kwargs["status"] == "error"
+    assert "Zeitlimit" in sent[-1] and "geliefert" in sent[-1]
+    imp.assert_not_called()
+    upload.assert_called_once()
 print("7a) _deliver_fetch shared path OK")
 
 # resume with staging: continues download IN PLACE (no new job dir)
@@ -349,7 +368,13 @@ B.playlists_mod.state_for_job = fake_state_for_job
 B._execute_fetch_resume(stored["pending"], sent.append)
 stored = {j["id"]: j for j in J.load_jobs()}
 assert stored["pending"]["status"] == "done", stored["pending"]
-assert any("Playlist nachgeholt" in m for m in sent), sent
+assert "2 Track(s) verfügbar" in sent[-1] and not pending_pl["plex_pending"]
+B.plex_mod.upload_playlist = lambda *a, **kw: (False, "1/2 Tracks übernommen")
+B._execute_fetch_resume(stored["pending"], sent.append)
+assert "1/2" in sent[-1] and "nachgeholt" not in sent[-1]
+assert pending_pl["plex_pending"]
+assert J.get_job("pending")["status"] == "partial"
+B.plex_mod.upload_playlist = fake_upload
 print("7c) resume without staging: playlist upload only OK")
 
 # resume with nothing left: honest error
@@ -422,7 +447,7 @@ rep_items = [
     {"id": 13, "path": still_there, "title": "Bleibt", "artist": "C",
      "albumartist": "C"},
 ]
-P._items_since = lambda ids: rep_items
+P._library_items = lambda: rep_items
 touched = P.repath()
 rp = [pl for pl in touched if pl.get("name") == "Upgrade Liste"]
 assert len(rp) == 1, touched

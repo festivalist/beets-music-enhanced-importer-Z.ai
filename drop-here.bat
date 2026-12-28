@@ -6,21 +6,21 @@ rem and empties the dropzone. Sources stay on this PC (delete by hand).
 rem
 rem Override the target share by setting the MUSIK_DROP environment
 rem variable, e.g.:  setx MUSIK_DROP \\192.168.50.99\Musik
-setlocal EnableDelayedExpansion
+setlocal DisableDelayedExpansion
 set "SHARE=%MUSIK_DROP%"
 if "%SHARE%"=="" set "SHARE=\\192.168.50.43\Musik"
 set "DROPZONE=%SHARE%\_incoming\windows"
 
 if "%~1"=="" (
     echo Drag ^& drop one or more music folders onto this file.
-    echo Target: %DROPZONE%
+    echo Target: "%DROPZONE%"
     pause
     exit /b 1
 )
 
 rem Probe the share once before copying anything.
 if not exist "%DROPZONE%\" (
-    echo Dropzone not reachable: %DROPZONE%
+    echo Dropzone not reachable: "%DROPZONE%"
     echo Check that the Pi is up and that this user may write the share.
     pause
     exit /b 1
@@ -28,6 +28,7 @@ if not exist "%DROPZONE%\" (
 
 set /a TOTAL=0
 set /a IDX=0
+set /a FAILED=0
 for %%X in (%*) do set /a TOTAL+=1
 
 :loop
@@ -35,44 +36,58 @@ if "%~1"=="" goto done
 set /a IDX+=1
 echo.
 echo ============================================================
-echo  folder %IDX% of %TOTAL% : %~nx1
+echo  folder %IDX% of %TOTAL% : "%~nx1"
 echo ============================================================
-call :copyone "%~f1" "%~nx1"
+set "SRC=%~f1"
+set "BASE=%~nx1"
+call :copyone
+if errorlevel 1 set /a FAILED+=1
 shift
 goto loop
 
 :done
 echo.
-echo Fertig: %TOTAL% Ordner im Staging. Der Pi importiert sie beim
-echo naechsten Timer-Lauf (15-Minuten-Takt) und leert die Dropzone.
+set /a OK=TOTAL-FAILED
+echo Im Staging: %OK% von %TOTAL%. Fehler: %FAILED%.
+echo Der Pi importiert vollstaendige Kopien beim naechsten Timer-Lauf.
 echo Status im Blick behalten: Telegram-Bot /status oder Plexamp.
 pause
+if %FAILED% neq 0 exit /b 1
 exit /b 0
 
 :copyone
-rem %1 = absolute source path, %2 = display/target name
-set "SRC=%~f1"
-set "BASE=%~2"
+rem Dot directories are excluded by scan and cleanup. Never reuse a partial copy.
 if "%BASE%"=="" set "BASE=musik-%RANDOM%"
-set "DEST=%DROPZONE%\%BASE%"
-if exist "%DEST%\" call :uniquename
-mkdir "%DEST%" >nul 2>&1
+if "%BASE:~0,1%"=="." set "BASE=musik-%BASE%"
+rem Simultaneous cmd instances can start with the same random seed.
+set /a TRIES=0
+:reserve
+set /a TRIES+=1
+if %TRIES% gtr 20 goto failed
+set "PART=%DROPZONE%\.drop-%RANDOM%-%RANDOM%"
+mkdir "%PART%" 2>nul && goto copy
+if exist "%PART%" goto reserve
+goto failed
+:copy
 rem /E all subdirs, /R:2 /W:2 retries, /NFL /NDL /NJH /NJS compact;
 rem robocopy exit level ^<8 means success.
-robocopy "%SRC%" "%DEST%" /E /R:2 /W:2 /NP /NFL /NDL /NJH /NJS
-if errorlevel 8 (
-    echo  FEHLER beim Kopieren von %BASE% - bitte erneut versuchen.
-) else (
-    echo  OK - liegt im Staging, der Pi uebernimmt es automatisch.
-)
-goto :eof
-
-:uniquename
-rem Append -2, -3, ... on collision so two different drops of
-rem same-named folders never merge into one album dir.
+robocopy "%SRC%" "%PART%" /E /R:2 /W:2 /NP /NFL /NDL /NJH /NJS
+if errorlevel 8 goto failed
+if not errorlevel 0 goto failed
+rem REN takes a leaf name, cannot merge folders or cross volumes.
+set "NAME=%BASE%"
 set /a N=1
 :uniqueloop
+if not exist "%DROPZONE%\%NAME%" goto publish
 set /a N+=1
-set "DEST=%DROPZONE%\%BASE%-%N%"
-if exist "%DEST%\" goto uniqueloop
-goto :eof
+set "NAME=%BASE%-%N%"
+goto uniqueloop
+
+:publish
+ren "%PART%" "%NAME%" || goto failed
+echo  OK - "%NAME%" liegt im Staging.
+exit /b 0
+
+:failed
+echo  FEHLER - "%SRC%" nicht freigegeben. Quelle behalten und erneut versuchen.
+exit /b 1
