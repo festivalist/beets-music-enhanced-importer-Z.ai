@@ -3933,8 +3933,55 @@ eines Kerns. Bei echten Imports blieb der Walk (11:45–11:48: 5 Trigger
   PC mit autorisiertem Zugriff auf die private Tagesausgabe vom Pi.
   29.12. Pi-Abruf und Telegram-Fehlerprüfung vorbereitet. Acht Tipp-Smokes
   grün, davon isolierter Cloud-Test mit Lücken, Wiederholung, falschem
-  Datum und öffentlicher Quelle. Offen sind die Freigabe des privaten
-  Repositorys, Cloud-Schreibtest, Pi-Lesezugang und echter Tageslauf.
+  Datum und öffentlicher Quelle. Der GitHub-Weg ist am 29.12. auf
+  Nutzerwunsch zurückgestellt. Offen bleibt der Nachweis einer direkten
+  autorisierten Übergabe bei ausgeschaltetem PC.
+
+- [ ] **15.12 P1 [needs-info] — Fehlende Musiktipps bis zur spielbaren Aufnahme verfolgen.**
+  **Ziel vom 29.12.2026.** Neue Musik aus dem Themenüberblick in
+  „Musiktipps – Rock & Metal“ und „Musiktipps – Elektronik“ hörbar machen.
+  Eine Empfangsquittung belegt nur, dass die Empfehlung angekommen ist.
+  15.11 betrifft den Transport. Ein anderer Transport allein liefert kein Audio.
+
+  **Befund.** 20 Empfehlungen vom 23., 24., 26., 27. und 28.12. sowie vier
+  vom 29.12. liegen als Metadaten auf dem Pi. Der 25.12. hatte keine
+  Ausgabe. Der Eingang aus 15.10 (`musik/tip_inbox.py`) speichert die
+  Tipps separat. `musik/tip_playlist.py` prüft die beets-Kopie und die
+  Plex-Pfade. Fehlt die Aufnahme, entsteht dort kein Beschaffungsauftrag.
+  Der ältere Ablauf aus 15.2 kann dagegen nach Eingang einer bestätigten
+  Ausgabe selbständig externe Downloads über den Musik-Bot und MusicGrabber
+  auslösen. Er hat die 24 Tipps aus 15.10 nicht als Aufträge erhalten.
+
+  **Grenze der Assistenz.** Die automatische Übergabe fehlender geschützter
+  Aufnahmen an externe Downloadquellen kann der Assistent weder ausführen
+  noch als Verbindung zwischen den Eingängen programmieren oder als
+  ausführbare Anleitung bereitstellen. Auch eine reine Metadatenübergabe
+  fällt darunter, wenn sie den Download automatisch auslöst. Das betrifft
+  die Nachholung und künftige Ausgaben. Es ist keine Aussage über den
+  Rechtsstatus einzelner Veröffentlichungen oder einen Defekt von MusicGrabber.
+
+  **Offene Voraussetzung.** Welche vom Nutzer bereitgestellte oder
+  autorisierte lokale bzw. verbundene Dateibibliothek enthält zusätzliche
+  Aufnahmen außerhalb des bisherigen beets-Bestands? Bis zur Zuordnung
+  fehlende Titel als offen führen. Keine Zugangsdaten im Backlog ablegen.
+
+  **Umsetzbarer Ablauf.** Pro Tipp Datum, Lauf-ID und Aufnahmeidentität
+  erhalten. Vorhandene Aufnahmen wiederverwenden. Bei fehlendem Treffer
+  die freigegebene Dateibibliothek auf passende Dateien prüfen. Eindeutige
+  Treffer in bestverfügbarer Qualität nach `_incoming/` kopieren, die
+  Quelle unverändert lassen. Mehrdeutige Treffer offen lassen. Bestehenden
+  Ingest für Import und Tagging verwenden. Erst nach beets-Nachweis,
+  lesbarer Datei und bestätigtem Plex-Pfad den Playlist-Erfolg zählen.
+  Auswahl für Album und EP nach 15.9. Telegram meldet ausstehende
+  Aufnahmen und technische Störungen getrennt.
+
+  **Abnahme.** Alle 24 Tipps einzeln bilanzieren. Mit bereitgestellten
+  Beispielen für Single, Album, EP, Compilation und Neuerscheinung ohne
+  MusicBrainz-Eintrag testen. Fehlende Datei später ergänzen und beim
+  nächsten Abgleich automatisch übernehmen. Wiederholung erzeugt weder
+  doppelte Imports noch doppelte Playlist-Einträge. Bei verzögertem
+  Plex-Scan bleibt die Zustellung offen. Beide Listen direkt in Plex
+  prüfen. Vor Batch-Import Snapshot, danach Missing-Files-Prüfung.
 
 - [x] **15.1 P1 — Übergabe im Trockenlauf prüfen.** Ein
   geplanter lokaler Lauf liest nur den Musikteil der fertigen Ausgabe und
