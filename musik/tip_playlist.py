@@ -46,7 +46,7 @@ def _issues():
                 continue
             song = tip.get("pick") or (tip["title"] if tip["kind"] == "track" else None)
             tracks = [dict(artist=tip["artist"], title=song)] if song else []
-            ordered.append((issue["date"], dict(tip, local_only=True), json.dumps(tracks)))
+            ordered.append((issue["date"], dict(tip, local_day=issue["date"]), json.dumps(tracks)))
     return [(tip, raw) for _, tip, raw in sorted(ordered, key=lambda x: x[0], reverse=True)]
 
 
@@ -110,7 +110,7 @@ def _build(lib, rows, root, excluded):
         album = _identity(tip["artist"], tip["title"])
         if not lane or album in albums:
             continue
-        if not tracks and tip.get("local_only"):
+        if not tracks and tip.get("local_day"):
             names = {i.title for i in index[norm(primary(tip["artist"]))]
                      if i and i.title and _identity(i.artist, i.album or "") == album}
             if len(names) == 1:
@@ -143,6 +143,8 @@ def _build(lib, rows, root, excluded):
         entries.append(dict(lane=lane, item_id=best.id, dest=dest, stamp=_stamp(dest),
                             artist=" ".join(best.artist.splitlines()),
                             title=" ".join(best.title.splitlines())))
+        if tip.get("local_day"):
+            entries[-1]["day"] = tip["local_day"]
     return entries
 
 

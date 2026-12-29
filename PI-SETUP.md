@@ -810,7 +810,8 @@ Die Datei `install.d/musik-tip-watch.cron` als root mit Modus 0644 nach
 `/etc/cron.d/musik-tip-watch` installieren (Nutzer pi, Projekt ~/musik).
 Ab 11 Uhr Ortszeit zählt der heutige Eingang. Die Prüfung umfasst sieben
 Tage, vier erwartete Tipps, 90 Minuten Ingest-Toleranz und beide
-Plex-Listen. Nur ein privater Bot-Empfänger ist zulässig. Änderungen
+Plex-Listen. Für den fälligen Tag werden auch Genres ohne neuen
+Bibliothekstreffer gemeldet. Nur ein privater Bot-Empfänger ist zulässig. Änderungen
 und Entwarnung werden quittiert, fehlgeschlagene Meldungen wiederholt.
 Ohne `--notify` prüft `.venv/bin/python -m musik.tip_watch` lokal.
 Bei komplettem Pi-Ausfall kann der Pi selbst keine Meldung schicken.

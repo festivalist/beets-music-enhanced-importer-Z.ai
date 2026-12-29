@@ -503,7 +503,7 @@ The source task is unchanged. The schedule belongs to this device.
 
 Since 2026-12-29 the playlist schedule uses a separate metadata inbox.
 Use `.venv\Scripts\python.exe -m musik.tip_inbox put` with the issue JSON
-described below on stdin. The local pinned SSH helper under
+described below on stdin. PowerShell 7 runs the pinned SSH helper under
 `%LOCALAPPDATA%\MusicBrainz-automated\pi.ps1` sends it to the Pi.
 `retry` resends unsent days in `state/listening`. A confirmed receipt
 renames the local file to .sent. Read the linked ChatGPT thread for gaps.

@@ -30,6 +30,15 @@ def findings(now):
     try:
         state = json.loads((root / "tips-plex.json").read_text())
         cfg = pl.plex.plex_config()
+        day = due.isoformat()
+        if issues.get(day, {}).get("tips"):
+            source = inbox.folder() / (day + ".json")
+            if pulse.exists() and pulse.stat().st_mtime >= source.stat().st_mtime:
+                for lane in (pl.ROCK, pl.ELECTRONIC):
+                    if (any(pl._lane(t["genre"]) == lane for t in issues[day]["tips"])
+                            and not any(t.get("day") == day and t["lane"] == lane
+                                        for t in state["tracks"])):
+                        problems.append(day + " " + lane + " ohne neuen Bibliothekstreffer")
         for title in (pl.ROCK, pl.ELECTRONIC):
             remote, parts = pl._remote(cfg, state["targets"][title], title)
             expected = [t["dest"] for t in state["tracks"] if t["lane"] == title]

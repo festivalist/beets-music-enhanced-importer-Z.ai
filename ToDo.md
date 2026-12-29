@@ -3926,6 +3926,9 @@ eines Kerns. Bei echten Imports blieb der Walk (11:45–11:48: 5 Trigger
   Plex-Listen gegen den Bestand prüfen und Ausfälle vom Pi per Telegram melden.
   Sieben Tipp-Smokes grün, einschließlich Teilausgabe, Replay, EP,
   Single, Album, Playlist und Telegram-Fehlerzustand. Kein Import/Fetch.
+  Live 29.12. 20 Empfehlungen aus fünf Ausgaben bestätigt, am 25.12.
+  keine Ausgabe. Keine neuen Bestandstreffer. PowerShell 7 und explizites
+  UTF-8 für die Wiederholung auf Windows geprüft.
 - [ ] **15.11 P1 — Windows-Abhängigkeit auflösen.** Abnahme bei ausgeschaltetem
   PC mit autorisiertem Zugriff auf die private Tagesausgabe vom Pi.
 

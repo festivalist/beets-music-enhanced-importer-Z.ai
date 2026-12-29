@@ -65,7 +65,7 @@ def send(issue):
     encoded = base64.b64encode(json.dumps(issue).encode()).decode()
     command = ("cd ~/musik && flock ~/.local/state/musik/listening.lock "
                ".venv/bin/python -m musik.tip_inbox receive " + encoded)
-    result = subprocess.run(["powershell.exe", "-NoProfile", "-File", str(helper),
+    result = subprocess.run(["pwsh.exe", "-NoProfile", "-File", str(helper),
                              "-Command", command], check=True, capture_output=True,
                             timeout=60, text=True,
                             env={k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"})
@@ -97,7 +97,7 @@ def main():
     failed = []
     for path in sorted(out.glob("????-??-??.json")):
         try:
-            receipt = send(json.loads(path.read_text()))
+            receipt = send(json.loads(path.read_text(encoding="utf-8-sig")))
             print(json.dumps(receipt))
             if receipt["rejected"]:
                 failed.append(path.stem)
