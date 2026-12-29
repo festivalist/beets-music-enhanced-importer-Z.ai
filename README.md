@@ -271,6 +271,8 @@ track if its title and at least two artist credits still agree.
 The saved track's `unmatched_reason` distinguishes
 `no_match`, `ambiguous` and `collision` (competing source IDs).
 
+While Plex has a deferred library scan, watchlists keep their last
+delivery and their retry budget. Ingest retries after requesting the scan.
 For MusicGrabber watchlists, ingest compares the ordered source tracks
 even when the length is unchanged. After a failed or partial upload,
 the next ingest with the watchlist available retries the same M3U path

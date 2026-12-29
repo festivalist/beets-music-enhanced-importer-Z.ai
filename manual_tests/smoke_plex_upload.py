@@ -235,6 +235,13 @@ PL._library_items = original_items
 current = source[1:]
 changed = IN._build_plans(plans())
 assert [t["dest"] for t in changed[0]["tracks"]] == [i["path"] for i in items[1:]]
+with patch.object(PX, "has_pending_refresh", return_value=True), patch.object(PX, "upload_playlist") as send:
+    for _ in range(4):
+        assert "wartet" in str(PL.upload(changed))
+    send.assert_not_called()
+deferred = PL._load_state("mg-Mix")
+assert deferred["plex"] == confirmed and PL.needs_upload(deferred)
+assert not deferred.get("plex_failures")
 PX.requests.post = lambda *a, **kw: FakeResp(503)
 assert "503" in str(PL.upload(changed))
 saved = PL._load_state("mg-Mix")

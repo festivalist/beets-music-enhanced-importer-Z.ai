@@ -513,6 +513,9 @@ vermuteten Symptome „Plex-Analyse" und „PMS zu langsam":
    entweder `no_match` (kein passender Treffer), `ambiguous` (mehrdeutig)
    oder `collision` (konkurrierende Quell-IDs). Nur bei gleicher Aufnahme-ID
    oder identischem vollständigem Fingerabdruck entscheidet die Qualität.
+   Solange der Plex-Scan aussteht, bleibt die bisherige Plex-Liste erhalten.
+   Der Timer versucht den Upload nach der Scan-Anforderung erneut, ohne
+   während der Wartezeit das Wiederholungslimit zu belasten.
    **Nach jedem Pull, der `musik/*.py` ändert, `musik-bot` neu starten**
    — nicht aufschieben, auch nicht weil „ein Job queued ist": der Bot
    importiert viele Module erst bei Gebrauch, ein Prozess, der vor dem

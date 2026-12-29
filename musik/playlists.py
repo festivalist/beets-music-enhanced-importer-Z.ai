@@ -1038,6 +1038,13 @@ def upload(states: list[dict]) -> list[str]:
     for pl in states:
         if not pl.get("m3u"):
             continue
+        if pl.get("watchlist") and plex_mod.has_pending_refresh():
+            # PMS silently omits paths it hasn't indexed yet. Keep the
+            # previous playlist and retry budget until the scan is requested.
+            pl["plex_pending"] = True
+            _save_state(pl)
+            msgs.append(f"{pl['name']}: Upload wartet auf ausstehenden Plex-Scan")
+            continue
         verified = [t for t in pl.get("tracks", []) if "video_id" in t and t.get("dest")]
         if verified:
             from . import yt_playlist as yt

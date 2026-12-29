@@ -1,5 +1,9 @@
 # ToDo — offene Punkte & Story-Backlog
 
+- [x] 2.23 **Watchlist-Upload nach Plex-Scan (29.12.2026)**
+  Während eines verschobenen Scans die bisherige Plex-Liste erhalten und
+  das Wiederholungslimit erst nach einer tatsächlichen Übertragung belasten.
+
 - [x] 2.22 **Importbelege für Watchlists (29.12.2026)**
   Bei abweichenden Künstlerangaben eindeutige MusicBrainz-Zuordnungen aus
   dem Import derselben Playlist mit dem aktuellen Bestand abgleichen.
