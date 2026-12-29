@@ -3921,6 +3921,14 @@ eines Kerns. Bei echten Imports blieb der Walk (11:45–11:48: 5 Trigger
 
 ## EPIC 15 — Musiktipps aus dem täglichen Themenüberblick (Start 2026-12-20)
 
+- [x] **15.10 P1 — Tagesausgaben unabhängig von der Beschaffung abgleichen.**
+  Gültige Tipps einzeln retten, Lücken aus dem Chat nachlesen, beide
+  Plex-Listen gegen den Bestand prüfen und Ausfälle vom Pi per Telegram melden.
+  Sieben Tipp-Smokes grün, einschließlich Teilausgabe, Replay, EP,
+  Single, Album, Playlist und Telegram-Fehlerzustand. Kein Import/Fetch.
+- [ ] **15.11 P1 — Windows-Abhängigkeit auflösen.** Abnahme bei ausgeschaltetem
+  PC mit autorisiertem Zugriff auf die private Tagesausgabe vom Pi.
+
 - [x] **15.1 P1 — Übergabe im Trockenlauf prüfen.** Ein
   geplanter lokaler Lauf liest nur den Musikteil der fertigen Ausgabe und
   übergibt Datum, Interpret, Titel, Typ, Genre und Quelle an den Pi.

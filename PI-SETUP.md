@@ -797,6 +797,26 @@ Nach kurzer Zeit muss das Album in **Plexamp** auftauchen.
 
 ## Musiktipps
 
+Seit 29.12.2026 nutzt der lokale Codex-Zeitplan für die Playlists
+`~/.local/state/musik/listening/`. Im Projekt zeigt
+`.venv/bin/python -m musik.tip_inbox report` Datum, Anzahl und Fehler.
+Die JSON-Dateien enthalten ausschließlich Empfehlungen. Kein Eintrag
+in die Bestell-Queue. Ingest kombiniert beide Eingänge, prüft Tracks,
+explizite Hörtipps und eindeutige Einzeltitel einer Veröffentlichung
+gegen den beets-Snapshot und bestätigt beide Listen in Plex.
+Der PC bleibt für den Zugriff auf den privaten Chat erforderlich.
+
+Die Datei `install.d/musik-tip-watch.cron` als root mit Modus 0644 nach
+`/etc/cron.d/musik-tip-watch` installieren (Nutzer pi, Projekt ~/musik).
+Ab 11 Uhr Ortszeit zählt der heutige Eingang. Die Prüfung umfasst sieben
+Tage, vier erwartete Tipps, 90 Minuten Ingest-Toleranz und beide
+Plex-Listen. Nur ein privater Bot-Empfänger ist zulässig. Änderungen
+und Entwarnung werden quittiert, fehlgeschlagene Meldungen wiederholt.
+Ohne `--notify` prüft `.venv/bin/python -m musik.tip_watch` lokal.
+Bei komplettem Pi-Ausfall kann der Pi selbst keine Meldung schicken.
+
+### Separater bisheriger Beschaffungseingang
+
 Story 15.1 läuft unabhängig von beets und den Musikdiensten. Das
 [Windows-Setup](README.md#daily-music-tips) benötigt PuTTY,
 den in `musik-tips.ps1` hinterlegten geprüften Hostkey und den SSH-Zugang

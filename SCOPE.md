@@ -1,5 +1,9 @@
 # SCOPE — MusicBrainz-automated
 
+**2026-12-29 · Musiktipps (15.10).** Der tägliche Playlist-Abgleich
+erhält einen eigenen Metadateneingang ohne Beschaffungsauftrag. Der Pi
+überwacht Eingang und Plex unabhängig vom lokalen Codex-Zeitplan.
+
 *Version 0.1 — 2026-09-02 — draft for review*
 
 **29.12.2026 · Watchlists (2.21)** Die Zuordnung unterscheidet aktuelle

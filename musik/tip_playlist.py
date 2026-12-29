@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 import sqlite3
 
-from . import engine, paths, playlists, plex, quality, scan, tips
+from . import engine, paths, playlists, plex, quality, scan, tips, tip_inbox
 from .tip_tracks import Track, _edition_match, matches, norm, primary
 
 LEGACY = "Meine täglichen Musiktipps"
@@ -39,7 +39,15 @@ def _issues():
             ORDER BY day DESC,slot
         """).fetchall()
         issues = {day: tips.read_issue(db, day)["tips"] for day in {r[0] for r in rows}}
-        return [(issues[day][slot], raw) for day, slot, raw in rows]
+        ordered = [(day, issues[day][slot], raw) for day, slot, raw in rows]
+    for issue in tip_inbox.issues():
+        for tip in issue["tips"]:
+            if norm(tip["artist"]) in ("various artists", "va", "various"):
+                continue
+            song = tip.get("pick") or (tip["title"] if tip["kind"] == "track" else None)
+            tracks = [dict(artist=tip["artist"], title=song)] if song else []
+            ordered.append((issue["date"], dict(tip, local_only=True), json.dumps(tracks)))
+    return [(tip, raw) for _, tip, raw in sorted(ordered, key=lambda x: x[0], reverse=True)]
 
 
 def _identity(artist, title):
@@ -88,6 +96,7 @@ def _pick(tip, tracks, items):
 def _build(lib, rows, root, excluded):
     releases = [(tip, [Track(**entry) for entry in json.loads(raw)]) for tip, raw in rows]
     artists = {norm(primary(t.artist)) for _, tracks in releases for t in tracks}
+    artists.update(norm(primary(tip["artist"])) for tip, _ in releases)
     index = defaultdict(list)
     # One narrow pass over the snapshot. Only materialize items by relevant artists.
     for ident, artist in lib._connection().execute("SELECT id, artist FROM items"):
@@ -99,7 +108,14 @@ def _build(lib, rows, root, excluded):
     for tip, tracks in releases:
         lane = _lane(tip["genre"])
         album = _identity(tip["artist"], tip["title"])
-        if not lane or album in albums or not tracks:
+        if not lane or album in albums:
+            continue
+        if not tracks and tip.get("local_only"):
+            names = {i.title for i in index[norm(primary(tip["artist"]))]
+                     if i and i.title and _identity(i.artist, i.album or "") == album}
+            if len(names) == 1:
+                tracks = [Track(tip["artist"], names.pop())]
+        if not tracks:
             continue
         items = index[norm(primary(tracks[0].artist))]
         track = _pick(tip, tracks, items)
@@ -230,6 +246,9 @@ def _publish(cfg, m3u, title, entries, pl, parts):
 def sync_after_ingest():
     try:
         note = sync()
+        if (tips.REMOTE.is_file() and tips.REMOTE.with_name("tips-enabled").is_file()
+                and (plex.plex_config() or {}).get("playlists")):
+            tips.REMOTE.with_name("listening-pulse").touch()
         if note:
             print("ingest:", note)
     except Exception as exc:

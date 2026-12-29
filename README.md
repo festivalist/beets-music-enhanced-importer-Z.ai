@@ -501,6 +501,17 @@ running. Schedule the local project after the overview and again later for
 retries. On this PC the checks run at 08:20, 10:20 and 19:20 Berlin time.
 The source task is unchanged. The schedule belongs to this device.
 
+Since 2026-12-29 the playlist schedule uses a separate metadata inbox.
+Use `.venv\Scripts\python.exe -m musik.tip_inbox put` with the issue JSON
+described below on stdin. The local pinned SSH helper under
+`%LOCALAPPDATA%\MusicBrainz-automated\pi.ps1` sends it to the Pi.
+`retry` resends unsent days in `state/listening`. A confirmed receipt
+renames the local file to .sent. Read the linked ChatGPT thread for gaps.
+Only a verified no_update run permits an empty list with no_update=true.
+The Pi checks existing files only. See PI-SETUP for outage detection.
+
+### Legacy acquisition inbox (separate status and receipts)
+
 Run `.venv\Scripts\python.exe musik\tips.py status` for issue dates, counts,
 pending deliveries, missing issues and recent checks (UTC). For each completed
 source run, pass one UTF-8 JSON object to `musik/tips.py --scheduled collect -`
