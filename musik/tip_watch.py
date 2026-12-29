@@ -11,6 +11,12 @@ from . import tip_inbox as inbox, tip_playlist as pl, tips
 def findings(now):
     root = tips.REMOTE.parent
     problems = []
+    cloud = root / "listening-cloud.json"
+    if cloud.exists():
+        status = cloud.with_suffix(".status")
+        if (not status.exists() or time.time() - status.stat().st_mtime > 5400
+                or not json.loads(status.read_bytes()).get("ok")):
+            problems.append("Privater Cloud-Abruf nicht bestätigt")
     issues = {i["date"]: i for i in inbox.issues()}
     due = now.date() - dt.timedelta(days=now.hour < 11)
     for offset in range(7):

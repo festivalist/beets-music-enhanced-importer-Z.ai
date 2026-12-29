@@ -797,6 +797,30 @@ Nach kurzer Zeit muss das Album in **Plexamp** auftauchen.
 
 ## Musiktipps
 
+### Optionaler Cloud-Eingang (15.11)
+
+Ein separates **privates** GitHub-Repository enthält nur
+`days/YYYY-MM-DD.json` im Format von `musik.tip_inbox put`. Eine
+Cloud-Aufgabe muss den Musikabschnitt des bestätigten Themenüberblicks
+mit der echten Lauf-ID dort ablegen. Keine weiteren Chat-Inhalte,
+keine Zugangsdaten. Die GitHub-App benötigt dafür Schreibzugriff auf
+dieses Repository. Vor Aktivierung die private Sichtbarkeit verifizieren.
+
+Der Pi benötigt einen separaten, auf dieses Repository beschränkten
+Token mit Contents Read. Als pi mit Modus 0600 unter
+`~/.local/state/musik/listening-cloud.json` lokal ein JSON-Objekt
+mit `repo` (owner/name), `start` (YYYY-MM-DD) und `token` hinterlegen.
+Keine Secrets in Shell-History, Chat oder Git schreiben.
+`install.d/musik-tip-cloud.cron` als root mit Modus 0644 nach
+`/etc/cron.d/musik-tip-cloud` installieren. Ohne Konfiguration bleibt der
+Abruf inaktiv. Ab Startdatum prüft er halbstündlich die letzten 21 Tage.
+Fehler und veraltete Abrufbestätigungen meldet musik-tip-watch.
+Bei ausgeschaltetem Windows-PC mit `.venv/bin/python -m musik.tip_inbox report`
+den Eingang einer neuen Tagesausgabe bestätigen, bevor der lokale
+Codex-Zeitplan pausiert wird. Die Quelle dient nur dem Metadateneingang.
+
+### Bestehender lokaler Eingang
+
 Seit 29.12.2026 nutzt der lokale Codex-Zeitplan für die Playlists
 `~/.local/state/musik/listening/`. Im Projekt zeigt
 `.venv/bin/python -m musik.tip_inbox report` Datum, Anzahl und Fehler.

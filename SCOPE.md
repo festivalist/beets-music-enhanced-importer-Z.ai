@@ -1,5 +1,9 @@
 # SCOPE — MusicBrainz-automated
 
+**2026-12-29 · Musiktipps (15.11).** Optionaler Windows-unabhängiger
+Pi-Abruf von Empfehlungsmetadaten aus einem privaten GitHub-Repository.
+Aktivierung erst nach Freigabe und Einrichtung der privaten Quelle.
+
 **2026-12-29 · Musiktipps (15.10).** Der tägliche Playlist-Abgleich
 erhält einen eigenen Metadateneingang ohne Beschaffungsauftrag. Der Pi
 überwacht Eingang und Plex unabhängig vom lokalen Codex-Zeitplan.

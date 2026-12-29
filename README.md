@@ -495,6 +495,10 @@ with `Singles\` and `Compilations\` branches — all configurable in `config.yam
 
 ## Daily music tips
 
+The optional Pi reader in [PI-SETUP](PI-SETUP.md#musiktipps) accepts private
+daily JSON files from GitHub. Keep the existing Windows fallback until a
+scheduled cloud delivery has reached the Pi with Windows offline.
+
 A local Codex schedule reads the completed daily overview. Only the music
 recommendations enter `state/musiktipps.db`. The PC must be awake with Codex
 running. Schedule the local project after the overview and again later for

@@ -3931,6 +3931,10 @@ eines Kerns. Bei echten Imports blieb der Walk (11:45–11:48: 5 Trigger
   UTF-8 für die Wiederholung auf Windows geprüft.
 - [ ] **15.11 P1 — Windows-Abhängigkeit auflösen.** Abnahme bei ausgeschaltetem
   PC mit autorisiertem Zugriff auf die private Tagesausgabe vom Pi.
+  29.12. Pi-Abruf und Telegram-Fehlerprüfung vorbereitet. Acht Tipp-Smokes
+  grün, davon isolierter Cloud-Test mit Lücken, Wiederholung, falschem
+  Datum und öffentlicher Quelle. Offen sind die Freigabe des privaten
+  Repositorys, Cloud-Schreibtest, Pi-Lesezugang und echter Tageslauf.
 
 - [x] **15.1 P1 — Übergabe im Trockenlauf prüfen.** Ein
   geplanter lokaler Lauf liest nur den Musikteil der fertigen Ausgabe und
