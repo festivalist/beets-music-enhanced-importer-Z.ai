@@ -514,6 +514,11 @@ renames the local file to .sent. Read the linked ChatGPT thread for gaps.
 Only a verified no_update run permits an empty list with no_update=true.
 The Pi checks existing files only. See PI-SETUP for outage detection.
 
+The Pi also reads these JSON issues every five minutes for the simulated
+15.2 handoff. Each recommendation gets one local receipt per issue day.
+Late additions appear on the next pass. A receipt records delivery of
+metadata only. See [Pi setup](PI-SETUP.md#musiktipps) for replay and counts.
+
 ### Legacy acquisition inbox (separate status and receipts)
 
 Run `.venv\Scripts\python.exe musik\tips.py status` for issue dates, counts,

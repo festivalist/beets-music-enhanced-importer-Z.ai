@@ -840,6 +840,18 @@ und Entwarnung werden quittiert, fehlgeschlagene Meldungen wiederholt.
 Ohne `--notify` prüft `.venv/bin/python -m musik.tip_watch` lokal.
 Bei komplettem Pi-Ausfall kann der Pi selbst keine Meldung schicken.
 
+Für den simulierten 15.2-Empfänger auf dem Pi
+`sudo install -m 0644 install.d/musik-tip-dry-run.cron /etc/cron.d/musik-tip-dry-run`
+im Projektverzeichnis ausführen. Alle fünf Minuten liest der Empfänger die
+vorhandenen Tagesdateien und schreibt seine Quittungen ausschließlich nach
+`~/.local/state/musik/listening-dry-run.db`. Datum, normalisierter Interpret
+und Titel identifizieren eine Empfehlung. Eine spätere Hörtippergänzung
+aktualisiert dieselbe Quittung. Leere Ausgaben erzeugen keine Quittung.
+Für Nachholung und Kontrolle `.venv/bin/python -m musik.tip_dry_receiver`
+im Projektverzeichnis starten. `added` zählt neue Quittungen, `total` alle.
+Bei einer fehlerhaften Tagesdatei enthält `failed` ihren Namen. Nach der
+Korrektur holt der nächste Lauf sie nach. Der Telegram-Wächter läuft separat.
+
 ### Separater bisheriger Beschaffungseingang
 
 Story 15.1 läuft unabhängig von beets und den Musikdiensten. Das

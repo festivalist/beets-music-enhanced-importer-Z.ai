@@ -1,0 +1,1 @@
+*/5 * * * * pi cd /home/pi/musik && /usr/bin/flock -n /home/pi/.local/state/musik/listening-dry-run.lock .venv/bin/python -m musik.tip_dry_receiver --quiet

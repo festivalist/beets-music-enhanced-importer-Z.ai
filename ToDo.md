@@ -3921,6 +3921,15 @@ eines Kerns. Bei echten Imports blieb der Walk (11:45–11:48: 5 Trigger
 
 ## EPIC 15 — Musiktipps aus dem täglichen Themenüberblick (Start 2026-12-20)
 
+- [x] **15.13 P1 — Übergabe an einen simulierten 15.2-Empfänger.**
+  Die 24 offenen und alle künftigen Empfehlungen aus dem JSON-Eingang
+  je Ausgabe genau einmal lokal quittieren. Wiederanlauf, nachgereichte
+  Tipps und Telegram-Ausfallmeldungen ohne Downloads prüfen.
+  Abnahme auf dem Pi am 29.12.2026 mit sechs Ausgaben: 24 neue Quittungen,
+  beim zweiten Lauf 0 neue und 24 insgesamt. Neun isolierte Tipp-Smokes
+  grün. Die Teilmatrix umfasst Album, EP, Track und unbekannten Typ,
+  da die Übergabe ausschließlich Empfehlungsmetadaten verarbeitet.
+
 - [x] **15.10 P1 — Tagesausgaben unabhängig von der Beschaffung abgleichen.**
   Gültige Tipps einzeln retten, Lücken aus dem Chat nachlesen, beide
   Plex-Listen gegen den Bestand prüfen und Ausfälle vom Pi per Telegram melden.
