@@ -261,6 +261,13 @@ Success requires the exported M3U count and the ordered file paths in
 Plex to agree, including repeats. The match summary separately lists
 source tracks still missing from the export.
 
+MusicGrabber watchlists in append mode keep former tracks. The summary
+shows current and former coverage separately. Mirror mode omits removed
+tracks. When multiple best matches share a MusicBrainz recording ID or
+an identical full audio fingerprint, the highest quality copy wins.
+Other ties stay open. The saved track's `unmatched_reason` distinguishes
+`no_match`, `ambiguous` and `collision` (competing source IDs).
+
 For MusicGrabber watchlists, ingest compares the ordered source tracks
 even when the length is unchanged. After a failed or partial upload,
 the next ingest with the watchlist available retries the same M3U path

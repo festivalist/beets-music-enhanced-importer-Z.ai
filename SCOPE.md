@@ -2,6 +2,11 @@
 
 *Version 0.1 — 2026-09-02 — draft for review*
 
+**29.12.2026 · Watchlists (2.21)** Die Zuordnung unterscheidet aktuelle
+und frühere Positionen nach dem gewählten Synchronisationsmodus. Bei
+belegten Kopien derselben Aufnahme entscheidet die Audioqualität.
+Unsichere Treffer bleiben zur Prüfung offen.
+
 ## 1. Purpose
 
 *Scope change 2026-12-21 (15.9). Replace the mixed tips playlist with

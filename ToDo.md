@@ -1,5 +1,11 @@
 # ToDo — offene Punkte & Story-Backlog
 
+- [x] 2.21 **Lücken aller Watchlists prüfen (29.12.2026)**
+  Für jede offene Position Quellstatus, beets-Kandidaten und Dateipfad
+  vergleichen. Sichere Zuordnungen wiederherstellen, verschiedene Aufnahmen
+  getrennt halten und fehlende Aufnahmen separat ausweisen. Alle Listen
+  auf dem Pi gegen die geordneten Plex-Pfade prüfen.
+
 **Betriebsstand 28.12.2026** Windows, GitHub und Pi verwenden `main`.
 Der geprüfte Code liegt in `a86df94`. Die älteren Hinweise auf lokale
 Vorarbeiten und noch ausstehende Deployments dokumentieren den damaligen

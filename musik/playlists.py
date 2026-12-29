@@ -440,12 +440,29 @@ def prepare(job) -> list[dict] | None:
 # item matching (new beets items vs. playlist entries)
 # --------------------------------------------------------------------------
 
-_CREDIT_SEPARATOR = re.compile(r"\s+(?:feat(?:uring)?\.?|ft\.?|with|x|and)\s+|[&,;]", re.I)
-_VERSION = re.compile(r"\b(?:live|remix|mix|edit|demo|acoustic|instrumental|karaoke|cover|dub)\b", re.I)
+_CREDIT_SEPARATOR = re.compile(r"\s+(?:feat(?:uring)?\.?|ft\.?|with|x|and|vs\.?|\+)\s+|[&,;×]", re.I)
+_VERSION = re.compile(r"\b(?:live|remix|mix|edit|demo|acoustic|instrumental|karaoke|cover|dub|vip|slowed|sped up)\b", re.I)
+_GUEST = re.compile(r"\s*\((?:feat(?:uring)?\.?|ft\.?|with)\s+([^()]+)\)", re.I)
 
 
 def _credits(artist: str) -> set[str]:
     return {_norm(part) for part in _CREDIT_SEPARATOR.split(artist)} - {""}
+
+
+def _ordered_credits(track):
+    return tuple(filter(None, map(_norm, _CREDIT_SEPARATOR.split(track.get("artist") or ""))))
+
+
+def _watch_credits(artist):
+    return {_norm(re.sub(r"^the\s+", "", part.strip(), flags=re.I))
+            for part in _CREDIT_SEPARATOR.split(artist)} - {""}
+
+
+def _watch_title(title, credits):
+    def guest(m):
+        names = _watch_credits(m[1])
+        return "" if names and names <= credits else m[0]
+    return _norm(_GUEST.sub(guest, title or ""))
 
 
 def _score(entry: dict, item: dict) -> int:
@@ -474,11 +491,19 @@ def _score(entry: dict, item: dict) -> int:
             # One side may name only a participant. Different collaborators
             # on both sides do not establish the same recording.
             a, b = _credits(artist), _credits(credit)
+            if entry.get("source_id"):
+                a, b = _watch_credits(artist), _watch_credits(credit)
             if not a or not b or not (a <= b or b <= a):
                 return 0
             bonus = 1
     if e_tit == i_tit:
         return 3 + bonus
+    if entry.get("source_id") and bonus and e_tit[:4] == i_tit[:4]:
+        credits = _watch_credits(artist) | _watch_credits(credit)
+        if _watch_title(entry["title"], credits) == _watch_title(item["title"], credits):
+            return 3 + bonus
+        if re.search(r"\(with\s", entry["title"] + item["title"], re.I):
+            return 0
     if not bonus:
         return 0
     versions = _VERSION.findall(entry["title"].casefold())
@@ -516,7 +541,7 @@ def _score(entry: dict, item: dict) -> int:
 
 
 _PREFIX_LEN = 4
-MAPPING_VERSION = 2
+MAPPING_VERSION = 3
 
 
 class _ItemIndex:
@@ -557,9 +582,29 @@ class _ItemIndex:
         return sorted(hits)
 
 
+def _same_recording_choice(entry, items, tied):
+    """Choose among proven copies only. Never resolve a tie by order."""
+    if not entry.get("source_id") or not entry.get("artist"):
+        return -1
+    matches = [items[i] for i in tied]
+    recordings = {it.get("mb_trackid") for it in matches}
+    fingerprints = {it.get("fingerprint") for it in matches}
+    if not ((len(recordings) == 1 and all(recordings)) or
+            (len(fingerprints) == 1 and all(fingerprints))):
+        return -1
+    from .quality import FORMAT_TIER
+
+    def rank(i):
+        it = items[i]
+        ext = os.path.splitext(it["path"])[1].lower()
+        return FORMAT_TIER.get(ext, 0), it.get("bitrate") or 0, -it["id"]
+
+    return max(tied, key=rank)
+
+
 def _match_entries(entries: list[dict], items: list[dict],
                    index: _ItemIndex | None = None, *, check_files=False) -> None:
-    """Resolve each position independently. Only a unique best score wins."""
+    """Resolve each position independently, keeping ambiguous recordings open."""
     if index is None:
         index = _ItemIndex(items)
     assignments = {}
@@ -569,25 +614,32 @@ def _match_entries(entries: list[dict], items: list[dict],
             cands = None  # non-Latin titles are absent from the ASCII index
         if cands is None:
             cands = range(len(items))
-        best_idx, best_score = -1, 2
+        tied, best_score = [], 2
+        entry.pop("unmatched_reason", None)
         for i in cands:
             s = _score(entry, items[i])
             # Include ties: a dead row must neither win nor hide a live match.
             if check_files and s >= max(3, best_score) and not os.path.isfile(items[i]["path"]):
                 continue
             if s > best_score:
-                best_idx, best_score = i, s
-            elif s == best_score:
-                best_idx = -1
+                tied, best_score = [i], s
+            elif s == best_score and s >= 3:
+                tied.append(i)
+        best_idx = tied[0] if len(tied) == 1 else -1
+        if len(tied) > 1:
+            best_idx = _same_recording_choice(entry, items, tied)
         if best_idx >= 0:
             entry["dest"] = items[best_idx]["path"]
             entry["item_id"] = items[best_idx]["id"]
             if entry.get("source_id"):
                 assignments.setdefault(entry["dest"], []).append(
-                    (entry, _same_credit(entry, items[best_idx])))
+                    (entry, _ordered_credits(entry) == _ordered_credits(items[best_idx])
+                     and _norm(entry["title"]) == _norm(items[best_idx]["title"])))
         else:
             entry["dest"] = None
             entry.pop("item_id", None)
+            if entry.get("source_id"):
+                entry["unmatched_reason"] = "ambiguous" if tied else "no_match"
 
     # A weaker title variant cannot reuse the exact match of another
     # recording. Preserve every occurrence of the winning source ID.
@@ -599,6 +651,7 @@ def _match_entries(entries: list[dict], items: list[dict],
             if len(exact) != 1 or track["source_id"] not in exact:
                 track["dest"] = None
                 track.pop("item_id", None)
+                track["unmatched_reason"] = "collision"
 
 
 # --------------------------------------------------------------------------
@@ -670,6 +723,10 @@ def _library_items() -> list[dict]:
             and _ITEMS["items"] is not None):
         return _ITEMS["items"]
     items = [{"id": it.id, "path": os.fsdecode(it.path),
+              "mb_trackid": getattr(it, "mb_trackid", ""),
+              "bitrate": getattr(it, "bitrate", 0),
+              "fingerprint": hashlib.sha256(fp.encode()).digest() if
+              (fp := getattr(it, "acoustid_fingerprint", "")) else None,
               "title": it.title or "", "artist": it.artist or "",
               "length": getattr(it, "length", 0), "album": getattr(it, "album", ""),
               "albumartist": it.albumartist or ""} for it in _lib().items()]
@@ -917,6 +974,10 @@ def summarize(pl: dict) -> str:
     total = len(pl.get("tracks", []))
     have = sum(1 for t in pl.get("tracks", []) if t.get("dest"))
     line = f"Playlist „{pl['name']}“: {have}/{total} Track(s) zugeordnet"
+    if pl.get("watchlist") and any(t.get("departed") for t in pl["tracks"]):
+        active = [t for t in pl["tracks"] if not t.get("departed")]
+        current = sum(bool(t.get("dest")) for t in active)
+        line += f" (aktuell {current}/{len(active)}, früher {have-current}/{total-len(active)})"
     if have < total:
         missing = [t.get("title") or t.get("file")
                    for t in pl.get("tracks", []) if not t.get("dest")]

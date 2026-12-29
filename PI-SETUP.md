@@ -504,6 +504,12 @@ vermuteten Symptome „Plex-Analyse" und „PMS zu langsam":
    State dauert **55 s / 27 s CPU** (vorher 66–85 min / 32–43 CPU-min,
    back-to-back); nach einem Import oder anderen DB-Schreibzugriff baut
    der nächste Lauf die Watchlists neu (rund 2 min).
+   Mit Mapping-Version 3 erfolgt einmalig ein Neuabgleich. Append behält
+   frühere Titel und weist sie separat aus, Mirror lässt sie weg. Im
+   Playlist-JSON steht bei offenen Positionen unter `unmatched_reason`
+   entweder `no_match` (kein passender Treffer), `ambiguous` (mehrdeutig)
+   oder `collision` (konkurrierende Quell-IDs). Nur bei gleicher Aufnahme-ID
+   oder identischem vollständigem Fingerabdruck entscheidet die Qualität.
    **Nach jedem Pull, der `musik/*.py` ändert, `musik-bot` neu starten**
    — nicht aufschieben, auch nicht weil „ein Job queued ist": der Bot
    importiert viele Module erst bei Gebrauch, ein Prozess, der vor dem

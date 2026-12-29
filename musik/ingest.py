@@ -427,6 +427,8 @@ def _watchlist_playlist_plans(root: str, ids=None,
             continue
         entries = []
         for t in tracks:
+            if t.get("removed_at") and pl.get("sync_mode") == "mirror":
+                continue
             artist = (t.get("artist") or "").strip()
             title = (t.get("title") or "").strip()
             if not title:
@@ -435,11 +437,14 @@ def _watchlist_playlist_plans(root: str, ids=None,
                 "file": f"{artist} - {title}",
                 "artist": artist, "title": title,
             })
+            if t.get("removed_at"):
+                entries[-1]["departed"] = True
             for field in ("spotify_track_id", "spotify_id", "track_id", "uri", "track_hash", "id"):
                 if t.get(field) is not None and t[field] != "":
                     entries[-1]["source_id"] = f"{field}:{t[field]}"
                     break
-        if tracks and not entries:
+        if tracks and not entries and not (pl.get("sync_mode") == "mirror"
+                                           and all(t.get("removed_at") for t in tracks)):
             continue
         name = (pl.get("name") or "").strip() or "MG Watchlist"
         if active_names is not None:
@@ -451,6 +456,8 @@ def _watchlist_playlist_plans(root: str, ids=None,
         if prev is not None:
             ts = prev.get("tracks") or []
             same = (prev.get("mapping_version") == playlists_mod.MAPPING_VERSION
+                    and [bool(t.get("departed")) for t in ts]
+                    == [bool(t.get("departed")) for t in entries]
                     and [playlists_mod.source_key(t) for t in ts]
                     == [playlists_mod.source_key(e) for e in entries])
             unmatched = sum(1 for t in ts if not t.get("dest"))

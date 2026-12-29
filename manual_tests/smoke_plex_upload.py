@@ -144,6 +144,38 @@ def plans():
     return IN._watchlist_playlist_plans(tmp)
 
 
+# 2.21: an append list retains old positions, a mirror follows removals.
+for mode, size in (("append", 3), ("mirror", 2)):
+    with patch.object(MG, "_api", side_effect=lambda method, path:
+            {"tracks": current[:2] + [dict(current[2], removed_at="yesterday")]}
+            if path.endswith("/tracks") else {"playlists": [
+                dict(enabled=True, id=7, name="Mix", sync_mode=mode)]}):
+        entries = plans()[0]["specs"][0]["entries"]
+        assert len(entries) == size
+        assert bool(entries[-1].get("departed")) == (mode == "append")
+        if size == 3:
+            entries[0]["dest"] = "ok"
+            assert "aktuell 1/2, früher 0/1" in PL.summarize(
+                dict(name="Mix", tracks=entries, watchlist=True))
+
+pair = [dict(artist="Alpha & Beta", title="Example", path="test."+ext, id=i)
+        for i, ext in enumerate(("mp3", "flac"), 1)]
+watch = dict(artist="The Alpha vs. Beta", title="Example (with Beta)", source_id="a")
+PL._match_entries([watch], pair)
+assert watch["unmatched_reason"] == "ambiguous"
+for field in ("fingerprint", "mb_trackid"):
+    copies = [dict(t, **{field: "same"}) for t in pair]
+    for order in (copies, copies[::-1]):
+        PL._match_entries([watch], order)
+        assert watch["item_id"] == 2 and "unmatched_reason" not in watch
+assert not PL._score(dict(watch, title="Example VIP"), pair[0])
+assert not PL._score(dict(watch, title="Example (with Gamma)"), pair[0])
+positions = [dict(artist=a, title="Example", source_id=a)
+             for a in ("Beta × Alpha", "Alpha + Beta")]
+PL._match_entries(positions, pair[:1])
+assert positions[0]["unmatched_reason"] == "collision" and positions[1]["item_id"] == 1
+
+
 states = IN._build_plans(plans(), drop_empty=True)
 assert states[0]["matched"] == 3
 messages = PL.upload(states)
