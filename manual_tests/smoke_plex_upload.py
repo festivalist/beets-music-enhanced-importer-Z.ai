@@ -175,6 +175,28 @@ positions = [dict(artist=a, title="Example", source_id=a)
 PL._match_entries(positions, pair[:1])
 assert positions[0]["unmatched_reason"] == "collision" and positions[1]["item_id"] == 1
 
+from musik import state as ST
+
+def historical(folder, recording):
+    return dict(status="auto", paths=[os.path.join(tmp, "Playlists", folder,
+                "Alpha, Beta - Cast, Delta - Example.m4a")],
+                chosen=dict(source="MusicBrainz", id=recording, track_title="Example"))
+
+
+for folder, other, expected in (("Mix", "one", True), ("Other", "one", False),
+                                 ("Mix", "two", False)):
+    track = dict(artist="Alpha, Beta", title="Cast, Delta - Example",
+                 file="Alpha, Beta - Cast, Delta - Example", source_id="track")
+    results = [historical(folder, "one"), historical(folder, other)]
+    with patch.object(ST, "load", return_value={"units": {"a": {"file_results": results}}}):
+        IN._watch_recordings(tmp, [{"specs": [dict(name="Mix", entries=[track])]}])
+    candidate = dict(pair[0], artist="Alpha & Delta & Beta", mb_trackid="one")
+    PL._match_entries([track], [candidate])
+    assert bool(track.get("dest")) == expected
+    for changed in (dict(title="Other"), dict(artist="Alpha & Gamma"), dict(mb_trackid="x")):
+        PL._match_entries([track], [dict(candidate, **changed)])
+        assert not track.get("dest")
+
 
 states = IN._build_plans(plans(), drop_empty=True)
 assert states[0]["matched"] == 3

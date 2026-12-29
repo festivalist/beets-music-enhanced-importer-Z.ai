@@ -541,7 +541,7 @@ def _score(entry: dict, item: dict) -> int:
 
 
 _PREFIX_LEN = 4
-MAPPING_VERSION = 3
+MAPPING_VERSION = 4
 
 
 class _ItemIndex:
@@ -558,11 +558,14 @@ class _ItemIndex:
     def __init__(self, items: list[dict]):
         self.prefix: dict[str, list[int]] = {}
         self.artist: dict[str, list[int]] = {}
+        self.recording: dict[str, list[int]] = {}
         for i, it in enumerate(items):
             tit = _norm(it.get("title"))
             if not tit:
                 continue
             self.prefix.setdefault(tit[:_PREFIX_LEN], []).append(i)
+            if it.get("mb_trackid"):
+                self.recording.setdefault(it["mb_trackid"], []).append(i)
             art = _norm(it.get("artist")) or _norm(it.get("albumartist"))
             if art:
                 self.artist.setdefault(art, []).append(i)
@@ -580,6 +583,19 @@ class _ItemIndex:
         if art:
             hits.update(self.artist.get(art, ()))
         return sorted(hits)
+
+
+def _import_agrees(entry, item):
+    """A past decision alone cannot establish identity after retagging."""
+    if len(_credits(entry.get("artist") or "") & _credits(item.get("artist") or "")) < 2:
+        return False
+    title = entry.get("title") or ""
+    # MG can split "Artist - Role, Guest - Title" at the first dash.
+    prefix, sep, suffix = title.partition(" - ")
+    return (_norm(title) == _norm(item["title"]) or
+            bool(sep and "," in prefix and _norm(suffix) == _norm(item["title"])
+                 and _credits(prefix.split(",", 1)[1]) <= _credits(item["artist"])
+                 and not _VERSION.search(prefix)))
 
 
 def _same_recording_choice(entry, items, tied):
@@ -625,6 +641,10 @@ def _match_entries(entries: list[dict], items: list[dict],
                 tied, best_score = [i], s
             elif s == best_score and s >= 3:
                 tied.append(i)
+        if not tied and entry.get("source_id") and entry.get("import_recording"):
+            tied = [i for i in index.recording.get(entry["import_recording"], ())
+                    if _import_agrees(entry, items[i])
+                    and (not check_files or os.path.isfile(items[i]["path"]))]
         best_idx = tied[0] if len(tied) == 1 else -1
         if len(tied) > 1:
             best_idx = _same_recording_choice(entry, items, tied)

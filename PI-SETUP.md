@@ -504,7 +504,10 @@ vermuteten Symptome „Plex-Analyse" und „PMS zu langsam":
    State dauert **55 s / 27 s CPU** (vorher 66–85 min / 32–43 CPU-min,
    back-to-back); nach einem Import oder anderen DB-Schreibzugriff baut
    der nächste Lauf die Watchlists neu (rund 2 min).
-   Mit Mapping-Version 3 erfolgt einmalig ein Neuabgleich. Append behält
+   Mit Mapping-Version 4 erfolgt einmalig ein Neuabgleich. Für sonst
+   trefferlose Positionen zählt auch eine eindeutige MusicBrainz-Aufnahme-ID
+   aus dem Import derselben Playlist und Quelldatei, wenn Titel und mindestens
+   zwei Künstler mit dem Bestand übereinstimmen. Append behält
    frühere Titel und weist sie separat aus, Mirror lässt sie weg. Im
    Playlist-JSON steht bei offenen Positionen unter `unmatched_reason`
    entweder `no_match` (kein passender Treffer), `ambiguous` (mehrdeutig)

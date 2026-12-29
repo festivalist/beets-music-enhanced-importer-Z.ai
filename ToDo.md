@@ -1,5 +1,9 @@
 # ToDo — offene Punkte & Story-Backlog
 
+- [x] 2.22 **Importbelege für Watchlists (29.12.2026)**
+  Bei abweichenden Künstlerangaben eindeutige MusicBrainz-Zuordnungen aus
+  dem Import derselben Playlist mit dem aktuellen Bestand abgleichen.
+
 - [x] 2.21 **Lücken aller Watchlists prüfen (29.12.2026)**
   Für jede offene Position Quellstatus, beets-Kandidaten und Dateipfad
   vergleichen. Sichere Zuordnungen wiederherstellen, verschiedene Aufnahmen

@@ -265,7 +265,10 @@ MusicGrabber watchlists in append mode keep former tracks. The summary
 shows current and former coverage separately. Mirror mode omits removed
 tracks. When multiple best matches share a MusicBrainz recording ID or
 an identical full audio fingerprint, the highest quality copy wins.
-Other ties stay open. The saved track's `unmatched_reason` distinguishes
+Other ties stay open. When ordinary matching fails, a unique import
+recording ID for the same playlist and source filename can recover a
+track if its title and at least two artist credits still agree.
+The saved track's `unmatched_reason` distinguishes
 `no_match`, `ambiguous` and `collision` (competing source IDs).
 
 For MusicGrabber watchlists, ingest compares the ordered source tracks

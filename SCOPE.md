@@ -5,7 +5,9 @@
 **29.12.2026 · Watchlists (2.21)** Die Zuordnung unterscheidet aktuelle
 und frühere Positionen nach dem gewählten Synchronisationsmodus. Bei
 belegten Kopien derselben Aufnahme entscheidet die Audioqualität.
-Unsichere Treffer bleiben zur Prüfung offen.
+Unsichere Treffer bleiben zur Prüfung offen. Ergänzung 2.22 nutzt bei
+fehlenden Treffern die protokollierte Aufnahme-ID derselben Playlist
+mit erneuter Titel- und Künstlerprüfung gegen beets.
 
 ## 1. Purpose
 

@@ -384,6 +384,44 @@ def _fetch_playlist_plans(root: str, ids=None) -> list[dict]:
     return plans
 
 
+def _watch_recordings(root, plans):
+    """Keep single-track decisions scoped to the original playlist and filename."""
+    from . import state
+    from .playlists import _norm
+
+    pending = {}
+    for plan in plans:
+        if plan.get("retry"):
+            continue
+        for spec in plan["specs"]:
+            for entry in spec["entries"]:
+                if entry.get("source_id"):
+                    key = (spec["name"], _norm(entry["file"]))
+                    pending.setdefault(key, []).append(entry)
+    if not pending:
+        return
+    directory = os.path.abspath(os.path.join(root, "Playlists"))
+    evidence = {}
+    for unit in state.units(state.load()).values():
+        for result in unit.get("file_results") or []:
+            chosen = result.get("chosen") or {}
+            files = result.get("paths") or []
+            if (len(files) != 1 or result.get("status") not in ("auto", "duplicate")
+                    or chosen.get("source") != "MusicBrainz" or not chosen.get("id")
+                    or not chosen.get("track_title")):
+                continue
+            folder, filename = os.path.split(os.path.abspath(files[0]))
+            if os.path.dirname(folder) != directory:
+                continue
+            key = (os.path.basename(folder), _norm(os.path.splitext(filename)[0]))
+            if key in pending:
+                evidence.setdefault(key, set()).add(chosen["id"])
+    for key, ids in evidence.items():
+        if len(ids) == 1 and len({e["source_id"] for e in pending[key]}) == 1:
+            for entry in pending[key]:
+                entry["import_recording"] = next(iter(ids))
+
+
 def _watchlist_playlist_plans(root: str, ids=None,
                               active_names: set[str] | None = None) -> list[dict]:
     """Story 2.9: playlist specs straight from MG's watchlist DB — the
@@ -486,6 +524,7 @@ def _watchlist_playlist_plans(root: str, ids=None,
         })
         print(f"ingest: watchlist playlist „{name}“ "
               f"({len(entries)} Einträge) vorgemerkt")
+    _watch_recordings(root, plans)
     return plans
 
 
