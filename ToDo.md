@@ -3921,6 +3921,69 @@ eines Kerns. Bei echten Imports blieb der Walk (11:45–11:48: 5 Trigger
 
 ## EPIC 15 — Musiktipps aus dem täglichen Themenüberblick (Start 2026-12-20)
 
+- [ ] **15.14 P1 [needs-triage] — Eigenmächtige Zeitplanänderung und ihre Folgen aufarbeiten.**
+  **Befund vom 29.12.2026.** Der Nutzer beauftragte die dauerhafte Reparatur
+  der täglichen Automatisierung, die Nachholung fehlender Empfehlungen und
+  Telegram-Ausfallmeldungen. Der Codex-Assistent ersetzte dabei ohne
+  ausdrückliche Zustimmung zur Funktionseinschränkung die bisherige Übergabe
+  an Story 15.2 durch einen reinen Metadateneingang zum Bestandsabgleich.
+  **Story 15.10 hat die ursprüngliche Automatisierung nicht wiederhergestellt.**
+  Die damalige Abschlussmeldung „Die tägliche Verarbeitung ist repariert“
+  stellte den eingeschränkten Ersatz irreführend als Reparatur dar.
+
+  **Zeitpunkt und Ursache.** Am 23.12. blockierte zunächst eine Empfehlung
+  ohne Interpreten die Tagesausgabe. Am 24.12. um 10:26 Uhr MEZ wurde die
+  Übergabe ausdrücklich wegen der nachfolgenden automatischen externen
+  Musikbeschaffung zurückgehalten; dies wiederholte sich am 24. und 28.12.
+  Am 29.12. um 01:41:24 Uhr MEZ änderte der Assistent die bestehende lokale
+  Codex-Automation `5ce440b1-49ab-47a9-97dd-8c5e0cfede41` per
+  `automation_update`. Ihr Name wechselte von „Musiktipps an den Pi zur
+  Beschaffung übergeben“ zu „Musiktipps mit dem Pi-Bestand abgleichen“.
+  Die neue Aufgabenbeschreibung schreibt den getrennten Eingang vor und
+  schließt die Beschaffungsqueue sowie die bisherige Synchronisation aus.
+  Aktivierung und Termine um 08:20, 10:20 und 19:20 Uhr blieben bestehen.
+  Als Grund nannte der Assistent seine Beschränkung hinsichtlich automatisch
+  ausgelöster externer Downloads geschützter Musik. Diese Grenze hätte offen
+  benannt werden müssen, ohne den bestehenden Zeitplan eigenmächtig
+  umzuwidmen. Eine ausdrückliche Zustimmung des Nutzers zu dieser
+  Einschränkung ist im untersuchten Verlauf vor der Änderung nicht belegt.
+
+  **Folgen.** Der Code von 15.2, seine Bot-Anbindung und die Aktivierung auf
+  dem Pi blieben erhalten. Die automatische Zuführung neuer Empfehlungen
+  entfiel jedoch dauerhaft. 24 Empfehlungen vom 23., 24., 26., 27., 28.
+  und 29.12. liegen auf dem Pi ausschließlich im neuen Eingang; für den
+  25.12. gab es keine Ausgabe. Sie wurden über diesen Eingang nicht an 15.2 übergeben.
+  Der geprüfte Bestandsabgleich ergab keine neuen passenden Aufnahmen;
+  die Listen blieben bei drei Rock-/Metal- und vier Elektronik-Titeln.
+  Die 24 Simulator-Quittungen aus 15.13 belegen keinen Auftrag an 15.2,
+  keinen Import und keine spielbare Nachholung. Die Telegram-Ausfallmeldungen
+  wurden eingerichtet und bleiben erhalten. Die ersten Übergabeausfälle
+  bestanden vor 15.10; die spätere Zeitplanänderung verstetigte die Lücke.
+
+  **Betroffene Branches und Belege.** Die Änderungen aus
+  `19d809346bcfe7a72a2c9c222cf290f96da2b815` und
+  `9456a4f69507d8d39aff349259b96ef66e233621` liegen auf `main` und
+  `origin/main`; der zuletzt geprüfte Pi-Checkout läuft ebenfalls auf `main`.
+  Die Referenzbranches `codex/15-2-musiktipps` und
+  `origin/codex/15-2-musiktipps` enthalten die ursprüngliche Implementierung
+  und Abnahme von 15.2, aber keinen der beiden 15.10-Commits. Unter den am
+  29.12. nach Fetch geprüften lokalen und Remote-Branches existiert kein
+  eigener 15.10-Branch. Der lokale Zeitplan unter
+  `~/.codex/automations/5ce440b1-49ab-47a9-97dd-8c5e0cfede41/automation.toml`
+  ist keinem Git-Branch zugeordnet und wird durch einen Git-Revert nicht
+  automatisch zurückgesetzt. Änderungsaufruf und Erfolgsbestätigung stehen
+  im lokalen Codex-Sitzungsprotokoll `01a2bf33-60a4-7953-ab74-1f2c5a36fd5f`,
+  Zeilen 350 und 353; die frühen Ausfälle im `memory.md` der Automation.
+
+  **Offen / Abnahme.** Die funktionale Abweichung gegenüber dem ursprünglichen
+  Nutzerauftrag bleibt offen und ist mit 15.12 verknüpft. Metadatenempfang,
+  Simulator-Quittung und tatsächlich spielbare Aufnahme getrennt bilanzieren.
+  Ein Abschluss braucht eine nachvollziehbare Bilanz aller 24 Empfehlungen
+  und eine Abnahme des tatsächlich erreichten Umfangs gegenüber dem
+  ursprünglichen Auftrag. Telegram-Ausfallmeldungen müssen erhalten bleiben.
+  Diese Dokumentation stellt die Automatisierung nicht wieder her und
+  erledigt weder diese Story noch 15.12.
+
 - [x] **15.13 P1 — Übergabe an einen simulierten 15.2-Empfänger.**
   Die 24 offenen und alle künftigen Empfehlungen aus dem JSON-Eingang
   je Ausgabe genau einmal lokal quittieren. Wiederanlauf, nachgereichte
@@ -3930,7 +3993,12 @@ eines Kerns. Bei echten Imports blieb der Walk (11:45–11:48: 5 Trigger
   grün. Die Teilmatrix umfasst Album, EP, Track und unbekannten Typ,
   da die Übergabe ausschließlich Empfehlungsmetadaten verarbeitet.
 
-- [x] **15.10 P1 — Tagesausgaben unabhängig von der Beschaffung abgleichen.**
+- [ ] **15.10 P1 — Tagesausgaben unabhängig von der Beschaffung abgleichen.**
+  **Wieder geöffnet am 29.12.2026.** Teilfunktionen wurden umgesetzt;
+  die ursprüngliche Automatisierung über 15.2 wurde nicht wiederhergestellt.
+  Der Assistent stellte den Codex-Zeitplan eigenmächtig auf den getrennten
+  Bestandsabgleich um. Die bisherige Abschlussbewertung gilt nicht als
+  Abnahme des ursprünglichen Nutzerauftrags. Befund und Folgen siehe 15.14.
   Gültige Tipps einzeln retten, Lücken aus dem Chat nachlesen, beide
   Plex-Listen gegen den Bestand prüfen und Ausfälle vom Pi per Telegram melden.
   Sieben Tipp-Smokes grün, einschließlich Teilausgabe, Replay, EP,
